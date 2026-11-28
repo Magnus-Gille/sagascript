@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use sagascript_core::error::DictationError;
-use sagascript_core::glossary::Glossary;
+use sagascript_core::glossary::{Glossary, GlossaryCorrection};
 use sagascript_core::models::{Language, PianissimoModel};
 use sagascript_core::transcription::engine_host::{BoostReport, BoostSpec, WindowTiming};
+use sagascript_core::transcription::name_matching::correct_names;
 use sagascript_core::transcription::pianissimo_backend::{
     PianissimoBackend, PianissimoResult, StreamStats, WarmInfo,
 };
@@ -509,7 +510,17 @@ fn transcribe_one(
         .decode_finished_at
         .saturating_duration_since(started)
         .as_secs_f64();
-    let (text, corrections) = glossary.correct_text(&result.text);
+    let (mut text, mut corrections) = glossary.correct_text(&result.text);
+    if args.correct_names {
+        let (named, applied) = correct_names(&text, &glossary.single_word_terms());
+        text = named;
+        corrections.extend(applied.into_iter().map(|c| GlossaryCorrection {
+            original: c.original,
+            replacement: c.replacement,
+            start: c.start,
+            end: c.end,
+        }));
+    }
     let output = pianissimo_file_json(
         model,
         &text,

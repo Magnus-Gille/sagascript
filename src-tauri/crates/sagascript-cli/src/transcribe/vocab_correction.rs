@@ -2,6 +2,7 @@
 //! aliases of the glossary and the strict one-edit `--correct-hints` repair.
 
 use sagascript_core::glossary::{squash_key, squash_windows, Glossary};
+use sagascript_core::transcription::name_matching::correct_names_in_context;
 use sagascript_core::transcription::TranscriptSegment;
 
 /// Segment scores in this band are uncertain enough to consider an explicit
@@ -73,6 +74,36 @@ pub(super) fn apply_glossary_corrections(
         });
     }
     for (segment, text) in segments.iter_mut().zip(corrected_fragments) {
+        segment.text = text;
+    }
+    corrections
+}
+
+/// `--correct-names` (SAGA-585): capitalised words that sound like a
+/// capitalised dictionary term are repaired towards it, per segment. Needs no
+/// confidence score, so it also applies to engines that have none.
+pub(super) fn apply_name_corrections(
+    segments: &mut [TranscriptSegment],
+    terms: &[String],
+) -> Vec<VocabularyCorrection> {
+    let mut corrections = Vec::new();
+    let transcript = segments
+        .iter()
+        .map(|segment| segment.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    for (segment_index, segment) in segments.iter_mut().enumerate() {
+        let (text, applied) = correct_names_in_context(&segment.text, terms, &transcript);
+        for correction in applied {
+            corrections.push(VocabularyCorrection {
+                segment_index,
+                original: correction.original,
+                replacement: correction.replacement,
+                method: "fuzzy_name",
+                avg_logprob: segment.avg_logprob,
+                no_speech_prob: segment.no_speech_prob,
+            });
+        }
         segment.text = text;
     }
     corrections

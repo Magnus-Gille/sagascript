@@ -58,6 +58,26 @@ alike fail closed, and there is no fuzzy threshold. Hint-only (Auto or global)
 glossaries have no aliases, so only their hint terms apply. The plain
 exact-alias pass is unchanged.
 
+Name repair (SAGA-585), only under `--correct-names` (needs `--json`; Whisper
+and Pianissimo files, not `--diarize`): capitalised single-word dictionary
+terms of at least 5 letters are repair targets. A transcript word (or a 2–3
+word split joined across whitespace, never across a hyphen) is rewritten to the
+term when it starts with an uppercase letter, does not open the text, a segment or a sentence (after `.`, `!`, `?` or `:`, quotes ignored), every word of a split is capitalised, is not
+itself a term, and its lowercase form is absent from the text. Closeness is
+measured on a Swedish-aware phonetic key (sj/skj/stj/tj/kj/sch/ch, c/k/s, ph/f,
+w/v, z/s, y/i/j, u/å/o, doubles collapse): same first sound; splits must match
+exactly; 5–6 letters need an identical key; 7–8 letters one key edit; 9+ two. A
+genitive `-s` is kept. A tie between two terms, or a word that is an inflection
+of a term (`Hongkong`/`Hongkongs`), is left alone. There is no model, no
+network and no confidence gate, so it also applies to Pianissimo. Each change
+is reported with method `fuzzy_name` on the Whisper path; Pianissimo lists it
+with the other glossary corrections (original and replacement). Measured on 306 FLEURS-sv clips with the
+Pianissimo hypotheses and a dictionary of the 178 names of the references
+(`cargo run -p sagascript-core --example name_correction_eval -- pairs.jsonl`):
+test clips 100–305 WER 7.24 % → 6.68 %, names missing from the output 46 → 23,
+no rewrite on the references themselves and one clip made worse; thresholds
+were tuned on clips 0–99.
+
 ## Interfaces
 
 - **Settings → Personal dictionary** edits the selected profile's persistent

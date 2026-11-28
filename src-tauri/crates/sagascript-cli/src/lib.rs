@@ -1515,6 +1515,25 @@ mod tests {
     }
 
     #[test]
+    fn parse_transcribe_correct_names_requires_json() {
+        assert!(
+            Cli::try_parse_from(["sagascript", "transcribe", "f.wav", "--correct-names"]).is_err()
+        );
+        let cli = Cli::try_parse_from([
+            "sagascript",
+            "transcribe",
+            "f.wav",
+            "--json",
+            "--correct-names",
+        ])
+        .unwrap();
+        match cli.command.unwrap() {
+            Command::Transcribe(args) => assert!(args.correct_names),
+            _ => panic!("expected transcribe"),
+        }
+    }
+
+    #[test]
     fn parse_transcribe_short_flags() {
         let cli = Cli::try_parse_from([
             "sagascript",

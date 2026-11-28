@@ -2232,3 +2232,20 @@ mod correction_vocabulary_gate_tests {
         assert!(correction_vocabulary(&hints_args(), &glossary).is_err());
     }
 }
+
+#[test]
+fn name_correction_repairs_by_sound_without_a_confidence_score() {
+    // Pianissimo-style segments have no avg_logprob; names still apply.
+    let mut segments = vec![
+        segment("Jag pratade med Karlson igår.", None, 0.0),
+        segment("Det var bra idag.", None, 0.0),
+    ];
+    let terms = vec!["Carlsson".to_string(), "Mahler".to_string()];
+    let corrections = apply_name_corrections(&mut segments, &terms);
+    assert_eq!(segments[0].text, "Jag pratade med Carlsson igår.");
+    assert_eq!(segments[1].text, "Det var bra idag.");
+    assert_eq!(corrections.len(), 1);
+    assert_eq!(corrections[0].method, "fuzzy_name");
+    assert_eq!(corrections[0].original, "Karlson");
+    assert_eq!(corrections[0].segment_index, 0);
+}

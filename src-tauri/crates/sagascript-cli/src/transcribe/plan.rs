@@ -102,6 +102,11 @@ pub(super) fn plan_run_with(
     let wants_diarization = args.diarize || args.meeting_json;
     #[cfg(not(feature = "diarization"))]
     let wants_diarization = false;
+    if args.correct_names && wants_diarization {
+        return Err(DictationError::SettingsError(
+            "--correct-names is not available with --diarize or --meeting-json".to_string(),
+        ));
+    }
     let needs_whisper = wants_diarization
         || args.vad
         || args.beam_size.is_some()
@@ -178,6 +183,7 @@ pub(super) fn file_options(args: &TranscribeArgs) -> FileOptions {
     FileOptions {
         progress_json: args.progress_json,
         correct_hints: args.correct_hints,
+        correct_names: args.correct_names,
         decoder: DecoderFlags {
             vad: args.vad,
             no_vad: args.no_vad,

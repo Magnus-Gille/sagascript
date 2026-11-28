@@ -139,6 +139,14 @@ pub struct TranscribeArgs {
     #[arg(long, requires = "json")]
     pub correct_hints: bool,
 
+    /// Opt in to repairing misheard names towards the capitalised single-word
+    /// terms of the selected dictionary, by sound and spelling (no model).
+    /// Only capitalised words, and 2-3 word splits, that are not themselves
+    /// terms are changed. Requires --json so every correction is reported.
+    /// Works with Whisper and Pianissimo; not with --diarize.
+    #[arg(long, requires = "json")]
+    pub correct_names: bool,
+
     /// Enable voice activity detection (Silero VAD) to skip non-speech regions,
     /// reducing silence hallucination and repetition loops. Downloads a small
     /// model on first use. Overrides the `vad_enabled` setting. Diarized VAD is

@@ -1866,6 +1866,7 @@ mod assembling_the_plain_result {
             duration: audio.len() as f64 / 16_000.0,
             glossary,
             hint_vocabulary: None,
+            name_vocabulary: None,
             language_evidence: evidence,
         })
     }
