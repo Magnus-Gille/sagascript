@@ -665,7 +665,11 @@ pub(super) fn vad_speech_spans(
         .map(|segment| (to_sample(segment.start), to_sample(segment.end)))
         .collect();
     let padded = pad_and_merge_spans(&raw, audio.len(), VAD_SPAN_PAD_SAMPLES);
-    Ok(split_long_spans(&padded, VAD_MAX_SPAN_SAMPLES))
+    Ok(split_long_spans(
+        &padded,
+        VAD_MAX_SPAN_SAMPLES,
+        context.probabilities(),
+    ))
 }
 
 /// whisper.cpp leaves its frame loop on a compute error and still reports
@@ -676,20 +680,44 @@ fn vad_scan_completed(probabilities: &[f32]) -> bool {
     probabilities.last().is_some_and(|&last| last > 0.0)
 }
 
-/// Longest span handed to one decode; a longer one is split evenly.
+/// Longest span handed to one decode.
 const VAD_MAX_SPAN_SAMPLES: usize = 28 * 16_000;
+/// Samples behind each probability of the Silero VAD at 16 kHz.
+const VAD_FRAME_SAMPLES: usize = 512;
 
-/// Split any span longer than `max` into equal parts no longer than `max`.
-fn split_long_spans(spans: &[(usize, usize)], max: usize) -> Vec<(usize, usize)> {
+/// Cut every span longer than `max` where the VAD heard the least speech in the
+/// second half of its reach, so the cut falls in a pause rather than inside a
+/// word. The last piece keeps at least an eighth of `max`. The VAD's own
+/// maximum speech duration does not bound the length: whisper.cpp merges the
+/// pieces again when less than 200 ms separates them, and padding merges more.
+fn split_long_spans(
+    spans: &[(usize, usize)],
+    max: usize,
+    probabilities: &[f32],
+) -> Vec<(usize, usize)> {
     let mut out = Vec::with_capacity(spans.len());
-    for &(start, end) in spans {
-        let len = end - start;
-        let parts = len.div_ceil(max).max(1);
-        for part in 0..parts {
-            out.push((start + len * part / parts, start + len * (part + 1) / parts));
+    for &(mut start, end) in spans {
+        while end - start > max {
+            let reach = (start + max).min(end - max / 8);
+            let cut = quietest_point(probabilities, start + max / 2, reach).unwrap_or(reach);
+            out.push((start, cut));
+            start = cut;
         }
+        out.push((start, end));
     }
     out
+}
+
+/// Middle of the least speech-like VAD frame whose middle lies in `from..=to`,
+/// the latest one on a tie.
+fn quietest_point(probabilities: &[f32], from: usize, to: usize) -> Option<usize> {
+    let middle = |frame: usize| frame * VAD_FRAME_SAMPLES + VAD_FRAME_SAMPLES / 2;
+    let frames = from / VAD_FRAME_SAMPLES..probabilities.len().min(to / VAD_FRAME_SAMPLES + 1);
+    frames
+        .rev()
+        .filter(|&frame| (from..=to).contains(&middle(frame)))
+        .min_by(|&a, &b| probabilities[a].total_cmp(&probabilities[b]))
+        .map(middle)
 }
 
 /// Pad every span by `pad` samples on both sides, clamp to `len` and merge
@@ -792,12 +820,57 @@ mod vad_span_tests {
         );
     }
 
+    /// Probability 0.9 for `frames` frames, with the given frames quieter.
+    fn probabilities(frames: usize, quiet: &[(usize, f32)]) -> Vec<f32> {
+        let mut all = vec![0.9; frames];
+        for &(frame, probability) in quiet {
+            all[frame] = probability;
+        }
+        all
+    }
+
     #[test]
-    fn long_spans_are_split_evenly_under_the_limit() {
+    fn a_long_span_is_cut_at_the_quietest_frame_within_reach() {
+        use super::{split_long_spans, VAD_FRAME_SAMPLES as F};
+        // Frame 20 is quieter still but too early, frame 90 too late.
+        let probs = probabilities(150, &[(20, 0.0), (70, 0.2), (85, 0.4), (90, 0.1)]);
+        let cut = 70 * F + F / 2;
+        assert_eq!(
+            split_long_spans(&[(0, 150 * F)], 80 * F, &probs),
+            vec![(0, cut), (cut, 150 * F)]
+        );
+    }
+
+    #[test]
+    fn every_piece_of_a_very_long_span_fits_and_the_tail_is_not_tiny() {
+        use super::{split_long_spans, VAD_FRAME_SAMPLES as F};
+        let max = 80 * F;
+        for frames in [81, 160, 161, 1_000] {
+            // Speech throughout: the latest allowed frame wins.
+            let probs = probabilities(frames, &[]);
+            let pieces = split_long_spans(&[(0, frames * F)], max, &probs);
+            assert_eq!(pieces.first().unwrap().0, 0);
+            assert_eq!(pieces.last().unwrap().1, frames * F);
+            for pair in pieces.windows(2) {
+                assert_eq!(pair[0].1, pair[1].0);
+            }
+            for &(start, end) in &pieces {
+                assert!(end - start <= max, "{frames}: {pieces:?}");
+                assert!(end - start >= max / 8, "{frames}: {pieces:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn short_spans_stay_whole_and_missing_probabilities_still_cut() {
         use super::split_long_spans;
         assert_eq!(
-            split_long_spans(&[(0, 250), (300, 400)], 100),
-            vec![(0, 83), (83, 166), (166, 250), (300, 400)]
+            split_long_spans(&[(0, 100), (300, 400)], 100, &[]),
+            vec![(0, 100), (300, 400)]
+        );
+        assert_eq!(
+            split_long_spans(&[(0, 250)], 100, &[]),
+            vec![(0, 100), (100, 200), (200, 250)]
         );
     }
 
