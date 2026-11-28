@@ -9,8 +9,8 @@ use std::time::Instant;
 use sagascript_core::error::DictationError;
 use sagascript_core::glossary::{Glossary, GlossaryCorrection};
 use sagascript_core::models::{Language, PianissimoModel};
-use sagascript_core::name_matching::correct_names;
 use sagascript_core::transcription::engine_host::{BoostReport, BoostSpec, WindowTiming};
+use sagascript_core::transcription::name_matching::correct_names;
 use sagascript_core::transcription::pianissimo_backend::{
     PianissimoBackend, PianissimoResult, StreamStats, WarmInfo,
 };

@@ -2,7 +2,7 @@
 //! aliases of the glossary and the strict one-edit `--correct-hints` repair.
 
 use sagascript_core::glossary::{squash_key, squash_windows, Glossary};
-use sagascript_core::name_matching::correct_names_in_context;
+use sagascript_core::transcription::name_matching::correct_names_in_context;
 use sagascript_core::transcription::TranscriptSegment;
 
 /// Segment scores in this band are uncertain enough to consider an explicit

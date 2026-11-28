@@ -1,7 +1,7 @@
 //! Text-level evaluation of `name_matching::correct_names` (SAGA-585).
 //! Usage: name_correction_eval PAIRS.jsonl [hypothesis-field] [from-clip] [to-clip]
 //! Glossary = capitalised, non-sentence-initial tokens of every reference.
-use sagascript_core::name_matching::correct_names;
+use sagascript_core::transcription::name_matching::correct_names;
 use std::collections::BTreeSet;
 
 fn norm(s: &str) -> Vec<String> {
