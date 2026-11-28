@@ -396,6 +396,13 @@ pub struct LoadResult {
     pub vocab_size: u32,
     /// A real token id: 0 is a valid id, so a missing value must not read as 0.
     pub blank_id: u32,
+    /// The compute backend the host actually loaded the model on (`"cpu"`, `"npu"`), when it
+    /// reports one. Optional: the Core ML host does not, and older hosts never did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    /// Why that backend was chosen or fell back, for diagnostics (never parsed by the client).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_reason: Option<String>,
 }
 
 /// One SentencePiece token; `start`/`duration` are relative to the window.

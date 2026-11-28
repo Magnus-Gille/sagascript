@@ -381,3 +381,29 @@ fn integer_fields_reject_floats_and_booleans() {
         );
     }
 }
+
+#[test]
+fn load_result_backend_is_optional_and_round_trips() {
+    // A host that does not report a backend (Core ML, older hosts) must still parse, and must
+    // not emit the fields, so the shared test vectors stay byte-identical.
+    let old: LoadResult = serde_json::from_str(
+        r#"{"model_id":"m","load_ms":1,"compiled":false,"window_s":1.0,
+            "frame_s":0.08,"vocab_size":3,"blank_id":2}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        (old.backend.as_deref(), old.backend_reason.as_deref()),
+        (None, None)
+    );
+    let text = serde_json::to_string(&old).unwrap();
+    assert!(!text.contains("backend"), "{text}");
+
+    let new: LoadResult = serde_json::from_str(
+        r#"{"model_id":"m","load_ms":1,"compiled":false,"window_s":1.0,"frame_s":0.08,
+            "vocab_size":3,"blank_id":2,"backend":"cpu","backend_reason":"cpu requested"}"#,
+    )
+    .unwrap();
+    assert_eq!(new.backend.as_deref(), Some("cpu"));
+    let again: LoadResult = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+    assert_eq!(again, new);
+}

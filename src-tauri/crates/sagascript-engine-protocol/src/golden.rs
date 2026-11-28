@@ -372,6 +372,8 @@ impl FakeEngine {
             frame_s: r.frame_s,
             vocab_size: r.vocab_size,
             blank_id: r.blank_id,
+            backend: None,
+            backend_reason: None,
         })
     }
 

@@ -1367,7 +1367,7 @@ impl Inner {
         cancel: Option<&CancelToken>,
     ) -> Result<()> {
         let r = self.load_locked(proc, cancel)?;
-        tracing::info!(model_id = %r.model_id, load_ms = r.load_ms, window_s = r.window_s, compiled = r.compiled, "engine host model loaded");
+        tracing::info!(model_id = %r.model_id, load_ms = r.load_ms, window_s = r.window_s, compiled = r.compiled, backend = r.backend.as_deref().unwrap_or("unreported"), backend_reason = r.backend_reason.as_deref().unwrap_or(""), "engine host model loaded");
         let mut st = self.lock_state();
         let base = st.base_caps.clone().expect("base caps set with proc");
         st.caps = Some(effective_capabilities(&base, r.window_s)?);

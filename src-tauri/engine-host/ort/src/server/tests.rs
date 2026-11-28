@@ -139,6 +139,8 @@ impl Engine for Arc<MockEngine> {
             frame_s: 0.08,
             vocab_size: 10,
             blank_id: 9,
+            backend: None,
+            backend_reason: None,
         })
     }
     fn transcribe(
