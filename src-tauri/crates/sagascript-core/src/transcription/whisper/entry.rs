@@ -629,6 +629,9 @@ const VAD_MAX_SPEECH_S: f32 = 28.0;
 /// and merged when the padding makes neighbours touch. Empty when no speech.
 fn vad_speech_spans(vad_path: &str, audio: &[f32]) -> Result<Vec<(usize, usize)>, DictationError> {
     model::verify_vad_model(std::path::Path::new(vad_path))?;
+    if audio.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut context =
         WhisperVadContext::new(vad_path, WhisperVadContextParams::new()).map_err(|error| {
             DictationError::TranscriptionFailed(format!("VAD init failed: {error}"))
@@ -638,15 +641,31 @@ fn vad_speech_spans(vad_path: &str, audio: &[f32]) -> Result<Vec<(usize, usize)>
     vad.set_min_silence_duration(VAD_MIN_SILENCE_MS);
     vad.set_max_speech_duration(VAD_MAX_SPEECH_S);
     vad.set_speech_pad(50);
+    let vad_failed =
+        |detail: String| DictationError::TranscriptionFailed(format!("VAD failed: {detail}"));
+    context
+        .detect_speech(audio)
+        .map_err(|error| vad_failed(error.to_string()))?;
+    if !vad_scan_completed(context.probabilities()) {
+        return Err(vad_failed("speech detection stopped early".to_string()));
+    }
     let segments = context
-        .segments_from_samples(vad, audio)
-        .map_err(|error| DictationError::TranscriptionFailed(format!("VAD failed: {error}")))?;
+        .segments_from_probabilities(vad)
+        .map_err(|error| vad_failed(error.to_string()))?;
     let to_sample = |centiseconds: f32| (centiseconds.max(0.0) as f64 * 160.0).round() as usize;
     let raw: Vec<(usize, usize)> = segments
         .map(|segment| (to_sample(segment.start), to_sample(segment.end)))
         .collect();
     let padded = pad_and_merge_spans(&raw, audio.len(), VAD_SPAN_PAD_SAMPLES);
     Ok(split_long_spans(&padded, VAD_MAX_SPAN_SAMPLES))
+}
+
+/// whisper.cpp leaves its frame loop on a compute error and still reports
+/// success, so the remaining probabilities keep the zero they were allocated
+/// with. The model ends in a sigmoid and stays above zero even for digital
+/// silence, so a trailing exact zero means the scan did not finish.
+fn vad_scan_completed(probabilities: &[f32]) -> bool {
+    probabilities.last().is_some_and(|&last| last > 0.0)
 }
 
 /// Longest span handed to one decode; a longer one is split evenly.
@@ -772,6 +791,29 @@ mod vad_span_tests {
             split_long_spans(&[(0, 250), (300, 400)], 100),
             vec![(0, 83), (83, 166), (166, 250), (300, 400)]
         );
+    }
+
+    #[test]
+    fn a_zero_tail_means_the_vad_scan_stopped_early() {
+        use super::vad_scan_completed;
+        assert!(!vad_scan_completed(&[0.9, 0.2, 0.0, 0.0]));
+        assert!(!vad_scan_completed(&[0.0]));
+        assert!(!vad_scan_completed(&[]));
+        assert!(vad_scan_completed(&[0.9, 0.0, 0.001]));
+    }
+
+    /// Guards the assumption behind `vad_scan_completed` against the real
+    /// model. Needs the downloaded Silero VAD model.
+    #[test]
+    #[ignore = "needs the downloaded Silero VAD model"]
+    fn digital_silence_scans_to_completion_with_the_real_model() {
+        let path = crate::transcription::model::vad_model_path();
+        let path = path.to_str().unwrap();
+        for samples in [1, 512, 16_000 * 30, 16_000 * 600 + 7] {
+            let spans = super::vad_speech_spans(path, &vec![0.0; samples])
+                .expect("silence is not a VAD failure");
+            assert!(spans.is_empty());
+        }
     }
 
     #[test]
