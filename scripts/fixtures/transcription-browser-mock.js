@@ -410,6 +410,7 @@ mockIPC(async (cmd, args = {}) => {
     case "recover_recordings": return recorder.recoveryNotes;
     case "transcribe_recording": return `Transcript of ${args.folderName}`;
     case "get_recording_folder_info": return recorder.folder;
+    case "get_system_audio_unavailable": return null;
     case "set_recording_quality": recorderSettings.recording_quality = args.quality; return null;
     case "set_recording_source": recorderSettings.recording_source = args.source; return null;
     case "set_recording_directory":

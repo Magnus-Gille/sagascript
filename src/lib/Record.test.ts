@@ -166,6 +166,51 @@ describe("recording", () => {
     expect(screen.getByRole("button", { name: "Change…" })).toBeDisabled();
   });
 
+  test("the source is chosen, saved and locked while recording", async () => {
+    const backend = recorderBackend();
+    const user = await renderRecord(backend);
+    const mic = screen.getByRole("radio", { name: "Microphone" });
+    const both = screen.getByRole("radio", { name: "Both" });
+    expect(mic).toBeChecked();
+    expect(screen.getByRole("radio", { name: "System audio" })).toBeEnabled();
+
+    await user.click(both);
+    await waitFor(() => expect(backend.callsTo("set_recording_source")).toEqual([{ source: "both" }]));
+    expect(both).toBeChecked();
+    expect(screen.getByText(/other people on a call/)).toBeInTheDocument();
+
+    await startedRecording(backend, user);
+    expect(both).toBeDisabled();
+    expect(mic).toBeDisabled();
+  });
+
+  test("the saved source is the one selected", async () => {
+    const backend = recorderBackend({}, { recording_source: "both" });
+    await renderRecord(backend);
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Both" })).toBeChecked());
+  });
+
+  test("where system audio is off, only the microphone and both can be chosen and the reason is shown", async () => {
+    const reason = "system audio needs macOS 14.4 or later";
+    const backend = recorderBackend({ get_system_audio_unavailable: () => reason }, { recording_source: "both" });
+    await renderRecord(backend);
+    await waitFor(() => expect(screen.getByRole("radio", { name: "System audio" })).toBeDisabled());
+    expect(screen.getByRole("radio", { name: "Microphone" })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: "Both" })).toBeEnabled();
+    expect(screen.getByText(`Only the microphone is recorded here: ${reason}.`)).toBeInTheDocument();
+  });
+
+  test("a failed save puts the previous source back", async () => {
+    const backend = recorderBackend({
+      set_recording_source: () => {
+        throw backendError("invalid_setting_value", "no");
+      },
+    });
+    const user = await renderRecord(backend);
+    await user.click(screen.getByRole("radio", { name: "Both" }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Microphone" })).toBeChecked());
+  });
+
   test("the saved quality is the one selected", async () => {
     const backend = recorderBackend({}, { recording_quality: "compact" });
     await renderRecord(backend);

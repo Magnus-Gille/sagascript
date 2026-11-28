@@ -272,6 +272,21 @@ pub async fn get_recording_folder_info(
     blocking(move || folder_info_on_disk(&settings, path.as_deref())).await
 }
 
+/// Why system audio cannot be recorded here, or null when it can (decision D3).
+/// The Record window disables the system source with this text.
+#[tauri::command]
+pub async fn get_system_audio_unavailable() -> Result<Option<String>, CommandError> {
+    Ok(system_audio_unavailable_reason(
+        sagascript_core::recording::capture::availability::probe(),
+    ))
+}
+
+fn system_audio_unavailable_reason(
+    support: sagascript_core::recording::capture::SystemAudioSupport,
+) -> Option<String> {
+    (!support.is_supported()).then(|| support.reason().to_string())
+}
+
 // -- Settings ----------------------------------------------------------------------
 
 #[tauri::command]
