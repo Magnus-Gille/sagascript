@@ -15,7 +15,9 @@ use sagascript_core::transcription::{normalize_nonspeech_markers, TranscriptSegm
 
 use super::args::TranscribeArgs;
 use super::resolve::model_id_string;
-use super::vocab_correction::{apply_glossary_corrections, apply_hint_corrections};
+use super::vocab_correction::{
+    apply_glossary_corrections, apply_hint_corrections, apply_name_corrections,
+};
 use crate::exit::{dictation_error_code, ErrorObject, JsonOutput};
 use crate::output::{errln, outln, Out, WriteError};
 use sagascript_core::meeting::pipeline::inference::LanguageEvidence;
@@ -33,6 +35,8 @@ pub(super) struct PlainInput<'a> {
     pub(super) glossary: &'a Glossary,
     /// The vocabulary `--correct-hints` repairs towards; `None` without the flag.
     pub(super) hint_vocabulary: Option<&'a [String]>,
+    /// The terms `--correct-names` repairs towards; `None` without the flag.
+    pub(super) name_vocabulary: Option<Vec<String>>,
     pub(super) language_evidence: &'a LanguageEvidence,
 }
 
@@ -58,6 +62,7 @@ pub(super) fn assemble_plain_result(input: PlainInput<'_>) -> PlainResult {
         duration,
         glossary,
         hint_vocabulary,
+        name_vocabulary,
         language_evidence,
     } = input;
     // On Whisper's own words, before the corrections move them towards the prompt.
@@ -65,6 +70,9 @@ pub(super) fn assemble_plain_result(input: PlainInput<'_>) -> PlainResult {
     let mut corrections = apply_glossary_corrections(&mut segments, glossary);
     if let Some(vocabulary) = hint_vocabulary {
         corrections.extend(apply_hint_corrections(&mut segments, vocabulary, glossary));
+    }
+    if let Some(terms) = &name_vocabulary {
+        corrections.extend(apply_name_corrections(&mut segments, terms));
     }
     let repetition = analyze_repetition(&segments);
     let quarantined = |index: usize| {

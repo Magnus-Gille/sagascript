@@ -70,6 +70,9 @@ pub(super) fn run_plain(
         duration: audio.duration_seconds(),
         glossary,
         hint_vocabulary: file_options.correct_hints.then_some(correction_vocabulary),
+        name_vocabulary: file_options
+            .correct_names
+            .then(|| glossary.single_word_terms()),
         language_evidence: &language_evidence,
     });
     emit_warnings(out, &result.warnings);

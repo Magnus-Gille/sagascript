@@ -58,6 +58,9 @@ pub struct FileOptions {
     /// `--correct-hints`: a plain run repairs words towards the hint, a
     /// diarized run refuses it.
     pub correct_hints: bool,
+    /// `--correct-names`: a plain run repairs misheard names towards the
+    /// capitalised dictionary terms (SAGA-585); a diarized run refuses it.
+    pub correct_names: bool,
     pub decoder: DecoderFlags,
     /// `--diarize` and what goes with it; `None` is a plain run.
     #[cfg(feature = "diarization")]
