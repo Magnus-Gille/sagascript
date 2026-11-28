@@ -164,6 +164,15 @@ fn match_cost(window: &str, term: &Term, words: usize) -> Option<(usize, usize)>
     allowed.then_some((key_distance, raw))
 }
 
+/// Whether the word at byte `start` opens the text or a sentence.
+fn opens_sentence(text: &str, start: usize) -> bool {
+    text[..start]
+        .trim_end()
+        .chars()
+        .last()
+        .is_none_or(|c| matches!(c, '.' | '!' | '?' | ':'))
+}
+
 fn starts_upper(word: &str) -> bool {
     word.chars().next().is_some_and(char::is_uppercase)
 }
@@ -200,7 +209,17 @@ pub fn correct_names(text: &str, terms: &[String]) -> (String, Vec<NameCorrectio
     let mut candidates: Vec<(usize, usize, usize, usize, String)> = Vec::new();
     for window in squash_windows(text, 3) {
         let first = &text[window.words[0].0..window.words[0].1];
-        if window.start == 0 || !starts_upper(first) {
+        if opens_sentence(text, window.start) || !starts_upper(first) {
+            continue;
+        }
+        // A split is two or three names' worth of capitals (Men Doza), so a
+        // lowercase word is never swallowed (Carl son til Eva).
+        if window.words.len() > 1
+            && window
+                .words
+                .iter()
+                .any(|(s, e)| !starts_upper(&text[*s..*e]))
+        {
             continue;
         }
         // A hyphen is deliberate in Swedish compounds (Super-G): never joined.
@@ -224,8 +243,7 @@ pub fn correct_names(text: &str, terms: &[String]) -> (String, Vec<NameCorrectio
             if !stem.is_empty() {
                 let mut key = window.key.clone();
                 key.pop();
-                let suffix = &text[last_word.1 - 1..last_word.1];
-                options.push((key, suffix));
+                options.push((key, "s"));
             }
         }
         // Every option competes on cost; the genitive wins a tie, so that
@@ -331,17 +349,24 @@ mod tests {
 
     #[test]
     fn leaves_ordinary_words_alone() {
-        // lowercase, sentence-initial, or also seen in lowercase: never edited.
+        let names = &["Carlsson"];
+        // Each guard on a word that would otherwise match.
+        assert_eq!(fix("han sa karlson idag.", names), "han sa karlson idag."); // lowercase
+        assert_eq!(fix("Karlson kom idag.", names), "Karlson kom idag."); // opens the text
+        assert_eq!(fix(" Karlson kom idag.", names), " Karlson kom idag."); // after whitespace
         assert_eq!(
-            fix("Han bor i en mäler stad.", &["Mahler"]),
-            "Han bor i en mäler stad."
-        );
-        assert_eq!(fix("Mäler är bra.", &["Mahler"]), "Mäler är bra.");
+            fix("Det var bra. Karlson kom.", names),
+            "Det var bra. Karlson kom."
+        ); // sentence start
         assert_eq!(
-            fix("Vi går mäler och Mäler.", &["Mahler"]),
-            "Vi går mäler och Mäler."
+            fix("Vi ser Karlson och karlson.", names),
+            "Vi ser Karlson och karlson."
+        ); // also lowercase
+        assert_eq!(
+            fix("Vi mötte Carl son till Eva.", &["Carlsson"]),
+            "Vi mötte Carl son till Eva."
         );
-        // A capitalised ordinary word that is one letter off a short term.
+        // A capitalised ordinary word one letter off a short term.
         assert_eq!(
             fix("Vi ser Vissa saker.", &["Villa"]),
             "Vi ser Vissa saker."
@@ -367,6 +392,18 @@ mod tests {
         assert_eq!(
             fix("Det är Super-G idag.", &["SuperG"]),
             "Det är Super-G idag."
+        );
+    }
+
+    #[test]
+    fn genitive_suffix_is_lowercase() {
+        assert_eq!(
+            fix("Det var HONGKONGS bil.", &["Hongkong"]),
+            "Det var Hongkongs bil."
+        );
+        assert_eq!(
+            fix("Det var Hongkongs bil.", &["Hongkong"]),
+            "Det var Hongkongs bil."
         );
     }
 
