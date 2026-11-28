@@ -269,6 +269,7 @@ fn build_app(gui_launch_mode: GuiLaunchMode) -> tauri::App {
             commands::recover_recordings,
             commands::transcribe_recording,
             commands::get_recording_folder_info,
+            commands::get_system_audio_unavailable,
             commands::set_recording_quality,
             commands::set_recording_source,
             commands::list_input_devices,

@@ -9,16 +9,19 @@
     deleteRecording,
     getRecordingFolderInfo,
     getRecordingSession,
+    getSystemAudioUnavailable,
     listRecordings,
     readRecorderSettings,
     recoverRecordings,
     revealRecording,
     setRecordingDirectory,
     setRecordingQuality,
+    setRecordingSource,
     startRecordingSession,
     stopRecordingSession,
     transcribeRecording,
   } from "./record-api";
+  import RecordSourcePicker from "./RecordSourcePicker.svelte";
   import { RECORDING_PLAYBACK_FALLBACK, recordingAudioUrl } from "./record-playback";
   import {
     canStart,
@@ -47,7 +50,14 @@
     type RecorderAction,
     type RecorderError,
   } from "./record-state";
-  import type { RecordingFolderInfo, RecordingQuality, RecordingSessionInfo, RecordingSummary, RecoveryNote } from "./record-types";
+  import type {
+    RecordingFolderInfo,
+    RecordingQuality,
+    RecordSource,
+    RecordingSessionInfo,
+    RecordingSummary,
+    RecoveryNote,
+  } from "./record-types";
 
   interface Props {
     /** See RECORDING_PLAYBACK_FALLBACK; a prop so a test can exercise both. */
@@ -62,6 +72,8 @@
 
   let recorder = $state(initialRecorderState);
   let quality = $state<RecordingQuality>("lossless");
+  let source = $state<RecordSource>("mic");
+  let systemUnavailable = $state<string | null>(null);
   let folder = $state<RecordingFolderInfo | null>(null);
   let recordings = $state<RecordingSummary[]>([]);
   let recovery = $state<RecoveryNote[]>([]);
@@ -146,6 +158,7 @@
         readRecorderSettings().then(
           (settings) => {
             quality = settings.recording_quality;
+            source = settings.recording_source;
             dispatch({
               type: "first-use-loaded",
               folderConfirmed: settings.recording_folder_confirmed,
@@ -153,6 +166,10 @@
             });
           },
           (error) => fail(error),
+        ),
+        getSystemAudioUnavailable().then(
+          (reason) => (systemUnavailable = reason),
+          () => undefined,
         ),
         refreshFolder(),
         refreshRecordings(),
@@ -223,6 +240,19 @@
       await setRecordingQuality(next);
     } catch (error) {
       quality = previous;
+      fail(error);
+    }
+  }
+
+  async function chooseSource(next: RecordSource) {
+    if (active || next === source) return;
+    const previous = source;
+    source = next;
+    actionError = null;
+    try {
+      await setRecordingSource(next);
+    } catch (error) {
+      source = previous;
       fail(error);
     }
   }
@@ -491,6 +521,8 @@
       <button type="button" class="primary" onclick={() => void acknowledgeConsent()}>I understand</button>
     </section>
   {/if}
+
+  <RecordSourcePicker {source} unavailableReason={systemUnavailable} disabled={active} onchoose={(next) => void chooseSource(next)} />
 
   <fieldset class="quality" disabled={active}>
     <legend>Quality</legend>

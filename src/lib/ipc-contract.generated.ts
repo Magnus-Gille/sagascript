@@ -107,6 +107,8 @@ export interface CommandMap {
   get_state: { args: NoArgs; result: AppState; error: BackendError };
   /** `commands::get_supported_formats() -> Result<Vec<String>, CommandError>` */
   get_supported_formats: { args: NoArgs; result: string[]; error: BackendError };
+  /** `commands::get_system_audio_unavailable() -> Result<Option<String>, CommandError>` */
+  get_system_audio_unavailable: { args: NoArgs; result: string | null; error: BackendError };
   /** `commands::get_update_result_pending(result_id: String) -> Result<bool, CommandError>` */
   get_update_result_pending: { args: { resultId: string }; result: boolean; error: BackendError };
   /** `commands::hotkey_status() -> Result<HotkeyStatus, CommandError>` */
@@ -281,6 +283,7 @@ export const COMMAND_NAMES = [
   "get_settings",
   "get_state",
   "get_supported_formats",
+  "get_system_audio_unavailable",
   "get_update_result_pending",
   "hotkey_status",
   "is_model_downloaded",
@@ -394,6 +397,7 @@ export const BACKEND_ERROR_COMMANDS = [
   "get_settings",
   "get_state",
   "get_supported_formats",
+  "get_system_audio_unavailable",
   "get_update_result_pending",
   "hotkey_status",
   "is_model_downloaded",
@@ -512,6 +516,7 @@ export const COMMAND_ARGUMENTS: {
   get_settings: { required: [], optional: [] },
   get_state: { required: [], optional: [] },
   get_supported_formats: { required: [], optional: [] },
+  get_system_audio_unavailable: { required: [], optional: [] },
   get_update_result_pending: { required: ["resultId"], optional: [] },
   hotkey_status: { required: [], optional: [] },
   is_model_downloaded: { required: ["whisperModel"], optional: [] },

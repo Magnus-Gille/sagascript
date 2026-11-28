@@ -153,3 +153,24 @@ fn transport_contract_get_recording_folder_info() {
     });
     contract::assert_fixture("get_recording_folder_info.json", &actual);
 }
+
+#[test]
+fn system_audio_is_off_with_its_reason_and_on_with_none() {
+    use sagascript_core::recording::capture::SystemAudioSupport;
+
+    assert_eq!(
+        system_audio_unavailable_reason(SystemAudioSupport::Supported),
+        None
+    );
+    for support in [
+        SystemAudioSupport::OsTooOld,
+        SystemAudioSupport::UnsupportedArch,
+        SystemAudioSupport::UnsupportedOs,
+        SystemAudioSupport::NoBackend,
+    ] {
+        assert_eq!(
+            system_audio_unavailable_reason(support).as_deref(),
+            Some(support.reason())
+        );
+    }
+}
