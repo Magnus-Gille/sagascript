@@ -584,7 +584,11 @@ fn doctor_steps(probe: &Probe, verify_model: bool) -> DoctorReport {
                 .snapshot()
                 .last_load
                 .map_or("loaded".to_string(), |l| {
-                    format!("load {} ms (compiled: {})", l.load_ms, l.compiled)
+                    let backend = l
+                        .backend
+                        .as_deref()
+                        .map_or(String::new(), |b| format!(", backend: {b}"));
+                    format!("load {} ms (compiled: {}{backend})", l.load_ms, l.compiled)
                 })
         })
         .map_err(|e| e.to_string());

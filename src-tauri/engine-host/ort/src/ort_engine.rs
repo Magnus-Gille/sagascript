@@ -351,6 +351,8 @@ impl OrtEngine {
             frame_s: 0.01 * subsampling,
             vocab_size: vocab.len() as u32,
             blank_id: vocab.blank_id(),
+            backend: Some("cpu".into()),
+            backend_reason: Some("the ONNX Runtime host runs on the CPU".into()),
         };
         let loaded = Arc::new(Loaded {
             model_id: params.model_id.clone(),
