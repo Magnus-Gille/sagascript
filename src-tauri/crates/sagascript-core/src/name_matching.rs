@@ -167,7 +167,13 @@ fn match_cost(window: &str, term: &Term, words: usize) -> Option<(usize, usize)>
 /// Whether the word at byte `start` opens the text or a sentence.
 fn opens_sentence(text: &str, start: usize) -> bool {
     text[..start]
-        .trim_end()
+        .trim_end_matches(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '"' | '\'' | '(' | '[' | '«' | '»' | '“' | '”' | '–' | '—'
+                )
+        })
         .chars()
         .last()
         .is_none_or(|c| matches!(c, '.' | '!' | '?' | ':'))
@@ -180,8 +186,21 @@ fn starts_upper(word: &str) -> bool {
 /// Repairs capitalised words and 2–3 word splits of `text` that sound like a
 /// term of `terms`. Returns the new text and the applied corrections.
 pub fn correct_names(text: &str, terms: &[String]) -> (String, Vec<NameCorrection>) {
+    correct_names_in_context(text, terms, text)
+}
+
+/// Like [`correct_names`], for one segment of a larger transcript: `context`
+/// is the whole transcript, so a lowercase occurrence in another segment still
+/// protects the word. A segment start counts as a sentence start (conservative).
+pub fn correct_names_in_context(
+    text: &str,
+    terms: &[String],
+    context: &str,
+) -> (String, Vec<NameCorrection>) {
+    let mut seen = std::collections::HashSet::new();
     let targets: Vec<Term> = terms
         .iter()
+        .filter(|t| seen.insert(t.as_str()))
         .filter(|t| starts_upper(t) && t.chars().all(char::is_alphabetic))
         .map(|t| Term {
             text: t,
@@ -193,18 +212,16 @@ pub fn correct_names(text: &str, terms: &[String]) -> (String, Vec<NameCorrectio
     if targets.is_empty() {
         return (text.to_string(), Vec::new());
     }
-    let lower_text = text.to_lowercase();
-    let is_exact_term = |word: &str| {
-        let key = squash_key(word);
-        terms.iter().any(|t| squash_key(t) == key)
-    };
-    let lowercase_elsewhere = |word: &str| {
-        let lower = word.to_lowercase();
-        // A whole-word lowercase occurrence of the same word.
-        text.split(|c: char| !c.is_alphanumeric())
-            .any(|w| w == lower && !w.is_empty())
-            && lower_text.contains(&lower)
-    };
+    let term_keys: std::collections::HashSet<String> =
+        terms.iter().map(|t| squash_key(t)).collect();
+    let is_exact_term = |word: &str| term_keys.contains(&squash_key(word));
+    let lower_words: std::collections::HashSet<String> = context
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && w.chars().next().is_some_and(char::is_lowercase))
+        .map(str::to_string)
+        .collect();
+    // A whole-word lowercase occurrence of the same (joined) word.
+    let lowercase_elsewhere = |key: &str| lower_words.contains(key);
 
     let mut candidates: Vec<(usize, usize, usize, usize, String)> = Vec::new();
     for window in squash_windows(text, 3) {
@@ -226,7 +243,7 @@ pub fn correct_names(text: &str, terms: &[String]) -> (String, Vec<NameCorrectio
         if text[window.start..window.end].contains('-') {
             continue;
         }
-        if window.words.len() == 1 && lowercase_elsewhere(first) {
+        if lowercase_elsewhere(&window.key) {
             continue;
         }
         if window
@@ -405,6 +422,30 @@ mod tests {
             fix("Det var Hongkongs bil.", &["Hongkong"]),
             "Det var Hongkongs bil."
         );
+    }
+
+    #[test]
+    fn duplicate_terms_and_lowercase_splits_and_quotes() {
+        assert_eq!(
+            fix("Jag såg Karlson idag.", &["Carlsson", "Carlsson"]),
+            "Jag såg Carlsson idag."
+        );
+        assert_eq!(
+            fix("Vi har sett Men Doza och mendoza.", &["Mendoza"]),
+            "Vi har sett Men Doza och mendoza."
+        );
+        assert_eq!(
+            fix("Han sa: \"Karlson kom.\"", &["Carlsson"]),
+            "Han sa: \"Karlson kom.\""
+        );
+    }
+
+    #[test]
+    fn context_lowercase_protects_across_segments() {
+        let t = terms(&["Carlsson"]);
+        let (text, _) =
+            correct_names_in_context("Vi såg Karlson idag.", &t, "Vi såg Karlson idag. karlson");
+        assert_eq!(text, "Vi såg Karlson idag.");
     }
 
     #[test]

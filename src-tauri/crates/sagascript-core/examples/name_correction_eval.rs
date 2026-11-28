@@ -42,6 +42,10 @@ fn names(text: &str) -> Vec<String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() < 2 {
+        eprintln!("usage: name_correction_eval PAIRS.jsonl [field] [from] [to]");
+        std::process::exit(2);
+    }
     let field = args.get(2).map(String::as_str).unwrap_or("pianissimo");
     let (lo, hi) = (
         args.get(3).and_then(|v| v.parse().ok()).unwrap_or(0usize),
@@ -117,7 +121,7 @@ fn main() {
     }
     println!(
         "field={field} clips={lo}..{} words={words}",
-        hi.min(rows.len() - 1)
+        hi.min(rows.len().saturating_sub(1))
     );
     println!(
         "WER before {:.3}% after {:.3}%",

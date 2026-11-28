@@ -62,7 +62,7 @@ Name repair (SAGA-585), only under `--correct-names` (needs `--json`; Whisper
 and Pianissimo files, not `--diarize`): capitalised single-word dictionary
 terms of at least 5 letters are repair targets. A transcript word (or a 2–3
 word split joined across whitespace, never across a hyphen) is rewritten to the
-term when it starts with an uppercase letter, does not open the text or a sentence, every word of a split is capitalised, is not
+term when it starts with an uppercase letter, does not open the text, a segment or a sentence (after `.`, `!`, `?` or `:`, quotes ignored), every word of a split is capitalised, is not
 itself a term, and its lowercase form is absent from the text. Closeness is
 measured on a Swedish-aware phonetic key (sj/skj/stj/tj/kj/sch/ch, c/k/s, ph/f,
 w/v, z/s, y/i/j, u/å/o, doubles collapse): same first sound; splits must match
