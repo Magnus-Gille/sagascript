@@ -106,7 +106,7 @@ attribution as well. No matching CoreML encoder is supplied for the fine-tune.
 | console | 0.16.6 | MIT | [upstream](https://github.com/console-rs/console) |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT | [upstream](https://github.com/RustCrypto/formats) |
 | convert_case | 0.4.0 | MIT | [upstream](https://github.com/rutrum/convert-case) |
-| cookie | 0.18.1 | MIT OR Apache-2.0 | [upstream](https://github.com/SergioBenitez/cookie-rs) |
+| cookie | 0.18.3 | MIT OR Apache-2.0 | [upstream](https://github.com/SergioBenitez/cookie-rs) |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 | [upstream](https://github.com/servo/core-foundation-rs) |
 | core-foundation | 0.9.4 | MIT OR Apache-2.0 | [upstream](https://github.com/servo/core-foundation-rs) |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | [upstream](https://github.com/servo/core-foundation-rs) |
@@ -5793,7 +5793,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### 47c8d25246e6
 
-Components: Rust cookie@0.18.1
+Components: Rust cookie@0.18.3
 
 Source filenames: LICENSE-MIT
 
@@ -21464,7 +21464,7 @@ THE SOFTWARE.
 
 ### c859d211879e
 
-Components: Rust cookie@0.18.1
+Components: Rust cookie@0.18.3
 
 Source filenames: LICENSE-APACHE
 
