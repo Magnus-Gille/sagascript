@@ -3,8 +3,11 @@
 
   interface Props {
     source: RecordSource;
-    /** Why system audio cannot be recorded here, or null when it can (decision D3). */
-    unavailableReason: string | null;
+    /**
+     * Why system audio cannot be recorded here (decision D3): null when it can,
+     * undefined while that is not yet known (then it cannot be chosen either).
+     */
+    unavailableReason: string | null | undefined;
     /** Locked while a recording runs. */
     disabled: boolean;
     onchoose: (next: RecordSource) => void;
@@ -19,6 +22,7 @@
 
   /** Only `system` cannot be chosen where system audio is off; `both` still records the microphone. */
   const blocked = (id: RecordSource) => id === "system" && unavailableReason !== null;
+  const known = $derived(unavailableReason !== undefined);
   const needsSystem = $derived(source !== "mic");
 </script>
 
@@ -40,7 +44,9 @@
       <span class="choice-hint" id="source-hint-{option.id}">{option.hint}</span>
     </label>
   {/each}
-  {#if unavailableReason}
+  {#if !known}
+    <!-- Checking what this computer can record. -->
+  {:else if unavailableReason}
     <p class="note">
       {#if source === "system"}
         Nothing can be recorded from the system source: {unavailableReason}. Choose another source.

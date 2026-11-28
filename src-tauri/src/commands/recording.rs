@@ -276,9 +276,11 @@ pub async fn get_recording_folder_info(
 /// The Record window disables the system source with this text.
 #[tauri::command]
 pub async fn get_system_audio_unavailable() -> Result<Option<String>, CommandError> {
-    Ok(system_audio_unavailable_reason(
-        sagascript_core::recording::capture::availability::probe(),
-    ))
+    // The probe may run `sw_vers`: keep it off the async runtime.
+    blocking(|| {
+        system_audio_unavailable_reason(sagascript_core::recording::capture::availability::probe())
+    })
+    .await
 }
 
 fn system_audio_unavailable_reason(

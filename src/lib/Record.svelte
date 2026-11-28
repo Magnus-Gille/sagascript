@@ -73,7 +73,11 @@
   let recorder = $state(initialRecorderState);
   let quality = $state<RecordingQuality>("lossless");
   let source = $state<RecordSource>("mic");
-  let systemUnavailable = $state<string | null>(null);
+  /** Why system audio is off here; null when on, undefined until checked (then it cannot be chosen). */
+  let systemUnavailable = $state<string | null | undefined>(undefined);
+  let sourceSave = 0;
+  /** Saved as `system` where nothing can be recorded from it: starting would fail, so it is blocked. */
+  const sourceBlocked = $derived(source === "system" && systemUnavailable !== null);
   let folder = $state<RecordingFolderInfo | null>(null);
   let recordings = $state<RecordingSummary[]>([]);
   let recovery = $state<RecoveryNote[]>([]);
@@ -169,7 +173,7 @@
         ),
         getSystemAudioUnavailable().then(
           (reason) => (systemUnavailable = reason),
-          () => undefined,
+          () => (systemUnavailable = "this computer could not be checked"),
         ),
         refreshFolder(),
         refreshRecordings(),
@@ -196,7 +200,7 @@
   });
 
   async function start() {
-    if (!canStart(recorder)) return;
+    if (!canStart(recorder) || sourceBlocked) return;
     actionError = null;
     statusMessage = "";
     transcripts = {};
@@ -240,12 +244,14 @@
   async function chooseSource(next: RecordSource) {
     if (active || next === source) return;
     const previous = source;
+    const save = ++sourceSave;
     source = next;
     actionError = null;
     try {
       await setRecordingSource(next);
     } catch (error) {
-      source = previous;
+      // A newer choice already replaced this one: its outcome decides.
+      if (save === sourceSave) source = previous;
       fail(error);
     }
   }
@@ -462,7 +468,7 @@
     <button
       type="button"
       class="primary big"
-      disabled={!canStart(recorder)}
+      disabled={!canStart(recorder) || sourceBlocked}
       aria-describedby={step === "done" ? undefined : "first-use"}
       onclick={() => void start()}
     >
