@@ -200,6 +200,28 @@ describe("recording", () => {
     expect(screen.getByText(`Only the microphone is recorded here: ${reason}.`)).toBeInTheDocument();
   });
 
+  test("recording cannot start from a saved system source where system audio is off", async () => {
+    const reason = "system audio is not built into this version";
+    const backend = recorderBackend({ get_system_audio_unavailable: () => reason }, { recording_source: "system" });
+    await renderRecord(backend);
+    expect(await screen.findByText(new RegExp(`Choose another source`))).toBeInTheDocument();
+    expect(startButton()).toBeDisabled();
+
+    await userEvent.setup().click(screen.getByRole("radio", { name: "Microphone" }));
+    await waitFor(() => expect(startButton()).toBeEnabled());
+  });
+
+  test("system audio cannot be chosen while it is not known whether the computer supports it", async () => {
+    const backend = recorderBackend({
+      get_system_audio_unavailable: () => {
+        throw backendError("recording_io", "x");
+      },
+    });
+    await renderRecord(backend);
+    await waitFor(() => expect(screen.getByRole("radio", { name: "System audio" })).toBeDisabled());
+    expect(screen.getByRole("radio", { name: "Both" })).toBeEnabled();
+  });
+
   test("a failed save puts the previous source back", async () => {
     const backend = recorderBackend({
       set_recording_source: () => {
