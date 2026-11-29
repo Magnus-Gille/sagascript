@@ -468,10 +468,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $ortVersion = '1.28.2'
-          $ortZipName = "onnxruntime-win-arm64-$ortVersion.zip"
-          $ortUrl = "https://github.com/microsoft/onnxruntime/releases/download/v$ortVersion/$ortZipName"
-          $expectedHash = 'a3ab2265e52d157ef1c4f4f82f66fc582ce12a780510aac240690ce194b58510'
+          # The GitHub release asset for 1.28.2 disappeared (404 since 2026-11-21, SAGA-586), so the
+          # official Microsoft.ML.OnnxRuntime NuGet package is the source: it is immutable and its
+          # win-arm64 native folder holds the same two DLLs.
+          $ortVersion = '1.28.0'
+          $ortZipName = "microsoft.ml.onnxruntime.$ortVersion.zip"
+          $ortUrl = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ortVersion/microsoft.ml.onnxruntime.$ortVersion.nupkg"
+          $expectedHash = '769d1d3ea8ab6cd69f737c9dd4d4462aa4ad0ccfa106eaf506efc40d7bead5db'
           $sha = (git rev-parse HEAD).Trim()
           $env:SAGASCRIPT_GIT_SHA = $sha
 
@@ -490,7 +493,7 @@ jobs:
           $extractRoot = Join-Path $env:RUNNER_TEMP 'ort-extract'
           if (Test-Path -LiteralPath $extractRoot) { Remove-Item -LiteralPath $extractRoot -Recurse -Force }
           Expand-Archive -LiteralPath $zipPath -DestinationPath $extractRoot
-          $libDir = Join-Path $extractRoot "onnxruntime-win-arm64-$ortVersion\lib"
+          $libDir = Join-Path $extractRoot 'runtimes\win-arm64\native'
 
           # build/engine-host/ is git-ignored, so staging does not dirty the pinned source identity.
           $stage = 'build\engine-host\win-arm64'

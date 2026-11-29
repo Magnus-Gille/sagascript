@@ -436,14 +436,14 @@ FluidInference / FluidAudio contributors), licensed under the
 
 The Windows on ARM installer bundles \`engine-host\\sagascript-engine-host-ort.exe\`
 (\`src-tauri/engine-host/ort\`, a separate Cargo workspace whose crates are listed in
-the Rust table above) together with **ONNX Runtime 1.28.2** (\`onnxruntime.dll\`,
+the Rust table above) together with **ONNX Runtime 1.28.0** (\`onnxruntime.dll\`,
 \`onnxruntime_providers_shared.dll\`) from the official
-[Microsoft ONNX Runtime release](https://github.com/microsoft/onnxruntime/releases/tag/v1.28.2)
-(\`onnxruntime-win-arm64-1.28.2.zip\`), Copyright (c) Microsoft Corporation, licensed
-under the [MIT License](https://github.com/microsoft/onnxruntime/blob/v1.28.2/LICENSE).
+[Microsoft.ML.OnnxRuntime 1.28.0 NuGet package](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.28.0)
+(\`runtimes/win-arm64/native\`), Copyright (c) Microsoft Corporation, licensed
+under the [MIT License](https://github.com/microsoft/onnxruntime/blob/v1.28.0/LICENSE).
 ONNX Runtime's own third-party notices are published in
-[ThirdPartyNotices.txt](https://github.com/microsoft/onnxruntime/blob/v1.28.2/ThirdPartyNotices.txt)
-of that release and apply to the bundled binaries. The Pianissimo ONNX models
+[ThirdPartyNotices.txt](https://github.com/microsoft/onnxruntime/blob/v1.28.0/ThirdPartyNotices.txt)
+of the matching release and apply to the bundled binaries. The Pianissimo ONNX models
 (CC BY 4.0, Klang AI AB) are downloaded on demand and are not bundled.
 
 The downloadable Pianissimo Core ML model is converted from Klang AI AB's

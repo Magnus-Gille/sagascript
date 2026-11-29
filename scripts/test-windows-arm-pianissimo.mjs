@@ -10,7 +10,7 @@ const script = await read("./windows-arm-pianissimo-test.ps1");
 const verifier = await read("./verify-windows-engine-host.ps1");
 const docs = await read("../docs/windows-arm-pianissimo-testing.md");
 
-const ORT_SHA256 = "a3ab2265e52d157ef1c4f4f82f66fc582ce12a780510aac240690ce194b58510";
+const ORT_SHA256 = "769d1d3ea8ab6cd69f737c9dd4d4462aa4ad0ccfa106eaf506efc40d7bead5db";
 
 function step(name) {
   const start = workflow.indexOf(`      - name: ${name}\n`);
@@ -23,9 +23,10 @@ test("host build and ORT staging run for arm64 only, with a pinned SHA-256", () 
   const build = step("Build and stage ARM64 ONNX engine host");
   assert.match(build, /if: matrix\.architecture == 'arm64'/);
   assert.match(build, /--manifest-path src-tauri\/engine-host\/ort\/Cargo\.toml --target aarch64-pc-windows-msvc/);
-  assert.match(build, /onnxruntime-win-arm64-\$ortVersion\.zip/);
-  assert.match(build, /github\.com\/microsoft\/onnxruntime\/releases\/download\/v\$ortVersion\//);
-  assert.match(build, /\$ortVersion = '1\.28\.2'/);
+  assert.match(build, /microsoft\.ml\.onnxruntime\.\$ortVersion\.zip/);
+  assert.match(build, /api\.nuget\.org\/v3-flatcontainer\/microsoft\.ml\.onnxruntime\/\$ortVersion\//);
+  assert.match(build, /\$ortVersion = '1\.28\.0'/);
+  assert.match(build, /runtimes\\win-arm64\\native/);
   assert.ok(build.includes(ORT_SHA256));
   assert.match(build, /SHA256 mismatch/);
   assert.match(build, /onnxruntime\.dll/);
