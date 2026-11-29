@@ -92,7 +92,15 @@ export function summarizePilot(rows) {
         const runs = models.get(model).filter((run) => clipLanguages.get(run.clip) === language);
         return [
           language,
-          Object.fromEntries(cacheStates.map((cache) => [cache, summarizeGroup(runs.filter((run) => run.cache === cache), expected)])),
+          Object.fromEntries(
+            cacheStates.map((cache) => [
+              cache,
+              summarizeGroup(
+                runs.filter((run) => run.cache === cache),
+                expected,
+              ),
+            ]),
+          ),
         ];
       }),
     ),
