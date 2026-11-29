@@ -45,7 +45,7 @@ model, timings and a 200 character transcript preview of the test audio, but no 
 
 ## CI pin
 
-The arm64 workflow downloads ONNX Runtime 1.28.2 (`onnxruntime-win-arm64-1.28.2.zip`, from
-the official microsoft/onnxruntime GitHub release) and verifies SHA-256
-`a3ab2265e52d157ef1c4f4f82f66fc582ce12a780510aac240690ce194b58510`. It ships
-`onnxruntime.dll` and `onnxruntime_providers_shared.dll` only.
+The arm64 workflow downloads ONNX Runtime 1.28.0 (the official `Microsoft.ML.OnnxRuntime`
+NuGet package from nuget.org; the GitHub release asset for 1.28.2 was removed, SAGA-586) and
+verifies SHA-256 `769d1d3ea8ab6cd69f737c9dd4d4462aa4ad0ccfa106eaf506efc40d7bead5db`. It ships
+`runtimes/win-arm64/native/onnxruntime.dll` and `onnxruntime_providers_shared.dll` only.
