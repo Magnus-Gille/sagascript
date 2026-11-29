@@ -239,8 +239,6 @@ fn runtime_version(path: &Path) -> String {
 
 struct Loaded {
     model_id: String,
-    /// The `compute_units` this model was loaded for; a reload with another value is not a no-op.
-    compute_units: String,
     model_dir: PathBuf,
     result: LoadResult,
     vocab: Vocab,
@@ -296,16 +294,6 @@ impl OrtEngine {
     }
 
     fn load_inner(&self, params: &LoadParams) -> Result<LoadResult, HostError> {
-        if let Some(current) = self.current() {
-            if current.model_id == params.model_id
-                && current.model_dir == params.model_dir
-                && current.compute_units == params.compute_units
-            {
-                let mut result = current.result.clone();
-                result.load_ms = 0;
-                return Ok(result);
-            }
-        }
         // No NPU path is wired yet, so nothing is available: `auto` and `cpu` load on the CPU
         // and an explicit `npu` fails loudly instead of silently running on the CPU.
         let decision = backend::resolve_compute_units(
@@ -314,6 +302,17 @@ impl OrtEngine {
             false,
         )
         .map_err(|e| HostError::new(ErrorCode::ModelLoadFailed, e))?;
+        if let Some(current) = self.current() {
+            // The same model on the same backend is a no-op; `cpu` and `ane` are one backend.
+            if current.model_id == params.model_id
+                && current.model_dir == params.model_dir
+                && current.result.backend.as_deref() == Some(decision.backend.as_str())
+            {
+                let mut result = current.result.clone();
+                result.load_ms = 0;
+                return Ok(result);
+            }
+        }
         let _qos = crate::power_qos::high_qos_scope();
         let started = Instant::now();
         let dir = &params.model_dir;
@@ -370,7 +369,6 @@ impl OrtEngine {
         };
         let loaded = Arc::new(Loaded {
             model_id: params.model_id.clone(),
-            compute_units: params.compute_units.clone(),
             model_dir: dir.clone(),
             result: result.clone(),
             vocab,

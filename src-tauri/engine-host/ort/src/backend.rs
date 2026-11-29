@@ -120,10 +120,11 @@ pub fn resolve_compute_units(
 ) -> Result<Decision, String> {
     match compute_units {
         "npu" | "auto" | "" => select(Requested::parse(Some(compute_units))?, probe, npu_qualified),
-        _ => Ok(Decision {
+        "cpu" | "ane" | "gpu" | "all" => Ok(Decision {
             backend: Backend::Cpu,
             reason: format!("{compute_units} runs on the CPU in this host"),
         }),
+        other => Err(format!("unknown compute units '{other}'")),
     }
 }
 
@@ -226,6 +227,16 @@ mod tests {
         for legacy in ["cpu", "ane", "gpu", "all"] {
             let d = resolve_compute_units(legacy, &ok_probe(), true).unwrap();
             assert_eq!(d.backend, Backend::Cpu, "{legacy}");
+        }
+    }
+
+    #[test]
+    fn unknown_compute_units_are_rejected_not_run_on_the_cpu() {
+        for typo in ["NPU", "npu ", "npuu", "dsp"] {
+            assert!(
+                resolve_compute_units(typo, &ok_probe(), true).is_err(),
+                "{typo}"
+            );
         }
     }
 
