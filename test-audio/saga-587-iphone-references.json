@@ -1,0 +1,62 @@
+[
+  {
+    "id": "sv-01",
+    "language": "sv",
+    "script": "Det här är Åsa Sjöbergs testfras för iPhone, boka trettiofyra minuter på tisdag klockan nio, men skicka inte bekräftelsen ännu eftersom mötet fortfarande är preliminärt.",
+    "critical": {
+      "name": "Åsa Sjöberg",
+      "number": "trettiofyra minuter på tisdag klockan nio",
+      "negation": "skicka inte bekräftelsen ännu"
+    }
+  },
+  {
+    "id": "sv-02",
+    "language": "sv",
+    "script": "Överför anteckningen till Björn Lindqvist i Växjö, beloppet är två tusen åttio kronor, och markera tydligt att leveransen inte ska gå till den gamla adressen.",
+    "critical": {
+      "name": "Björn Lindqvist",
+      "number": "två tusen åttio kronor",
+      "negation": "leveransen inte ska gå till den gamla adressen"
+    }
+  },
+  {
+    "id": "en-01",
+    "language": "en",
+    "script": "Please save Mara O'Connell's rehearsal note as draft number four one eight, read the code aloud as four one eight, and do not publish it today.",
+    "critical": {
+      "name": "Mara O'Connell",
+      "number": "draft number four one eight",
+      "negation": "do not publish it today"
+    }
+  },
+  {
+    "id": "en-02",
+    "language": "en",
+    "script": "Call fictional engineer Theo Hart before seven forty-five, confirm order nine six two one in English, and remember that this is not an approval to charge the card.",
+    "critical": {
+      "name": "Theo Hart",
+      "number": "seven forty-five and order nine six two one",
+      "negation": "this is not an approval to charge the card"
+    }
+  },
+  {
+    "id": "mixed-01",
+    "language": "mixed",
+    "script": "Linnea Falk, please öppna project Delta, verify twelve seats and ett tusen två hundra kronor, men skriv inte under avtalet innan fredag.",
+    "critical": {
+      "name": "Linnea Falk",
+      "number": "twelve seats and ett tusen två hundra kronor",
+      "negation": "skriv inte under avtalet innan fredag"
+    }
+  },
+  {
+    "id": "mixed-02",
+    "language": "mixed",
+    "script": "Tell Hugo Bergström att reservationen gäller twenty-four platser och datumet fourteen May, but do not cancel anything until jag säger okej.",
+    "critical": {
+      "name": "Hugo Bergström",
+      "number": "twenty-four platser och datumet fourteen May",
+      "negation": "do not cancel anything until jag säger okej"
+    }
+  }
+]
