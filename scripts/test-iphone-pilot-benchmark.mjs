@@ -66,6 +66,12 @@ test("rejects duplicate runs and changes in audio across models", () => {
   assert.throws(() => summarizePilot([...rows, ...next]), /audio differs/);
 });
 
+test("rejects the same audio assigned to independent clips", () => {
+  const rows = matrix();
+  for (const row of rows) row.audioSha256 = "f".repeat(64);
+  assert.throws(() => summarizePilot(rows), /audio reused/);
+});
+
 test("rejects unexpected clips, trial numbers and unscored usable results", () => {
   const [row] = matrix();
   assert.throws(() => summarizePilot([{ ...row, clip: "sv-03" }]), /clip/);

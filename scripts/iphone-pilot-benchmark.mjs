@@ -62,6 +62,7 @@ export function summarizePilot(rows) {
 
   const models = new Map();
   const hashes = new Map();
+  const clipsByHash = new Map();
   const seen = new Set();
   for (const [index, run] of rows.entries()) {
     validateRun(run, index);
@@ -72,7 +73,12 @@ export function summarizePilot(rows) {
     if (hashes.has(run.clip) && hashes.get(run.clip) !== run.audioSha256) {
       throw new Error(`Run ${index + 1}: audio differs for ${run.clip}`);
     }
+    const previousClip = clipsByHash.get(run.audioSha256);
+    if (previousClip && previousClip !== run.clip) {
+      throw new Error(`Run ${index + 1}: audio reused for ${previousClip} and ${run.clip}`);
+    }
     hashes.set(run.clip, run.audioSha256);
+    clipsByHash.set(run.audioSha256, run.clip);
 
     if (!models.has(run.model)) models.set(run.model, []);
     models.get(run.model).push(run);

@@ -99,17 +99,20 @@ Compare that set against the candidate inventory on the device before accepting 
 
 Start with a Sagascript App Intent that returns the selected text and a separate explicit Marginal
 App Intent that opens that text as a draft. Configure both app-specific actions in Shortcuts for the
-test. Verify the available return and input types on the phone. Sagascript's export must also work
-without Marginal. Marginal retains the report, workspace, agent address and reply token. Imported
+test. After selecting text, the user explicitly runs the named handoff shortcut. Verify the
+available return and input types on the phone. Sagascript's export must also work without Marginal.
+Marginal retains the report, workspace, agent address and reply token. Imported
 text is draft content and cannot select a destination, change an open reply's context or submit a
 reply. Confirm the content and destination in Marginal before sending.
 [Returning a value from an App Intent](https://developer.apple.com/documentation/appintents/returnsvalue)
 
 - Verify the two app-specific actions work offline with only selected UTF-8 text. Use a fictional
   canary in the selected text and different canaries in the rest of the transcript and Marginal
-  context. Confirm only the selected canary crosses into the draft and the original audio stays in
-  Sagascript. Exercise a different configured action, missing input, and input outside an active
-  reply. Confirm they do not replace an active draft, route to a different report or submit a reply.
+  context. Capture, transcribe, select text and dismiss the selection without running the shortcut.
+  Confirm Marginal stays untouched. Repeat the selection and deliberately run the shortcut. Confirm
+  only the selected canary crosses into the draft and the original audio stays in Sagascript.
+  Exercise a different configured action, missing input, and input outside an active reply. Confirm
+  they do not replace an active draft, route to a different report or submit a reply.
 - Inspect the signed build, effective entitlements, linked dependencies and capture, transcribe,
   persistence and handoff paths. Check for network clients, analytics and automatic sync, and
   verify the recording storage is excluded from backup. Record the build and dependency revisions
