@@ -5,6 +5,7 @@
 //! ONNX Runtime itself is loaded at run time (`load-dynamic`) from `ORT_DYLIB_PATH` or
 //! from next to the executable, so building this crate needs no ORT binary.
 
+use crate::backend;
 use crate::pcm;
 use crate::server::{Canary, Engine, HostError, LoadParams, WindowRequest};
 use crate::tdt::{self, DecodeError, DecoderState, Joint, HIDDEN};
@@ -238,6 +239,8 @@ fn runtime_version(path: &Path) -> String {
 
 struct Loaded {
     model_id: String,
+    /// The `compute_units` this model was loaded for; a reload with another value is not a no-op.
+    compute_units: String,
     model_dir: PathBuf,
     result: LoadResult,
     vocab: Vocab,
@@ -294,12 +297,23 @@ impl OrtEngine {
 
     fn load_inner(&self, params: &LoadParams) -> Result<LoadResult, HostError> {
         if let Some(current) = self.current() {
-            if current.model_id == params.model_id && current.model_dir == params.model_dir {
+            if current.model_id == params.model_id
+                && current.model_dir == params.model_dir
+                && current.compute_units == params.compute_units
+            {
                 let mut result = current.result.clone();
                 result.load_ms = 0;
                 return Ok(result);
             }
         }
+        // No NPU path is wired yet, so nothing is available: `auto` and `cpu` load on the CPU
+        // and an explicit `npu` fails loudly instead of silently running on the CPU.
+        let decision = backend::resolve_compute_units(
+            &params.compute_units,
+            &backend::Probe::default(),
+            false,
+        )
+        .map_err(|e| HostError::new(ErrorCode::ModelLoadFailed, e))?;
         let _qos = crate::power_qos::high_qos_scope();
         let started = Instant::now();
         let dir = &params.model_dir;
@@ -351,11 +365,12 @@ impl OrtEngine {
             frame_s: 0.01 * subsampling,
             vocab_size: vocab.len() as u32,
             blank_id: vocab.blank_id(),
-            backend: Some("cpu".into()),
-            backend_reason: Some("the ONNX Runtime host runs on the CPU".into()),
+            backend: Some(decision.backend.as_str().into()),
+            backend_reason: Some(decision.reason.clone()),
         };
         let loaded = Arc::new(Loaded {
             model_id: params.model_id.clone(),
+            compute_units: params.compute_units.clone(),
             model_dir: dir.clone(),
             result: result.clone(),
             vocab,

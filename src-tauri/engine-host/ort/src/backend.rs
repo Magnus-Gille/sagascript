@@ -3,7 +3,8 @@
 //! Everything here is pure or runs against the [`QnnRuntime`] trait, so the policy (which
 //! backend, when to fall back, when to recompile a cache) is unit-tested on every platform.
 //! The Windows ARM64 FFI that implements [`QnnRuntime`] is deliberately kept out of this file.
-// Wired into `ort_engine` by the follow-up Windows glue; until then only tests use it.
+// `select`/`resolve_compute_units` are wired into `ort_engine`; the QNN load machine below is
+// used only by tests until the Windows glue lands.
 #![allow(dead_code)]
 
 use crate::qnn_cache::Cache;
@@ -109,6 +110,23 @@ pub fn select(
     }
 }
 
+/// Resolve the `compute_units` of a load request. `npu` and `auto` go through [`select`]; every
+/// other value (the Core ML era `ane`, `gpu`, `all`, and `cpu`) keeps meaning "run on the CPU",
+/// because this host has only ever had a CPU path and the shared protocol vectors send `ane`.
+pub fn resolve_compute_units(
+    compute_units: &str,
+    probe: &Probe,
+    npu_qualified: bool,
+) -> Result<Decision, String> {
+    match compute_units {
+        "npu" | "auto" | "" => select(Requested::parse(Some(compute_units))?, probe, npu_qualified),
+        _ => Ok(Decision {
+            backend: Backend::Cpu,
+            reason: format!("{compute_units} runs on the CPU in this host"),
+        }),
+    }
+}
+
 /// Opaque handle to a loaded encoder session.
 pub trait QnnRuntime {
     type Session;
@@ -202,6 +220,30 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::fs;
+
+    #[test]
+    fn legacy_compute_units_keep_meaning_cpu() {
+        for legacy in ["cpu", "ane", "gpu", "all"] {
+            let d = resolve_compute_units(legacy, &ok_probe(), true).unwrap();
+            assert_eq!(d.backend, Backend::Cpu, "{legacy}");
+        }
+    }
+
+    #[test]
+    fn auto_is_cpu_and_explicit_npu_fails_without_an_npu() {
+        let none = Probe::default();
+        let auto = resolve_compute_units("auto", &none, false).unwrap();
+        assert_eq!(auto.backend, Backend::Cpu);
+        assert!(auto.reason.starts_with("auto:"), "{}", auto.reason);
+        let err = resolve_compute_units("npu", &none, false).unwrap_err();
+        assert!(err.contains("unavailable"), "{err}");
+    }
+
+    #[test]
+    fn explicit_npu_is_chosen_when_available() {
+        let d = resolve_compute_units("npu", &ok_probe(), false).unwrap();
+        assert_eq!(d.backend, Backend::Npu);
+    }
 
     fn ok_probe() -> Probe {
         Probe {
