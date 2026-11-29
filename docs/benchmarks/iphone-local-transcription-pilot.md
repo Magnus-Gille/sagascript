@@ -8,9 +8,45 @@ inform [MARGIN-4](https://tickets.gille.ai/gille/browse/MARGIN-4/).
 
 At Sagascript revision `92eb20be35ae248e7314a2c0f650c64614a12ac7`, the repository has a macOS
 Core ML engine host and desktop recording code. There is no iPhone app target or SAGA-536 iPhone
-recorder on that revision. The local iPhone planning worktree contains a design document. No signed
-iPhone build, physical-device observations, transcription measurements or network trace have been
-collected. Record the SAGA-536 source revision or PR when it becomes available.
+recorder on that revision. The prior handoff identified a design document in a local iPhone planning
+worktree. The cloud continuation found no SAGA-536 implementation in its checkouts or in the visible
+Sagascript branches. The signed build, physical-device observations, transcription measurements and
+network trace are still pending.
+
+The cloud continuation fixed the benchmark formatting at `814ecd24` after the initial
+`frontend-linux` failure. Independent review confirmed the change was formatting only.
+`frontend-linux` subsequently passed on that revision. See the
+[GitHub Actions run](https://github.com/Magnus-Gille/sagascript/actions/runs/46303390838).
+
+| Cloud check at `814ecd24` | Result |
+| --- | --- |
+| Format, lint and Svelte diagnostics | Passed |
+| Vitest | 1,008 passed |
+| Node frontend suite with CMake available | 485 passed, 10 skipped |
+| Browser regression suite with system Chromium and mocked native IPC | Passed |
+| Focused benchmark and command-line smoke test | Five tests passed and a synthetic 36-row replay matrix was accepted |
+
+The synthetic replay verified report generation. Model quality, latency and the audio and text
+boundaries still need measurements from the signed iPhone build.
+
+## Resume on the Mac
+
+1. Fetch the latest `saga-587/iphone-pilot` branch from
+   [PR #624](https://github.com/Magnus-Gille/sagascript/pull/624) and use a separate worktree for
+   changes. Check `git worktree list` and the local branches on the Mac for the SAGA-536 planning
+   checkout. Identify the recorder implementation and record its repository and commit or PR. If
+   the checkout contains only the design, finish the recorder under SAGA-536 before running the pilot.
+2. Open the recorder's iOS project or workspace in Xcode. Confirm its app scheme and signing team,
+   select the paired pilot iPhone and install the signed build. Record the installed build's source
+   revision, iPhone model and iOS version. The Codex Linux environment had no Xcode or access to
+   the pilot device.
+3. Run the recording, offline engine comparison and Marginal handoff below. Keep live stop-to-text
+   times separate from replay times. Use the connected capture with synthetic inputs to verify the
+   network boundary and keep the original audio on the iPhone.
+4. Attach the device evidence to SAGA-587 when Plane is reachable. The cloud proxy denied requests
+   to `tickets.gille.ai` during the continuation. Rerun the affected checks and get an independent
+   review of the resulting revision. Keep PR #624 in draft and SAGA-587 open until the recorder and
+   device evidence are available.
 
 ## Action Button and recording
 
