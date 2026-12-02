@@ -69,6 +69,53 @@ pub fn plan_chunks(total_samples: usize) -> Vec<Chunk> {
         .collect()
 }
 
+/// How far before its owned range a chunk's words may reach back to meet the
+/// words already kept, in seconds.
+const SEAM_REACH: f64 = 3.0;
+/// Two copies of a word whose starts differ by less than this are the same word.
+const SAME_WORD_WITHIN: f64 = 1.0;
+
+fn same_text(a: &str, b: &str) -> bool {
+    let norm = |t: &str| {
+        t.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    norm(a) == norm(b)
+}
+
+/// Appends one chunk's words (in file time) to the words kept so far.
+///
+/// The two chunks transcribe the overlap independently and may time the word
+/// at the seam differently, so ownership by midpoint alone could keep it twice
+/// or drop it. Instead the chunk's words are cut at its end (`own.1`) and
+/// continue from where the kept words stop: a word already covered in time, or
+/// the same word as the last kept one, is skipped; everything after is kept.
+fn append_words(
+    kept: &mut Vec<(f64, f64, String)>,
+    words: Vec<(f64, f64, String)>,
+    own: (f64, f64),
+) {
+    for word in words {
+        let midpoint = (word.0 + word.1) / 2.0;
+        if midpoint >= own.1 {
+            continue;
+        }
+        if let Some(last) = kept.last() {
+            if midpoint < own.0 - SEAM_REACH
+                || word.1 <= last.1 + 0.05
+                || (same_text(&word.2, &last.2) && (word.0 - last.0).abs() < SAME_WORD_WITHIN)
+            {
+                continue;
+            }
+        } else if midpoint < own.0 {
+            continue;
+        }
+        kept.push(word);
+    }
+}
+
 /// Keeps the items whose midpoint is in `[own_start, own_end)`, shifted by `offset`.
 fn own_items<T>(
     items: Vec<T>,
@@ -117,16 +164,12 @@ pub fn analyze_chunked(
             transcription.timings.whisper_inference_seconds;
         transcription_timings.word_timestamp_attribution_seconds +=
             transcription.timings.word_timestamp_attribution_seconds;
-        words.extend(own_items(
-            transcription.segments,
-            offset,
-            own,
-            |w| (w.0, w.1),
-            |w, o| {
-                w.0 += o;
-                w.1 += o;
-            },
-        ));
+        let shifted: Vec<(f64, f64, String)> = transcription
+            .segments
+            .into_iter()
+            .map(|(a, b, t)| (a + offset, b + offset, t))
+            .collect();
+        append_words(&mut words, shifted, own);
         coverage.extend(own_items(
             transcription.coverage_segments,
             offset,
@@ -247,5 +290,32 @@ mod tests {
         let tracks: std::collections::BTreeSet<_> =
             analysis.raw_segment_tracks().into_iter().collect();
         assert!(tracks.len() > 1, "tracks are kept apart per chunk");
+    }
+
+    #[test]
+    fn seam_word_with_shifted_timing_is_kept_once() {
+        let own = (550.0, f64::INFINITY);
+        let mut kept = vec![(550.0, 550.4, "hej".to_string())];
+        // Next chunk times the same word later, and has the following word.
+        append_words(
+            &mut kept,
+            vec![
+                (550.3, 550.9, "Hej,".to_string()),
+                (551.0, 551.4, "du".to_string()),
+            ],
+            own,
+        );
+        let texts: Vec<_> = kept.iter().map(|w| w.2.as_str()).collect();
+        assert_eq!(texts, ["hej", "du"]);
+    }
+
+    #[test]
+    fn seam_word_timed_before_the_boundary_is_not_lost() {
+        let own = (555.0, f64::INFINITY);
+        // The previous chunk dropped a word it timed after the boundary; the
+        // next chunk timed it before the boundary. Nothing is lost.
+        let mut kept = vec![(553.0, 553.4, "a".to_string())];
+        append_words(&mut kept, vec![(554.0, 554.4, "b".to_string())], own);
+        assert_eq!(kept.len(), 2);
     }
 }
