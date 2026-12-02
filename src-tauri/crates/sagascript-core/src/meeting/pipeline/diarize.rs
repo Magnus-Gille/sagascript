@@ -136,26 +136,23 @@ pub fn run_diarization_analysis(
     config: &DiarizeConfig,
     options: &TranscribeOptions,
 ) -> Result<AnalysisOutcome, DictationError> {
-    super::diarize_chunked::analyze_chunked(audio, |chunk| {
-        analyze_one(chunk, services, language, prompt, config, options)
-    })
-}
-
-/// One analysis of `audio` as a whole, by the platform's order.
-#[cfg(feature = "diarization")]
-fn analyze_one(
-    audio: &[f32],
-    services: Services<'_>,
-    language: Language,
-    prompt: Option<&str>,
-    config: &DiarizeConfig,
-    options: &TranscribeOptions,
-) -> Result<AnalysisOutcome, DictationError> {
     if cfg!(target_os = "macos") {
         analyze_overlapped(audio, services, language, prompt, config, options)
     } else {
         analyze_in_sequence(audio, services, language, prompt, config, options)
     }
+}
+
+/// The speaker analysis of `audio`: in one piece, or in overlapping chunks when
+/// the audio is long (see [`super::diarize_chunked`]), so its memory does not
+/// grow with the length of the file. Whisper reads the whole audio as before.
+#[cfg(feature = "diarization")]
+fn analyze_speakers(
+    audio: &[f32],
+    analyzer: &dyn DiarizationAnalyzer,
+    config: &DiarizeConfig,
+) -> Result<(DiarizationAnalysis, DiarizationTimings), DictationError> {
+    super::diarize_chunked::analyze_speakers_chunked(audio, |chunk| analyzer.analyze(chunk, config))
 }
 
 /// The analysis on a worker thread while this one runs the Whisper half. The
@@ -171,7 +168,7 @@ pub fn analyze_overlapped(
 ) -> Result<AnalysisOutcome, DictationError> {
     let analyzer = services.analyzer;
     std::thread::scope(|scope| {
-        let diarization = scope.spawn(move || analyzer.analyze(audio, config));
+        let diarization = scope.spawn(move || analyze_speakers(audio, analyzer, config));
         let transcription = services
             .backend
             .transcribe_for_diarization(audio, language, prompt, options);
@@ -195,7 +192,7 @@ pub fn analyze_in_sequence(
     config: &DiarizeConfig,
     options: &TranscribeOptions,
 ) -> Result<AnalysisOutcome, DictationError> {
-    let (analysis, timings) = services.analyzer.analyze(audio, config)?;
+    let (analysis, timings) = analyze_speakers(audio, services.analyzer, config)?;
     let transcription = services
         .backend
         .transcribe_for_diarization(audio, language, prompt, options)?;
