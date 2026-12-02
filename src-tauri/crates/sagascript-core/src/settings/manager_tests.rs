@@ -722,6 +722,41 @@ fn incompatible_language_change_resets_only_that_profile_to_auto_with_notice() {
 }
 
 #[test]
+fn norwegian_profile_dictates_on_pianissimo_only_when_it_is_chosen() {
+    let mut settings = Settings {
+        hotkey_profiles: vec![profile("no", "Super+N", Language::Norwegian)],
+        ..Default::default()
+    };
+    // Auto keeps the Norwegian profile on NB-Whisper, even where Pianissimo runs.
+    assert_eq!(
+        settings
+            .dictation_model_for_profile_gated("no", true)
+            .unwrap(),
+        FileModel::Whisper(WhisperModel::NbWhisperBase)
+    );
+    assert_eq!(settings.profile_pianissimo_model_gated("no", true), None);
+    // Choosing it explicitly works where Pianissimo runs, and is refused elsewhere.
+    settings
+        .set_profile_model_gated(
+            "no",
+            FileModelPreference::Pianissimo(PianissimoModel::Norwegian),
+            true,
+        )
+        .unwrap();
+    assert_eq!(
+        settings.profile_pianissimo_model_gated("no", true),
+        Some(PianissimoModel::Norwegian)
+    );
+    assert!(settings
+        .set_profile_model_gated(
+            "no",
+            FileModelPreference::Pianissimo(PianissimoModel::Norwegian),
+            false,
+        )
+        .is_err());
+}
+
+#[test]
 fn incompatible_whisper_model_is_reset_with_notice_naming_both_models() {
     let mut settings = Settings {
         language: Language::Swedish,
