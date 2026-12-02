@@ -97,20 +97,33 @@ fn append_words(
     words: Vec<(f64, f64, String)>,
     own: (f64, f64),
 ) {
+    // Only the last word of the earlier chunks is compared with, and only for
+    // words near the seam: repeated words deeper in the chunk ("no no") stay.
+    let last = kept.last().cloned();
     for word in words {
         let midpoint = (word.0 + word.1) / 2.0;
         if midpoint >= own.1 {
             continue;
         }
-        if let Some(last) = kept.last() {
-            if midpoint < own.0 - SEAM_REACH
-                || word.1 <= last.1 + 0.05
-                || (same_text(&word.2, &last.2) && (word.0 - last.0).abs() < SAME_WORD_WITHIN)
-            {
-                continue;
+        match &last {
+            Some(last) => {
+                if midpoint < own.0 - SEAM_REACH {
+                    continue;
+                }
+                let at_seam = midpoint < own.0 + SEAM_REACH;
+                if at_seam
+                    && (word.1 <= last.1 + 0.05
+                        || (same_text(&word.2, &last.2)
+                            && (word.0 - last.0).abs() < SAME_WORD_WITHIN))
+                {
+                    continue;
+                }
+                if !at_seam && word.1 <= last.1 + 0.05 {
+                    continue;
+                }
             }
-        } else if midpoint < own.0 {
-            continue;
+            None if midpoint < own.0 => continue,
+            None => {}
         }
         kept.push(word);
     }
@@ -331,5 +344,20 @@ mod tests {
         analysis.validate().unwrap();
         let covered = analysis.raw_segment_total_seconds();
         assert!((covered - seconds as f64).abs() < 1e-6, "covered {covered}");
+    }
+
+    #[test]
+    fn repeated_words_inside_a_chunk_are_kept() {
+        let own = (550.0, f64::INFINITY);
+        let mut kept = vec![(540.0, 540.4, "ja".to_string())];
+        append_words(
+            &mut kept,
+            vec![
+                (560.0, 560.3, "no".to_string()),
+                (560.5, 560.8, "no".to_string()),
+            ],
+            own,
+        );
+        assert_eq!(kept.len(), 3);
     }
 }
