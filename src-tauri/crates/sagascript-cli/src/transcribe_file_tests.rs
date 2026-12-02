@@ -539,6 +539,8 @@ fn run_batch_in(
             backend,
             #[cfg(feature = "diarization")]
             analyzer: &OnnxAnalyzer,
+            #[cfg(feature = "diarization")]
+            words: None,
             canceller,
             build_revision: "test-revision",
         },

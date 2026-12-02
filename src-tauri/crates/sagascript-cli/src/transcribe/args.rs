@@ -60,7 +60,9 @@ pub struct TranscribeArgs {
     #[arg(long)]
     pub clipboard: bool,
 
-    /// Enable speaker diarization (requires diarization models — run: sagascript download-model diarization)
+    /// Enable speaker diarization (requires diarization models — run: sagascript download-model diarization).
+    /// With --model pianissimo-sv or pianissimo-da the engine's words are merged into the speakers in
+    /// one pass (no --diarize-cache, --vad, --beam-size or --parallel).
     #[cfg(feature = "diarization")]
     #[arg(long)]
     pub diarize: bool,

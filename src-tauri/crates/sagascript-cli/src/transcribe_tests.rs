@@ -528,6 +528,8 @@ fn cached_transcribe_uses_coarse_coverage_across_threshold_sweep() {
             Services {
                 backend: &backend,
                 analyzer: &OnnxAnalyzer,
+                #[cfg(feature = "diarization")]
+                words: None,
                 canceller: &canceller,
                 build_revision: "test-revision",
             },

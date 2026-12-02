@@ -140,6 +140,8 @@ fn process_services<'a>(
     Services {
         backend,
         analyzer: &OnnxAnalyzer,
+        #[cfg(feature = "diarization")]
+        words: None,
         canceller,
         build_revision,
     }

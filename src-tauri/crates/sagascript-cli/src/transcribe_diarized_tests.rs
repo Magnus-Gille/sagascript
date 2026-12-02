@@ -245,6 +245,7 @@ fn diarize(
         Services {
             backend,
             analyzer,
+            words: None,
             canceller: &crate::cancel::Canceller::new(),
             build_revision: "test-revision",
         },
@@ -458,6 +459,7 @@ fn cli_run(
         Services {
             backend,
             analyzer,
+            words: None,
             canceller: &crate::cancel::Canceller::new(),
             build_revision: "test-revision",
         },
@@ -747,6 +749,8 @@ fn a_cancel_while_decoding_stops_before_the_analysis_and_writes_no_cache() {
             Services {
                 backend: &backend,
                 analyzer: &analyzer,
+                #[cfg(feature = "diarization")]
+                words: None,
                 canceller: &canceller,
                 build_revision: "test-revision",
             },
@@ -783,6 +787,8 @@ fn a_cancel_while_decoding_keeps_a_previous_cache() {
         Services {
             backend: &backend,
             analyzer: &analyzer,
+            #[cfg(feature = "diarization")]
+            words: None,
             canceller: &canceller,
             build_revision: "test-revision",
         },
@@ -826,6 +832,7 @@ fn meeting(
         Services {
             backend,
             analyzer,
+            words: None,
             canceller: &crate::cancel::Canceller::new(),
             build_revision: "test-revision",
         },
@@ -1156,6 +1163,8 @@ fn a_cache_path_that_is_the_recording_is_refused_before_any_work() {
         Services {
             backend: &backend,
             analyzer: &analyzer,
+            #[cfg(feature = "diarization")]
+            words: None,
             canceller: &crate::cancel::Canceller::new(),
             build_revision: "test-revision",
         },
@@ -1222,6 +1231,7 @@ fn analysis_outcome(
         Services {
             backend,
             analyzer,
+            words: None,
             canceller: &crate::cancel::Canceller::new(),
             build_revision: "test-revision",
         },
@@ -1330,4 +1340,112 @@ fn a_panicking_analysis_worker_is_an_error_not_a_crash() {
         error.to_string(),
         "Diarization error: Diarization analysis worker terminated unexpectedly"
     );
+}
+
+// ---- another engine's words (SAGA-591) --------------------------------------------
+
+use sagascript_core::meeting::pipeline::diarize::DiarizationWordSource;
+
+/// Pianissimo's place in a run: it answers with the canned words and counts
+/// how often it was asked.
+struct ScriptedWords {
+    asked: Mutex<Vec<usize>>,
+}
+
+impl DiarizationWordSource for ScriptedWords {
+    fn model_id(&self) -> &str {
+        "pianissimo-sv"
+    }
+
+    fn transcribe_words(&self, audio: &[f32]) -> Result<DiarizationTranscription, DictationError> {
+        self.asked.lock().unwrap().push(audio.len());
+        Ok(words())
+    }
+}
+
+fn run_with_words(meeting_json: bool) -> (Diarized, ScriptedBackend, ScriptedWords) {
+    let fx = Fixture::new();
+    let backend = ScriptedBackend::new(Vec::new());
+    let analyzer = ScriptedAnalyzer::new();
+    let source = ScriptedWords {
+        asked: Mutex::new(Vec::new()),
+    };
+    let options = FileOptions {
+        diarization: Some(DiarizationFlags {
+            meeting_json,
+            ..DiarizationFlags::default()
+        }),
+        ..FileOptions::default()
+    };
+    let (out, captured) = Out::capture();
+    let mut model_loaded = false;
+    let result = transcribe_file(
+        &FileRequest {
+            options: &options,
+            file: &fx.file,
+            stored: &Settings::default(),
+            language: Language::Swedish,
+            model: WhisperModel::KbWhisperBase,
+            glossary: &Glossary::default(),
+            correction_vocabulary: &[],
+            control: None,
+        },
+        Services {
+            backend: &backend,
+            analyzer: &analyzer,
+            words: Some(&source),
+            canceller: &crate::cancel::Canceller::new(),
+            build_revision: "test-revision",
+        },
+        &mut model_loaded,
+        &out,
+    );
+    (
+        Diarized {
+            result,
+            stderr: captured.stderr(),
+        },
+        backend,
+        source,
+    )
+}
+
+#[test]
+fn another_engines_words_are_merged_into_the_speakers_in_one_pass() {
+    let (run, backend, source) = run_with_words(false);
+    let stderr = run.stderr.clone();
+    let json = run.json();
+
+    assert_eq!(json["model"], "pianissimo-sv");
+    assert_eq!(source.asked.lock().unwrap().len(), 1, "one transcription");
+    assert!(
+        backend.calls().is_empty(),
+        "Whisper is never loaded, asked for the language or run: {:?}",
+        backend.calls()
+    );
+    assert!(
+        !stderr.contains("Whisper acceleration"),
+        "no Whisper line:\n{stderr}"
+    );
+    let segments = json["segments"].as_array().expect("segments");
+    assert_eq!(segments.len(), 2, "one segment per speaker: {segments:?}");
+    assert_ne!(segments[0]["speaker"], segments[1]["speaker"]);
+    assert_eq!(segments[0]["text"], "hello");
+    assert_eq!(segments[1]["text"], "there");
+    assert!(json["detected_language"].is_null());
+    assert_eq!(json["language_redetection_enabled"], false);
+    assert!(
+        json["diarization"]["decoder"].is_null(),
+        "the report carries no Whisper decoder: {}",
+        json["diarization"]
+    );
+}
+
+#[test]
+fn another_engines_meeting_document_names_its_model() {
+    let (run, _, _) = run_with_words(true);
+    let output = run.result.expect("the run succeeds");
+    let meeting = output.meeting.expect("a meeting document");
+    assert_eq!(output.json["model"], "pianissimo-sv");
+    assert_eq!(meeting.model, "pianissimo-sv");
 }

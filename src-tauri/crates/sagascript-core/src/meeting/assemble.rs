@@ -49,6 +49,24 @@ pub fn meeting_transcript_from_plain_segments(
     duration: f64,
     plain_segments: &[DiarizedSegment],
 ) -> Result<MeetingTranscript, DictationError> {
+    meeting_transcript_for_model_id(
+        source_sha256,
+        language,
+        model.id(),
+        duration,
+        plain_segments,
+    )
+}
+
+/// [`meeting_transcript_from_plain_segments`] for any engine: `model_id` is
+/// the id the document names (`pianissimo-sv`, or a Whisper model's id).
+pub fn meeting_transcript_for_model_id(
+    source_sha256: String,
+    language: Language,
+    model_id: &str,
+    duration: f64,
+    plain_segments: &[DiarizedSegment],
+) -> Result<MeetingTranscript, DictationError> {
     let mut speakers = Vec::new();
     let mut seen = HashSet::new();
     for segment in plain_segments {
@@ -79,7 +97,7 @@ pub fn meeting_transcript_from_plain_segments(
     MeetingTranscript::new(
         source_sha256,
         language.whisper_code().unwrap_or("auto"),
-        model.id(),
+        model_id,
         duration,
         segments,
         speakers,

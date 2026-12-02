@@ -1043,3 +1043,32 @@ fn a_warm_up_that_fails_or_is_cancelled_ends_the_run_with_no_output() {
         assert_eq!(engine.transcriptions(), 0);
     }
 }
+
+#[cfg(feature = "diarization")]
+#[test]
+fn coverage_segments_follow_pauses_and_the_length_limit() {
+    use crate::transcribe::pianissimo::coverage_segments_from_words;
+    let word = |start: f64, end: f64, text: &str| (start, end, text.to_string());
+
+    assert!(coverage_segments_from_words(&[]).is_empty());
+
+    // A pause over a second splits; a short one does not.
+    let segments = coverage_segments_from_words(&[
+        word(0.0, 0.4, "hej"),
+        word(0.9, 1.2, "du"),
+        word(3.0, 3.4, "igen"),
+    ]);
+    assert_eq!(segments.len(), 2);
+    assert_eq!((segments[0].start, segments[0].end), (0.0, 1.2));
+    assert_eq!(segments[0].text, "hej du");
+    assert_eq!(segments[1].text, "igen");
+    assert!(segments.iter().all(|s| s.avg_logprob.is_none()));
+
+    // Unbroken speech is cut at thirty seconds.
+    let long: Vec<_> = (0..70)
+        .map(|i| word(i as f64 * 0.5, i as f64 * 0.5 + 0.4, "ord"))
+        .collect();
+    let segments = coverage_segments_from_words(&long);
+    assert!(segments.len() >= 2);
+    assert!(segments.iter().all(|s| s.end - s.start <= 30.0));
+}
