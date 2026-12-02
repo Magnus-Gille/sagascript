@@ -28,7 +28,10 @@ fn the_vendored_whisper_cpp_narrows_the_dtw_filter_instead_of_asserting() {
             .expect("vendored whisper.cpp");
     assert!(
         source.contains("backport of ggml-org/whisper.cpp#4096")
-            && source.contains("median_filter_user_data mf_user_data = {mf_width};"),
+            && source.contains("while (mf_width >= n_audio_tokens && mf_width > 1) {")
+            && source.contains("mf_width -= 2;")
+            && source.contains("median_filter_user_data mf_user_data = {mf_width};")
+            && source.contains("if (n_audio_tokens > mf_width) {"),
         "the DTW median filter must be narrowed to short windows (vendor/whisper-rs-sys/PATCHES.md)"
     );
 }
