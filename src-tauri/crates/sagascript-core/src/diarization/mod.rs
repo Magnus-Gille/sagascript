@@ -169,6 +169,101 @@ impl DiarizationAnalysis {
     }
 }
 
+/// A clipped segment no longer than this is an empty intersection and is dropped;
+/// shorter-than-minimum fragments stay (the analyzer accepted the whole region).
+const EMPTY_CLIP_SECONDS: f64 = 1e-6;
+
+/// One chunk's analysis for [`DiarizationAnalysis::concat_shifted`].
+pub struct AnalysisPart {
+    pub analysis: DiarizationAnalysis,
+    /// Where the chunk starts in the whole file, in seconds.
+    pub offset_seconds: f64,
+    /// The chunk owns the file-time range `[own_start, own_end)`: its raw
+    /// segments are cut to it.
+    pub own_start: f64,
+    pub own_end: f64,
+}
+
+impl DiarizationAnalysis {
+    /// The track of each raw segment, in order.
+    pub fn raw_segment_tracks(&self) -> Vec<usize> {
+        self.raw_segments.iter().map(|s| s.2).collect()
+    }
+
+    /// The summed length of the raw segments, in seconds.
+    pub fn raw_segment_total_seconds(&self) -> f64 {
+        self.raw_segments.iter().map(|s| s.1 - s.0).sum()
+    }
+
+    /// Joins per-chunk analyses of one file into one, in file time.
+    ///
+    /// Chunks overlap; each chunk contributes only the part of its segments
+    /// inside its owned range. Track ids only label segments
+    /// too short to embed, so each chunk's tracks are moved to an id range of
+    /// their own and never alias another chunk's. Speakers are matched across
+    /// chunks later, by clustering all embeddings together.
+    pub fn concat_shifted(parts: Vec<AnalysisPart>) -> DiarizationAnalysis {
+        let mut raw_segments = Vec::new();
+        let mut embeddings = Vec::new();
+        let mut support: Option<Vec<RegionActivitySupport>> = None;
+        // At least the segmentation model's speaker count (3), so no two chunks share a track id.
+        let track_stride = 16;
+        for (chunk, part) in parts.into_iter().enumerate() {
+            let AnalysisPart {
+                analysis,
+                offset_seconds,
+                own_start,
+                own_end,
+            } = part;
+            let mut embedding_by_index: std::collections::HashMap<usize, Vec<f32>> =
+                analysis.embeddings.into_iter().collect();
+            let chunk_support = analysis.region_activity_support;
+            if chunk_support.is_some() && support.is_none() {
+                support = Some(Vec::new());
+            }
+            for (index, &(start, end, track)) in analysis.raw_segments.iter().enumerate() {
+                // A region that runs on across the seam is cut at the chunk's
+                // owned range: each chunk contributes only its own part, so the
+                // overlap is never counted twice.
+                let (full_start, full_end) = (start + offset_seconds, end + offset_seconds);
+                let start = full_start.max(own_start);
+                let end = full_end.min(own_end);
+                if end - start <= EMPTY_CLIP_SECONDS {
+                    continue;
+                }
+                let kept_share = (end - start) / (full_end - full_start).max(EMPTY_CLIP_SECONDS);
+                let track = track + chunk * track_stride;
+                let new_index = raw_segments.len();
+                raw_segments.push((start, end, track));
+                if let Some(embedding) = embedding_by_index.remove(&index) {
+                    embeddings.push((new_index, embedding));
+                }
+                if let (Some(all), Some(items)) = (support.as_mut(), chunk_support.as_ref()) {
+                    if let Some(item) = items.get(index) {
+                        // The totals cover the whole region; a clipped region
+                        // keeps its share (diagnostic only, but exclusive-mode
+                        // caches must still carry valid support).
+                        let share = kept_share.min(1.0);
+                        let active = (item.active_speech_seconds * share).min(end - start);
+                        all.push(RegionActivitySupport {
+                            start,
+                            end,
+                            track,
+                            active_speech_seconds: active,
+                            overlap_seconds: (item.overlap_seconds * share).min(active),
+                        });
+                    }
+                }
+            }
+        }
+        DiarizationAnalysis {
+            raw_segments,
+            embeddings,
+            region_activity_support: support,
+        }
+    }
+}
+
 /// Phase-level timings for the threshold-independent diarization analysis.
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct DiarizationTimings {
