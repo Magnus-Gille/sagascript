@@ -38,6 +38,12 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &[
 /// output against the same limit.
 pub(crate) const MAX_DECODE_SAMPLES: usize = 4 * 3600 * 16_000; // ~230M, ~4h @ 16kHz mono equivalent
 
+/// The duration cap of the streaming decode, as 16 kHz mono samples (~48 h).
+/// The streaming decode keeps nothing in memory, so its cap guards only against
+/// crafted headers; the batch decode, which holds the whole signal, keeps
+/// [`MAX_DECODE_SAMPLES`].
+pub(crate) const MAX_STREAMING_DECODE_SAMPLES: usize = 48 * 3600 * 16_000;
+
 /// Check whether the accumulated decode so far has exceeded
 /// [`MAX_DECODE_SAMPLES`], normalized to a 16kHz-mono-equivalent duration.
 /// Factored out of the decode loop so it can be unit tested without
@@ -70,8 +76,9 @@ fn check_decode_size_cap_within(
 
     if equivalent_16k_mono_samples > limit as f64 {
         return Err(DictationError::FileDecodeError(format!(
-            "Audio file is too long to decode (exceeds the ~4 hour / {limit}-sample \
-             16kHz-mono-equivalent limit); aborting to avoid unbounded memory use"
+            "Audio file is too long to decode (exceeds the ~{} hour / {limit}-sample \
+             16kHz-mono-equivalent limit); aborting to avoid unbounded memory use",
+            limit / (3600 * 16_000)
         )));
     }
 
@@ -120,6 +127,12 @@ const DEFAULT_DECODE_BUDGET: DecodeBudget = DecodeBudget {
     max_packet_bytes: 64 * 1024 * 1024,
     conversion_scratch_bytes: 64 * 1024 * 1024,
     max_duration_samples: MAX_DECODE_SAMPLES,
+};
+
+/// The budget of the streaming decode: the same memory limits, a longer duration cap.
+const STREAMING_DECODE_BUDGET: DecodeBudget = DecodeBudget {
+    max_duration_samples: MAX_STREAMING_DECODE_SAMPLES,
+    ..DEFAULT_DECODE_BUDGET
 };
 
 const SAMPLE_BYTES: u64 = std::mem::size_of::<f32>() as u64;
@@ -871,8 +884,8 @@ fn count_streamed_output(
 ///
 /// All safeguards of the batch decode apply: the extension check, the codec
 /// allocation and per-packet budget checks, the consecutive-error limits and
-/// the ~4 hour cap (on source frames before each packet is resampled, as the
-/// batch decode checks them, and on the streamed output). Source rates under
+/// the ~48 hour cap (on source frames before each packet is resampled, and on
+/// the streamed output; the batch decode keeps its ~4 hour cap). Source rates under
 /// 1 kHz are refused, which the batch decode does not do. Empty audio fails
 /// with the same "No audio samples decoded" error. `checkpoint` is called at the same
 /// bounded points as in [`decode_audio_file_with_control`]; it is `Sync` so the
@@ -915,7 +928,7 @@ pub fn decode_audio_file_streaming(
         total_bytes,
         checkpoint,
         &consumed,
-        &DEFAULT_DECODE_BUDGET,
+        &STREAMING_DECODE_BUDGET,
         sink,
     )?;
     Ok(StreamedDecode {
@@ -1260,6 +1273,25 @@ mod tests {
     // These test the extracted check_decode_size_cap function directly
     // (constructing the accumulated-count condition rather than actually
     // decoding tens of GB of audio).
+
+    #[test]
+    fn streaming_cap_is_longer_than_the_batch_cap() {
+        // The 21 h recording of the SAGA-590 report streams; the batch decode,
+        // which holds the whole signal in memory, keeps its ~4 h cap.
+        const TWENTY_ONE_HOURS: usize = 21 * 3600 * 16_000;
+        let streaming_cap = std::hint::black_box(MAX_STREAMING_DECODE_SAMPLES);
+        assert!(streaming_cap > TWENTY_ONE_HOURS);
+        assert_eq!(
+            STREAMING_DECODE_BUDGET.max_duration_samples,
+            MAX_STREAMING_DECODE_SAMPLES
+        );
+        assert_eq!(
+            DEFAULT_DECODE_BUDGET.max_duration_samples,
+            MAX_DECODE_SAMPLES
+        );
+        assert!(check_decode_size_cap_within(streaming_cap, TWENTY_ONE_HOURS, 1, 16_000).is_ok());
+        assert!(check_decode_size_cap(TWENTY_ONE_HOURS, 1, 16_000).is_err());
+    }
 
     #[test]
     fn decode_size_cap_rejects_over_limit() {
@@ -2527,7 +2559,7 @@ mod tests {
                 .unwrap_err();
         for error in [&batch_error, &stream_error] {
             assert!(
-                matches!(error, DictationError::FileDecodeError(m) if m.contains("4 hour")),
+                matches!(error, DictationError::FileDecodeError(m) if m.contains("32000-sample")),
                 "{error:?}"
             );
         }

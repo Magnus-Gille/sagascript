@@ -3,7 +3,7 @@
 
 use super::client::{batch_lane, EngineHostClient, WindowOutput, WindowRequest, WindowTicket};
 use super::{EngineHostError, Result};
-use crate::audio::decoder::MAX_DECODE_SAMPLES;
+use crate::audio::decoder::MAX_STREAMING_DECODE_SAMPLES;
 use crate::sync::lock_or_recover;
 use crate::transcription::chunk_merge::{
     count_planned_windows, merge_window, offset_tokens, plan_for_total, tokens_to_text,
@@ -1103,11 +1103,11 @@ impl<'a> Sink<'a> {
     /// to estimate progress. Advisory: it may be revised (call again) and need
     /// not be exact; zero means unknown. The value usually comes from a file
     /// header, which cannot be trusted, so it is capped at the longest audio the
-    /// decoder accepts (about 4 hours).
+    /// streaming decoder accepts (about 48 hours).
     pub fn set_expected_total(&self, samples: usize) {
         self.shared
             .expected_total
-            .store(samples.min(MAX_DECODE_SAMPLES), Ordering::Relaxed);
+            .store(samples.min(MAX_STREAMING_DECODE_SAMPLES), Ordering::Relaxed);
     }
 
     /// Write the buffered samples through to the PCM file, then let the
@@ -1670,9 +1670,10 @@ mod stream_tests {
         assert_eq!(plan.progress_total(0), None, "zero is unknown");
 
         sink.set_expected_total(usize::MAX);
-        assert_eq!(hint(), MAX_DECODE_SAMPLES);
-        let cap_windows = count_planned_windows(MAX_DECODE_SAMPLES, 16_000, 15.0, 15.0, 2.0);
-        assert_eq!(cap_windows, 1_108, "4 hours in 13 s steps");
+        assert_eq!(hint(), MAX_STREAMING_DECODE_SAMPLES);
+        let cap_windows =
+            count_planned_windows(MAX_STREAMING_DECODE_SAMPLES, 16_000, 15.0, 15.0, 2.0);
+        assert_eq!(cap_windows, 13_293, "48 hours in 13 s steps");
         let started = std::time::Instant::now();
         assert_eq!(plan.progress_total(3), Some(cap_windows));
         assert!(
