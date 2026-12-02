@@ -26,7 +26,7 @@ use super::super::outcome::{
 use super::super::plan::{DiarizationFlags, FileRequest};
 use super::super::progress::Progress;
 use super::speakers::Merged;
-use crate::meeting::assemble::meeting_transcript_from_plain_segments;
+use crate::meeting::assemble::meeting_transcript_for_model_id;
 use crate::meeting::control::{meeting_checkpoint, MeetingPhase};
 
 /// What [`assemble_result`] needs.
@@ -43,6 +43,8 @@ pub(super) struct AssembleRequest<'a> {
     pub(super) merged: Merged,
     pub(super) progress: &'a Progress,
     pub(super) started: Instant,
+    /// The model id of another engine's words, when the run has one.
+    pub(super) word_model: Option<&'a str>,
 }
 
 /// The diarized words as text: what the plain output and the meeting document
@@ -126,6 +128,7 @@ pub(super) fn assemble_result(
             },
         progress,
         started,
+        word_model,
     } = step;
     let FileRequest {
         file,
@@ -153,7 +156,7 @@ pub(super) fn assemble_result(
         "segments": text.segments,
         "speakers": text.speakers,
         "language": language,
-        "model": model.id(),
+        "model": word_model.unwrap_or_else(|| model.id()),
         "file": file.display().to_string(),
         "duration_seconds": duration,
         "coverage_ratio": coverage.coverage_ratio,
@@ -180,7 +183,7 @@ pub(super) fn assemble_result(
         meeting_checkpoint(control, MeetingPhase::Finalizing)?;
         let meeting = build_meeting_document(
             source_sha256,
-            request,
+            (language, word_model.unwrap_or_else(|| model.id())),
             duration,
             &text.plain_segments,
             speaker_hint,
@@ -212,25 +215,17 @@ pub(super) fn assemble_result(
 /// speaker hint and how it came out, and the diarization report.
 fn build_meeting_document(
     source_sha256: String,
-    request: &FileRequest<'_>,
+    engine: (Language, &str),
     duration: f64,
     plain_segments: &[DiarizedSegment],
     speaker_hint: Option<SpeakerCountHint>,
     hint_outcome: Option<SpeakerHintOutcome>,
     report: DiarizationReport,
 ) -> Result<MeetingTranscript, DictationError> {
-    let FileRequest {
-        language, model, ..
-    } = *request;
-    meeting_transcript_from_plain_segments(
-        source_sha256,
-        language,
-        model,
-        duration,
-        plain_segments,
-    )?
-    .with_speaker_hint(speaker_hint)
-    .with_speaker_hint_outcome(hint_outcome)
-    .with_diarization(report)
-    .map_err(|error| DictationError::DiarizationError(error.to_string()))
+    let (language, model_id) = engine;
+    meeting_transcript_for_model_id(source_sha256, language, model_id, duration, plain_segments)?
+        .with_speaker_hint(speaker_hint)
+        .with_speaker_hint_outcome(hint_outcome)
+        .with_diarization(report)
+        .map_err(|error| DictationError::DiarizationError(error.to_string()))
 }

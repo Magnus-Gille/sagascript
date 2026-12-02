@@ -60,6 +60,8 @@ pub use self::resolve::{
 };
 
 use self::output::{BatchExecution, BatchSink, Clipboard, SystemClipboard};
+#[cfg(feature = "diarization")]
+use self::pianissimo::with_pianissimo_words;
 use self::pianissimo::{run_pianissimo_batch, InstalledPianissimo, PianissimoBatch};
 use self::plain::run_plain;
 use self::plan::{file_options, plan_run, EnginePlan, RunPlan};
@@ -100,6 +102,40 @@ fn run_inner(args: TranscribeArgs, canceller: &Canceller, out: &Out) -> Result<(
         engine,
     } = plan_run(&args, &*backend)?;
     match engine {
+        #[cfg(feature = "diarization")]
+        EnginePlan::Pianissimo(model) if args.diarize || args.meeting_json => {
+            let batch = PianissimoBatch {
+                model,
+                args: &args,
+                files: &files,
+                language,
+                glossary: &glossary,
+                clipboard: &SystemClipboard,
+            };
+            with_pianissimo_words(&batch, &InstalledPianissimo, canceller, out, |words| {
+                run_whisper_batch(
+                    &WhisperBatch {
+                        args: &args,
+                        files: &files,
+                        stored: &stored,
+                        language,
+                        // Never read: the word source stands in for Whisper.
+                        model: WhisperModel::KbWhisperBase,
+                        glossary: &glossary,
+                        correction_vocabulary: &[],
+                        clipboard: &SystemClipboard,
+                    },
+                    Services {
+                        backend: &*backend,
+                        analyzer: &OnnxAnalyzer,
+                        words: Some(words),
+                        canceller,
+                        build_revision: crate::GIT_HASH,
+                    },
+                    out,
+                )
+            })
+        }
         EnginePlan::Pianissimo(model) => run_pianissimo_batch(
             &PianissimoBatch {
                 model,
@@ -136,6 +172,8 @@ fn run_inner(args: TranscribeArgs, canceller: &Canceller, out: &Out) -> Result<(
                     backend: &*backend,
                     #[cfg(feature = "diarization")]
                     analyzer: &OnnxAnalyzer,
+                    #[cfg(feature = "diarization")]
+                    words: None,
                     canceller,
                     build_revision: crate::GIT_HASH,
                 },

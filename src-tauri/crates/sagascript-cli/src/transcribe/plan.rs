@@ -119,12 +119,13 @@ pub(super) fn plan_run_with(
 
     let engine = match selected_model {
         FileModel::Pianissimo(model) => {
+            // One pass: Pianissimo's words are merged into the speakers (SAGA-591). What
+            // only Whisper has stays refused (the cache, --vad, --beam, --parallel).
             #[cfg(feature = "diarization")]
-            if args.diarize || args.meeting_json {
-                return Err(DictationError::SettingsError(format!(
-                    "Pianissimo supports plain {} file transcription only; select a Whisper model for diarization or meeting output",
-                    model.language().display_name()
-                )));
+            if args.diarize_cache.is_some() {
+                return Err(DictationError::SettingsError(
+                    "--diarize-cache is not available with Pianissimo".to_string(),
+                ));
             }
             EnginePlan::Pianissimo(model)
         }

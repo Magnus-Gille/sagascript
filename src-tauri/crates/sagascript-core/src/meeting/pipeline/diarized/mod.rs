@@ -68,6 +68,7 @@ pub fn run_diarized(
         cache,
         cache_lookup_seconds,
     } = acquire_source(request, &plan, services, &progress, out)?;
+    let word_model = services.words.map(|words| words.model_id());
     let duration = source.duration_seconds();
     let coverage_profile = source.coverage_profile();
 
@@ -95,6 +96,7 @@ pub fn run_diarized(
             language_evidence: &language_evidence,
             decode_resample_seconds: source.decode_resample_seconds(),
             cache_lookup_seconds,
+            word_model,
         },
         out,
     )?;
@@ -147,6 +149,7 @@ pub fn run_diarized(
             duration,
             progress: &progress,
             build_revision: services.build_revision,
+            foreign_words: word_model.is_some(),
         },
         out,
     )?;
@@ -164,6 +167,7 @@ pub fn run_diarized(
             merged,
             progress: &progress,
             started,
+            word_model,
         },
         performance,
         out,

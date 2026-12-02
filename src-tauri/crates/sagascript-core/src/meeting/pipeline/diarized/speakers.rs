@@ -80,6 +80,9 @@ pub(super) struct MergeRequest<'a> {
     pub(super) progress: &'a Progress,
     /// The source revision the report records.
     pub(super) build_revision: &'a str,
+    /// Another engine's words: the report then carries no Whisper decoder
+    /// settings or segment confidences, which that engine does not have.
+    pub(super) foreign_words: bool,
 }
 
 /// The words merged into the speakers, with the report that explains it.
@@ -109,6 +112,7 @@ pub(super) fn merge_speakers(
         duration,
         progress,
         build_revision,
+        foreign_words,
     } = step;
     let FileRequest { file, control, .. } = *request;
     let diagnostics = plan.flags.diagnostics;
@@ -137,11 +141,11 @@ pub(super) fn merge_speakers(
         build_revision.into(),
         env!("CARGO_PKG_VERSION").into(),
     )?;
-    report.decoder = Some(plan.decoder_evidence.clone());
+    report.decoder = (!foreign_words).then(|| plan.decoder_evidence.clone());
     report.speaker_hint_outcome = hint_outcome;
     report.asr_segments = coverage_segments
         .iter()
-        .filter(|_| diagnostics)
+        .filter(|_| diagnostics && !foreign_words)
         .map(|segment| crate::diarization::report::AsrSegmentEvidence {
             start: segment.start,
             end: segment.end,

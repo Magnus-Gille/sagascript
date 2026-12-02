@@ -110,6 +110,38 @@ impl DiarizationAnalyzer for OnnxAnalyzer {
     }
 }
 
+/// Where the words of a diarized run come from when it is not Whisper: another
+/// engine (Pianissimo) transcribes the audio and its words are merged into the
+/// speakers like Whisper's. `None` in [`Services::words`] means Whisper.
+///
+/// `Sync` because on macOS the speaker analysis runs on another thread while
+/// the words are produced.
+#[cfg(feature = "diarization")]
+pub trait DiarizationWordSource: Sync {
+    /// The model id the result names (`pianissimo-sv`).
+    fn model_id(&self) -> &str;
+
+    /// Transcribes `audio` into word timings and the segments coverage is judged on.
+    fn transcribe_words(&self, audio: &[f32]) -> Result<DiarizationTranscription, DictationError>;
+}
+
+/// The words of `audio`: from the word source when the run has one, else Whisper.
+#[cfg(feature = "diarization")]
+fn transcribe_words(
+    audio: &[f32],
+    services: Services<'_>,
+    language: Language,
+    prompt: Option<&str>,
+    options: &TranscribeOptions,
+) -> Result<DiarizationTranscription, DictationError> {
+    match services.words {
+        Some(words) => words.transcribe_words(audio),
+        None => services
+            .backend
+            .transcribe_for_diarization(audio, language, prompt, options),
+    }
+}
+
 /// What the two halves of a diarized run bring back: the speaker analysis and
 /// its timings, and the Whisper word timings.
 #[cfg(feature = "diarization")]
@@ -169,9 +201,7 @@ pub fn analyze_overlapped(
     let analyzer = services.analyzer;
     std::thread::scope(|scope| {
         let diarization = scope.spawn(move || analyze_speakers(audio, analyzer, config));
-        let transcription = services
-            .backend
-            .transcribe_for_diarization(audio, language, prompt, options);
+        let transcription = transcribe_words(audio, services, language, prompt, options);
         let (analysis, timings) = diarization.join().map_err(|_| {
             DictationError::DiarizationError(
                 "Diarization analysis worker terminated unexpectedly".to_string(),
@@ -193,9 +223,7 @@ pub fn analyze_in_sequence(
     options: &TranscribeOptions,
 ) -> Result<AnalysisOutcome, DictationError> {
     let (analysis, timings) = analyze_speakers(audio, services.analyzer, config)?;
-    let transcription = services
-        .backend
-        .transcribe_for_diarization(audio, language, prompt, options)?;
+    let transcription = transcribe_words(audio, services, language, prompt, options)?;
     Ok((analysis, timings, transcription))
 }
 

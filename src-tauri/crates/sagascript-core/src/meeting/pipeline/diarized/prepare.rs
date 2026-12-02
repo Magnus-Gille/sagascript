@@ -53,6 +53,14 @@ pub(super) fn settle_language(
             language_regions: run.language_regions.clone(),
             language_detection_seconds: 0.0,
         },
+        // Another engine's words: its language is the model's, so Whisper neither
+        // loads nor checks the audio.
+        Source::Decoded(_) if services.words.is_some() => LanguageEvidence {
+            model_load_seconds: 0.0,
+            detected_language: None,
+            language_regions: None,
+            language_detection_seconds: 0.0,
+        },
         Source::Decoded(audio) => {
             if plan.options.vad_model_path.is_some() {
                 verify_vad_model(services.backend, out)?;
@@ -94,6 +102,8 @@ pub(super) struct ConfigureRequest<'a> {
     /// Zero for a cache hit, which decoded nothing.
     pub(super) decode_resample_seconds: f64,
     pub(super) cache_lookup_seconds: f64,
+    /// The model id of another engine's words, when the run has one.
+    pub(super) word_model: Option<&'a str>,
 }
 
 /// What the analysis, the clustering and the merge are configured with.
@@ -117,10 +127,18 @@ pub(super) fn configure(
         language_evidence,
         decode_resample_seconds,
         cache_lookup_seconds,
+        word_model,
     } = *step;
     let FileRequest { model, .. } = *request;
     let flags = &plan.flags;
-    let acceleration = model::acceleration_profile(model);
+    let acceleration = if word_model.is_some() {
+        model::AccelerationProfile {
+            backend: "engine-host",
+            coreml_status: "n/a",
+        }
+    } else {
+        model::acceleration_profile(model)
+    };
     let performance = DiarizationPerformance {
         acceleration_backend: acceleration.backend,
         coreml_status: acceleration.coreml_status,
@@ -133,12 +151,14 @@ pub(super) fn configure(
         cache_lookup_seconds,
         ..DiarizationPerformance::default()
     };
-    errln!(
-        out,
-        "Whisper acceleration: {} (Core ML: {})",
-        acceleration.backend,
-        acceleration.coreml_status
-    );
+    if word_model.is_none() {
+        errln!(
+            out,
+            "Whisper acceleration: {} (Core ML: {})",
+            acceleration.backend,
+            acceleration.coreml_status
+        );
+    }
 
     let speaker_hint = flags.speaker_count.validated()?;
     let config = DiarizeConfig {
@@ -147,13 +167,15 @@ pub(super) fn configure(
         exclusive_speech_embeddings: flags.exclusive_speech_embeddings,
         ..DiarizeConfig::default()
     };
-    errln!(
-        out,
-        "Diarization decoder: beam={}, temp_fallback={}, vad={}",
-        plan.options.beam_size,
-        plan.options.temperature_fallback,
-        plan.options.vad_model_path.is_some()
-    );
+    if word_model.is_none() {
+        errln!(
+            out,
+            "Diarization decoder: beam={}, temp_fallback={}, vad={}",
+            plan.options.beam_size,
+            plan.options.temperature_fallback,
+            plan.options.vad_model_path.is_some()
+        );
+    }
     Ok(Configured {
         config,
         speaker_hint,

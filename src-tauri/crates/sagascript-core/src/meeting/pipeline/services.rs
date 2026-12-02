@@ -8,7 +8,7 @@
 //! down together, so a step names what it uses rather than reading a global.
 
 #[cfg(feature = "diarization")]
-use super::diarize::DiarizationAnalyzer;
+use super::diarize::{DiarizationAnalyzer, DiarizationWordSource};
 use super::inference::InferenceBackend;
 use crate::meeting::control::Canceller;
 
@@ -20,6 +20,9 @@ pub struct Services<'a> {
     /// The speaker analysis of a diarized run.
     #[cfg(feature = "diarization")]
     pub analyzer: &'a dyn DiarizationAnalyzer,
+    /// Another engine's words for a diarized run; `None` means Whisper's.
+    #[cfg(feature = "diarization")]
+    pub words: Option<&'a dyn DiarizationWordSource>,
     /// Where a cancel is asked and where the long steps (decoding, the
     /// language check, the batch between files) look for it.
     pub canceller: &'a Canceller,

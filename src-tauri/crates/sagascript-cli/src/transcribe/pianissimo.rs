@@ -257,6 +257,131 @@ pub(super) fn pianissimo_file_json(
     })
 }
 
+// ---- Pianissimo's words in a diarized run -------------------------------------------
+
+/// Pianissimo as the word source of a diarized run (SAGA-591): the engine
+/// transcribes the decoded audio once and its word timings are merged into the
+/// speakers like Whisper's, so `--diarize` is one pass.
+#[cfg(feature = "diarization")]
+struct PianissimoWords<'a> {
+    engine: &'a dyn PianissimoEngine,
+    model: PianissimoModel,
+    cancelled: &'a AtomicBool,
+}
+
+#[cfg(feature = "diarization")]
+impl sagascript_core::meeting::pipeline::diarize::DiarizationWordSource for PianissimoWords<'_> {
+    fn model_id(&self) -> &str {
+        self.model.id()
+    }
+
+    fn transcribe_words(
+        &self,
+        audio: &[f32],
+    ) -> Result<sagascript_core::transcription::DiarizationTranscription, DictationError> {
+        let started = Instant::now();
+        let result = self.engine.transcribe(audio, &|_| {}, self.cancelled)?;
+        let mut words: Vec<(f64, f64, String)> = result
+            .words
+            .iter()
+            .filter(|word| word.start.is_finite() && word.end.is_finite())
+            .filter_map(|word| {
+                let text = word.word.trim();
+                (!text.is_empty()).then(|| (word.start, word.end, text.to_string()))
+            })
+            .collect();
+        words.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Ok(sagascript_core::transcription::DiarizationTranscription {
+            coverage_segments: coverage_segments_from_words(&words),
+            segments: words,
+            timings: sagascript_core::transcription::DiarizationTranscriptionTimings {
+                whisper_inference_seconds: started.elapsed().as_secs_f64(),
+                word_timestamp_attribution_seconds: 0.0,
+            },
+        })
+    }
+}
+
+/// A gap between words longer than this ends a coverage segment.
+#[cfg(feature = "diarization")]
+const COVERAGE_GAP_SECONDS: f64 = 1.0;
+/// A coverage segment never spans more than this.
+#[cfg(feature = "diarization")]
+const COVERAGE_MAX_SECONDS: f64 = 30.0;
+
+/// The spans coverage is judged on, from the words: consecutive words form a
+/// segment until a pause or the length limit ends it. Pianissimo reports no
+/// per-segment confidence, so none is made up.
+#[cfg(feature = "diarization")]
+pub(super) fn coverage_segments_from_words(
+    words: &[(f64, f64, String)],
+) -> Vec<sagascript_core::transcription::TranscriptSegment> {
+    use sagascript_core::transcription::TranscriptSegment;
+    let mut segments: Vec<TranscriptSegment> = Vec::new();
+    for (start, end, text) in words {
+        match segments.last_mut() {
+            Some(last)
+                if start - last.end <= COVERAGE_GAP_SECONDS
+                    && end - last.start <= COVERAGE_MAX_SECONDS =>
+            {
+                last.end = last.end.max(*end);
+                last.text.push(' ');
+                last.text.push_str(text);
+            }
+            _ => segments.push(TranscriptSegment {
+                start: *start,
+                end: *end,
+                text: text.clone(),
+                avg_logprob: None,
+                no_speech_prob: 0.0,
+            }),
+        }
+    }
+    segments
+}
+
+/// Runs `body` with Pianissimo as the word source of a diarized batch: the same
+/// checks, host start, dictionary boost, cancellation hook and warm-up as a plain
+/// Pianissimo batch, in that order, and none of them before the checks passed.
+#[cfg(feature = "diarization")]
+pub(super) fn with_pianissimo_words(
+    batch: &PianissimoBatch<'_>,
+    host: &dyn PianissimoHost,
+    canceller: &Canceller,
+    out: &Out,
+    body: impl FnOnce(
+        &dyn sagascript_core::meeting::pipeline::diarize::DiarizationWordSource,
+    ) -> Result<(), DictationError>,
+) -> Result<(), DictationError> {
+    let PianissimoBatch {
+        model,
+        args,
+        glossary,
+        ..
+    } = *batch;
+    check_request(batch, host, out)?;
+    let cancel_flag = canceller.flag();
+    let engine = host.start(cancel_flag, model)?;
+    if let Some(weight) = args.glossary_boost {
+        request_boost(&*engine, args, glossary, weight, out)?;
+    }
+    let _abort_pianissimo = {
+        let engine = engine.clone();
+        canceller.register(move || engine.request_abort())
+    };
+    engine.warm_up(cancel_flag)?;
+    let words = PianissimoWords {
+        engine: &*engine,
+        model,
+        cancelled: cancel_flag,
+    };
+    let result = body(&words);
+    if args.glossary_boost.is_some() {
+        report_boost(&engine.boost_report(), out);
+    }
+    result
+}
+
 // ---- the batch -----------------------------------------------------------------------
 
 /// What a Pianissimo batch is asked to do: the planned run.
