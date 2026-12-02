@@ -6,11 +6,10 @@
 use std::time::Instant;
 
 use tracing::warn;
-use whisper_rs::{FullParams, SamplingStrategy, WhisperVadParams};
+use whisper_rs::{FullParams, SamplingStrategy};
 
 use crate::error::DictationError;
 use crate::models::{Language, WhisperModel};
-use crate::transcription::model;
 
 use super::entry::{segment_mean_logprob, whisper_threads, DecodeFlags, DecodePath};
 use super::stitch::strip_timestamp_tokens;
@@ -110,23 +109,21 @@ impl WhisperBackend {
         if audio.is_empty() {
             return Err(DictationError::NoAudioCaptured);
         }
-        let decoder_config = effective_diarization_decoder_config(options)?;
+        effective_diarization_decoder_config(options)?;
         if self.loaded_context_profile() != Some(ContextProfile::TokenAlignment) {
             return Err(DictationError::TranscriptionFailed(
                 "Diarization transcription requires a token-alignment model context".to_string(),
             ));
         }
-        // whisper.cpp maps segment timestamps through its VAD mapping table,
-        // while DTW token timestamps remain in the compacted audio timeline.
-        // Use the mapped segment granularity for VAD runs so speaker merge
-        // never receives silently shifted word coordinates. The explicit
-        // fallback is surfaced in the CLI diagnostics and keeps timing valid.
-        let granularity = if decoder_config.vad_enabled {
-            warn!("VAD diarization uses mapped segment timestamps; DTW word timestamps are unavailable for compacted audio");
-            Granularity::Segment
-        } else {
-            Granularity::Word
-        };
+        // `WhisperState::full` never applies whisper.cpp's VAD parameters, so
+        // VAD is applied here instead: each speech span is decoded on its own
+        // with no VAD in the decode call, which keeps DTW word timestamps valid
+        // (they are relative to the span, shifted by its start).
+        if let Some(vad_path) = options.vad_model_path.as_deref() {
+            return self
+                .transcribe_vad_spans_for_diarization(audio, language, prompt, options, vad_path);
+        }
+        let granularity = Granularity::Word;
         let mut words = self.transcribe_chunk_timestamps_profiled(
             audio,
             language,
@@ -135,7 +132,7 @@ impl WhisperBackend {
             granularity,
             options,
         )?;
-        if granularity == Granularity::Segment || !words.segments.is_empty() {
+        if !words.segments.is_empty() {
             return Ok(words);
         }
 
@@ -154,6 +151,68 @@ impl WhisperBackend {
         words.timings.word_timestamp_attribution_seconds +=
             fallback.timings.word_timestamp_attribution_seconds;
         Ok(words)
+    }
+
+    /// Diarization transcription with VAD: decode each speech span separately
+    /// (no VAD in the decode call) and shift its timestamps to the original
+    /// timeline. A span whose words are unavailable falls back to segments.
+    fn transcribe_vad_spans_for_diarization(
+        &self,
+        audio: &[f32],
+        language: Language,
+        prompt: Option<&str>,
+        options: &TranscribeOptions,
+        vad_path: &str,
+    ) -> Result<DiarizationTranscription, DictationError> {
+        if self.is_cancel_requested() {
+            return Err(DictationError::Cancelled);
+        }
+        let spans = super::entry::vad_speech_spans(vad_path, audio)?;
+        let mut plain = options.clone();
+        plain.vad_model_path = None;
+        let mut merged = DiarizationTranscription {
+            segments: Vec::new(),
+            coverage_segments: Vec::new(),
+            timings: DiarizationTranscriptionTimings::default(),
+        };
+        for (start, end) in spans {
+            if self.is_cancel_requested() {
+                return Err(DictationError::Cancelled);
+            }
+            let offset = start as f64 / 16_000.0;
+            let span_audio = &audio[start..end];
+            let mut part = self.transcribe_chunk_timestamps_profiled(
+                span_audio,
+                language,
+                offset,
+                prompt,
+                Granularity::Word,
+                &plain,
+            )?;
+            if part.segments.is_empty() && !part.coverage_segments.is_empty() {
+                warn!("Word-level DTW timestamps unavailable for a speech span; using segment timestamps");
+                let fallback = self.transcribe_chunk_timestamps_profiled(
+                    span_audio,
+                    language,
+                    offset,
+                    prompt,
+                    Granularity::Segment,
+                    &plain,
+                )?;
+                part.segments = fallback.segments;
+                part.coverage_segments = fallback.coverage_segments;
+                part.timings.whisper_inference_seconds +=
+                    fallback.timings.whisper_inference_seconds;
+                part.timings.word_timestamp_attribution_seconds +=
+                    fallback.timings.word_timestamp_attribution_seconds;
+            }
+            merged.segments.extend(part.segments);
+            merged.coverage_segments.extend(part.coverage_segments);
+            merged.timings.whisper_inference_seconds += part.timings.whisper_inference_seconds;
+            merged.timings.word_timestamp_attribution_seconds +=
+                part.timings.word_timestamp_attribution_seconds;
+        }
+        Ok(merged)
     }
 
     /// Transcribe a single audio chunk with timestamps via DTW.
@@ -211,18 +270,6 @@ impl WhisperBackend {
         if let Some(p) = prompt {
             params.set_initial_prompt(p);
         }
-        if let Some(vad_path) = &options.vad_model_path {
-            model::verify_vad_model(std::path::Path::new(vad_path))?;
-            params.set_vad_model_path(Some(vad_path.as_str()));
-            let mut vad = WhisperVadParams::new();
-            vad.set_threshold(decoder_config.vad_threshold);
-            vad.set_min_silence_duration(decoder_config.vad_min_silence_duration_ms);
-            vad.set_speech_pad(decoder_config.vad_speech_pad_ms);
-            vad.set_samples_overlap(decoder_config.vad_samples_overlap);
-            params.set_vad_params(vad);
-            params.enable_vad(true);
-        }
-
         // Same real-abort wiring as the dictation path so a timed-out diarization
         // transcription can be aborted instead of pinning the warm-state mutex.
         // The flag's lifecycle is owned by with_warm_state under the state lock.
@@ -266,21 +313,11 @@ impl WhisperBackend {
                         // Derive segment timing from DTW timestamps on first/last non-special
                         // token. DTW timestamps are in centiseconds; -1 means not computed.
                         // Fall back to segment-level timestamps if DTW was not available.
-                        let (t0, t1) = if options.vad_model_path.is_some() {
-                            // WhisperSegment exposes the original-timeline
-                            // bounds when VAD is active. DTW token values are
-                            // in compacted coordinates and must not be used.
-                            (
-                                segment.start_timestamp() as f64 / 100.0 + t_offset,
-                                segment.end_timestamp() as f64 / 100.0 + t_offset,
-                            )
-                        } else {
-                            dtw_segment_timestamps(&segment, t_offset).unwrap_or_else(|| {
+                        let (t0, t1) = dtw_segment_timestamps(&segment, t_offset).unwrap_or_else(|| {
                             let t0 = segment.start_timestamp() as f64 / 100.0 + t_offset;
                             let t1 = segment.end_timestamp() as f64 / 100.0 + t_offset;
                             (t0, t1)
-                            })
-                        };
+                        });
                         results.push((t0, t1, text));
                     }
                     coverage_segments

@@ -632,7 +632,10 @@ const VAD_MAX_SPEECH_S: f32 = 28.0;
 
 /// Speech spans (start, end sample offsets) found by the Silero VAD, padded
 /// and merged when the padding makes neighbours touch. Empty when no speech.
-fn vad_speech_spans(vad_path: &str, audio: &[f32]) -> Result<Vec<(usize, usize)>, DictationError> {
+pub(super) fn vad_speech_spans(
+    vad_path: &str,
+    audio: &[f32],
+) -> Result<Vec<(usize, usize)>, DictationError> {
     model::verify_vad_model(std::path::Path::new(vad_path))?;
     if audio.is_empty() {
         return Ok(Vec::new());
