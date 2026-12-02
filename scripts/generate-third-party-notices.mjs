@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appPackageReferences, npmLicenseError, shippedNpmClosure } from "./lib/npm-license-policy.mjs";
 
@@ -263,8 +263,13 @@ for (const { manifest, target } of rustInventories) {
       if (dep.dep_kinds.some(({ kind }) => kind !== "dev")) queue.push(dep.pkg);
     }
   }
+  // A crate has a `source` unless it is a path dependency. The vendored copies under
+  // src-tauri/vendor/ (patched third-party crates, see their PATCHES.md) ship in the build and
+  // need their notice like any registry crate; the workspace's own crates stay out.
+  const vendorDirectory = join(root, "src-tauri", "vendor") + sep;
   for (const pkg of metadata.packages) {
-    if (pkg.source && resolvedIds.has(pkg.id)) rustById.set(pkg.id, pkg);
+    const vendored = !pkg.source && resolve(pkg.manifest_path).startsWith(vendorDirectory);
+    if ((pkg.source || vendored) && resolvedIds.has(pkg.id)) rustById.set(pkg.id, pkg);
   }
 }
 
