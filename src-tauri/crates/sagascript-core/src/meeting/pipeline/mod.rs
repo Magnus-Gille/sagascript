@@ -13,6 +13,7 @@
 
 #[cfg(feature = "diarization")]
 pub mod diarize;
+pub mod diarize_chunked;
 #[cfg(feature = "diarization")]
 pub mod diarized;
 #[cfg(feature = "diarization")]

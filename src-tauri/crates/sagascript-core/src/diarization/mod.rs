@@ -169,6 +169,81 @@ impl DiarizationAnalysis {
     }
 }
 
+/// One chunk's analysis for [`DiarizationAnalysis::concat_shifted`].
+pub struct AnalysisPart {
+    pub analysis: DiarizationAnalysis,
+    /// Where the chunk starts in the whole file, in seconds.
+    pub offset_seconds: f64,
+    /// The chunk owns the file-time range `[own_start, own_end)`: a raw
+    /// segment is kept only when its midpoint falls inside it.
+    pub own_start: f64,
+    pub own_end: f64,
+}
+
+impl DiarizationAnalysis {
+    /// The track of each raw segment, in order.
+    pub fn raw_segment_tracks(&self) -> Vec<usize> {
+        self.raw_segments.iter().map(|s| s.2).collect()
+    }
+
+    /// Joins per-chunk analyses of one file into one, in file time.
+    ///
+    /// Chunks overlap; each segment is kept by exactly one chunk (the one
+    /// whose owned range holds its midpoint). Track ids only label segments
+    /// too short to embed, so each chunk's tracks are moved to an id range of
+    /// their own and never alias another chunk's. Speakers are matched across
+    /// chunks later, by clustering all embeddings together.
+    pub fn concat_shifted(parts: Vec<AnalysisPart>) -> DiarizationAnalysis {
+        let mut raw_segments = Vec::new();
+        let mut embeddings = Vec::new();
+        let mut support: Option<Vec<RegionActivitySupport>> = None;
+        // At least the segmentation model's speaker count (3), so no two chunks share a track id.
+        let track_stride = 16;
+        for (chunk, part) in parts.into_iter().enumerate() {
+            let AnalysisPart {
+                analysis,
+                offset_seconds,
+                own_start,
+                own_end,
+            } = part;
+            let mut embedding_by_index: std::collections::HashMap<usize, Vec<f32>> =
+                analysis.embeddings.into_iter().collect();
+            let chunk_support = analysis.region_activity_support;
+            if chunk_support.is_some() && support.is_none() {
+                support = Some(Vec::new());
+            }
+            for (index, &(start, end, track)) in analysis.raw_segments.iter().enumerate() {
+                let (start, end) = (start + offset_seconds, end + offset_seconds);
+                let midpoint = (start + end) / 2.0;
+                if midpoint < own_start || midpoint >= own_end {
+                    continue;
+                }
+                let track = track + chunk * track_stride;
+                let new_index = raw_segments.len();
+                raw_segments.push((start, end, track));
+                if let Some(embedding) = embedding_by_index.remove(&index) {
+                    embeddings.push((new_index, embedding));
+                }
+                if let (Some(all), Some(items)) = (support.as_mut(), chunk_support.as_ref()) {
+                    if let Some(item) = items.get(index) {
+                        all.push(RegionActivitySupport {
+                            start,
+                            end,
+                            track,
+                            ..item.clone()
+                        });
+                    }
+                }
+            }
+        }
+        DiarizationAnalysis {
+            raw_segments,
+            embeddings,
+            region_activity_support: support,
+        }
+    }
+}
+
 /// Phase-level timings for the threshold-independent diarization analysis.
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct DiarizationTimings {

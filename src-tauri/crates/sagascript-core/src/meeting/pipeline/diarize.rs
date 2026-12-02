@@ -136,6 +136,21 @@ pub fn run_diarization_analysis(
     config: &DiarizeConfig,
     options: &TranscribeOptions,
 ) -> Result<AnalysisOutcome, DictationError> {
+    super::diarize_chunked::analyze_chunked(audio, |chunk| {
+        analyze_one(chunk, services, language, prompt, config, options)
+    })
+}
+
+/// One analysis of `audio` as a whole, by the platform's order.
+#[cfg(feature = "diarization")]
+fn analyze_one(
+    audio: &[f32],
+    services: Services<'_>,
+    language: Language,
+    prompt: Option<&str>,
+    config: &DiarizeConfig,
+    options: &TranscribeOptions,
+) -> Result<AnalysisOutcome, DictationError> {
     if cfg!(target_os = "macos") {
         analyze_overlapped(audio, services, language, prompt, config, options)
     } else {
