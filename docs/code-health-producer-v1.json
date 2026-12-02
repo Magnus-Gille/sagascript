@@ -35,6 +35,7 @@
         "src-tauri/crates/sagascript-core/src/diarization/eval/evaluation.rs",
         "src-tauri/crates/sagascript-core/src/download.rs",
         "src-tauri/crates/sagascript-core/src/meeting/pipeline/diarize.rs",
+        "src-tauri/crates/sagascript-core/src/meeting/pipeline/diarize_chunked.rs",
         "src-tauri/crates/sagascript-core/src/meeting/pipeline/entry.rs",
         "src-tauri/crates/sagascript-core/src/meeting/pipeline/diarized/analysis.rs",
         "src-tauri/crates/sagascript-core/src/meeting/pipeline/diarized/mod.rs",
