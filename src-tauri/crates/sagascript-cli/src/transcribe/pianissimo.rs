@@ -319,22 +319,22 @@ pub(super) fn coverage_segments_from_words(
     use sagascript_core::transcription::TranscriptSegment;
     let mut segments: Vec<TranscriptSegment> = Vec::new();
     for (start, end, text) in words {
-        let extend = segments.last().is_some_and(|last| {
-            start - last.end <= COVERAGE_GAP_SECONDS && end - last.start <= COVERAGE_MAX_SECONDS
-        });
-        if extend {
-            let last = segments.last_mut().expect("checked above");
-            last.end = last.end.max(*end);
-            last.text.push(' ');
-            last.text.push_str(text);
-        } else {
-            segments.push(TranscriptSegment {
+        match segments.last_mut() {
+            Some(last)
+                if start - last.end <= COVERAGE_GAP_SECONDS
+                    && end - last.start <= COVERAGE_MAX_SECONDS =>
+            {
+                last.end = last.end.max(*end);
+                last.text.push(' ');
+                last.text.push_str(text);
+            }
+            _ => segments.push(TranscriptSegment {
                 start: *start,
                 end: *end,
                 text: text.clone(),
                 avg_logprob: None,
                 no_speech_prob: 0.0,
-            });
+            }),
         }
     }
     segments
