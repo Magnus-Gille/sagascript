@@ -132,6 +132,7 @@ Finnish uses the generic multilingual Base model by default; optional \
 Finnish-optimized Tiny is available as fi-whisper-tiny. \
 Danish uses pianissimo-da where Pianissimo runs, otherwise the generic \
 multilingual Medium model. \
+Norwegian (Bokmål) can use pianissimo-no, chosen with --model. \
 For best results, set a specific language.";
 
 #[cfg(not(feature = "record"))]
@@ -157,6 +158,7 @@ Finnish uses the generic multilingual Base model by default; optional \
 Finnish-optimized Tiny is available as fi-whisper-tiny. \
 Danish uses pianissimo-da where Pianissimo runs, otherwise the generic \
 multilingual Medium model. \
+Norwegian (Bokmål) can use pianissimo-no, chosen with --model. \
 For best results, set a specific language.";
 
 #[cfg(feature = "record")]
@@ -282,7 +284,8 @@ NOTE: --language auto uses a generic multilingual model which is less \
 accurate than the dedicated language models. Finnish uses the generic \
 multilingual Base model by default; optional Finnish-optimized Tiny is \
 available as fi-whisper-tiny. Danish uses pianissimo-da where Pianissimo \
-runs, otherwise the generic multilingual Medium model.
+runs, otherwise the generic multilingual Medium model. Norwegian (Bokmål) \
+can use pianissimo-no, chosen with --model.
 
 INTERRUPTION: Press Ctrl+C to terminate the CLI invocation. A retry uses a \
 fresh in-process model backend with no on-disk warm-state lock. Re-run the \
@@ -369,7 +372,8 @@ NOTE: --language auto uses a generic multilingual model which is less \
 accurate than the dedicated language models. Finnish uses the generic \
 multilingual Base model by default; optional Finnish-optimized Tiny is \
 available as fi-whisper-tiny. Danish uses pianissimo-da where Pianissimo \
-runs, otherwise the generic multilingual Medium model.",
+runs, otherwise the generic multilingual Medium model. Norwegian (Bokmål) \
+can use pianissimo-no, chosen with --model.",
         after_long_help = "\
 EXAMPLES:
   # Record until Ctrl+C, then transcribe
@@ -431,7 +435,7 @@ EXAMPLES:
     #[command(
         long_about = "\
 Inspect and exercise the persistent engine host that runs Pianissimo (Swedish \
-pianissimo-sv or Danish pianissimo-da, chosen with --model; Core ML on the Apple Neural Engine, or ONNX Runtime on the CPU on Windows). Requires \
+pianissimo-sv, Danish pianissimo-da or Norwegian pianissimo-no, chosen with --model; Core ML on the Apple Neural Engine, or ONNX Runtime on the CPU on Windows). Requires \
 macOS 14+ on Apple Silicon or Windows on ARM (Snapdragon).
 
   status   host path and build identity, protocol version, model state

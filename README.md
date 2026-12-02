@@ -31,13 +31,13 @@ in the app (`Sagascript.app/Contents/Resources/EngineHost/sagascript-engine-host
 On Windows on ARM (Snapdragon) it runs on the CPU through an ONNX Runtime host
 bundled in `engine-host\` beside the app. It requires **macOS 14+ on Apple Silicon
 or Windows on ARM (Snapdragon)**. In **Dictate**, select
-**Pianissimo Swedish** (or **Pianissimo Danish** for a Danish profile), then download its model if
+**Pianissimo Swedish** (or **Pianissimo Danish** / **Pianissimo Norwegian** for a Danish / Norwegian profile), then download its model if
 prompted. Each profile owns its language, shortcut(s), dictionary, and model;
 another Swedish profile can keep Whisper. **Auto** means the recommended model
 for the profile's language. Each Pianissimo model serves one language:
 `pianissimo-sv` (Swedish, our Core ML conversion on the Mac) and `pianissimo-da`
-(Danish, Klang AI's own Core ML build on the Mac; both use Klang AI's ONNX export
-on Windows). If you change a
+(Danish, Klang AI's own Core ML build on the Mac) and `pianissimo-no` (Norwegian
+Bokmål, likewise; all use Klang AI's ONNX export on Windows). If you change a
 profile's language to one its model does not support (for example Swedish with
 Pianissimo to English), that profile's model is reset to Auto and Sagascript
 tells you which model it now uses (in Settings and on the CLI); other profiles

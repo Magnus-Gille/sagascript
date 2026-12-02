@@ -266,6 +266,8 @@ fn recommended_follows_the_pianissimo_gate() {
     );
     assert_eq!(recommended(Language::Swedish, &with), ["pianissimo-sv"]);
     assert_eq!(recommended(Language::English, &with), ["base.en"]);
+    // Norwegian (Bokmål) has an opt-in Pianissimo model: never the recommendation.
+    assert_eq!(recommended(Language::Norwegian, &with), ["nb-whisper-base"]);
     assert_eq!(
         recommended(Language::Norwegian, &without),
         ["nb-whisper-base"]

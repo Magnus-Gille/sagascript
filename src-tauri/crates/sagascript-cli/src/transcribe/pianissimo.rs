@@ -189,7 +189,7 @@ pub(super) struct PianissimoPerformance {
     pub(super) windows: Vec<WindowTiming>,
 }
 
-/// Per-file JSON for `--model pianissimo-sv` (and `pianissimo-da`). The key set is a compatibility
+/// Per-file JSON for `--model pianissimo-sv` (and `pianissimo-da`, `pianissimo-no`). The key set is a compatibility
 /// contract: only additive keys (`performance.engine`, `performance.engine_warm`,
 /// `performance.windows`)
 /// may be added to what the NeMo-based release emitted.

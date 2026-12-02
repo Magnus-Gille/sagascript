@@ -450,11 +450,12 @@ struct Shared {
 /// The slot of `model`'s client: one engine host per Pianissimo model, so a
 /// job on one model never loses its host to a request for the other.
 fn shared_slot(model: PianissimoModel) -> &'static Mutex<Option<Shared>> {
-    static SHARED: OnceLock<[Mutex<Option<Shared>>; 2]> = OnceLock::new();
-    let slots = SHARED.get_or_init(|| [Mutex::new(None), Mutex::new(None)]);
+    static SHARED: OnceLock<[Mutex<Option<Shared>>; 3]> = OnceLock::new();
+    let slots = SHARED.get_or_init(|| [Mutex::new(None), Mutex::new(None), Mutex::new(None)]);
     match model {
         PianissimoModel::Swedish => &slots[0],
         PianissimoModel::Danish => &slots[1],
+        PianissimoModel::Norwegian => &slots[2],
     }
 }
 
@@ -1038,10 +1039,15 @@ pub fn warm_in_background(
     load_settings: fn() -> Settings,
 ) {
     // One warm-up per model at a time.
-    static IN_FLIGHT: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    static IN_FLIGHT: [AtomicBool; 3] = [
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+    ];
     let in_flight: &'static AtomicBool = &IN_FLIGHT[match model {
         PianissimoModel::Swedish => 0,
         PianissimoModel::Danish => 1,
+        PianissimoModel::Norwegian => 2,
     }];
     if !runtime_supported_on_this_os() || !pianissimo_model::is_downloaded(model) {
         return;

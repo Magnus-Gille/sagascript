@@ -313,13 +313,13 @@ mod tests {
             .transcribe(
                 WhisperModel::Base,
                 &[0.1; 1_600],
-                Language::Norwegian,
+                Language::Finnish,
                 &TranscribeOptions::default(),
                 &mut timings,
             )
             .unwrap_err();
 
-        assert!(error.to_string().contains("not available for Norwegian"));
+        assert!(error.to_string().contains("not available for Finnish"));
         assert!(!timings.inference_started);
     }
 

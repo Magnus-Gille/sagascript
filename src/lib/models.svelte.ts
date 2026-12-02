@@ -10,7 +10,8 @@ import { useTauriEvent } from "./tauri-events.svelte";
  */
 export const PIANISSIMO_ID = "pianissimo-sv";
 export const PIANISSIMO_DA_ID = "pianissimo-da";
-const PIANISSIMO_IDS: readonly string[] = [PIANISSIMO_ID, PIANISSIMO_DA_ID];
+export const PIANISSIMO_NO_ID = "pianissimo-no";
+const PIANISSIMO_IDS: readonly string[] = [PIANISSIMO_ID, PIANISSIMO_DA_ID, PIANISSIMO_NO_ID];
 
 /** Whether `id` names one of the Pianissimo models. */
 export function isPianissimoId(id: string | null | undefined): boolean {
@@ -21,6 +22,7 @@ export function isPianissimoId(id: string | null | undefined): boolean {
 export function pianissimoIdForLanguage(language: string | null | undefined): string | null {
   if (language === "sv") return PIANISSIMO_ID;
   if (language === "da") return PIANISSIMO_DA_ID;
+  if (language === "no") return PIANISSIMO_NO_ID;
   return null;
 }
 

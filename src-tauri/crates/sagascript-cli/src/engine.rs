@@ -52,7 +52,7 @@ downloaded one); release builds ignore them.",
         /// Machine-readable JSON on stdout
         #[arg(long)]
         json: bool,
-        /// Pianissimo model to report on (pianissimo-sv, pianissimo-da)
+        /// Pianissimo model to report on (pianissimo-sv, pianissimo-da, pianissimo-no)
         #[arg(long, value_name = "ID", default_value = "pianissimo-sv", value_parser = parse_pianissimo)]
         model: PianissimoModel,
     },
@@ -79,7 +79,7 @@ the app runs at startup) and reports how many it removed and how many are in use
         /// Re-hash all model files instead of trusting verification stamps
         #[arg(long)]
         verify_model: bool,
-        /// Pianissimo model to check (pianissimo-sv, pianissimo-da)
+        /// Pianissimo model to check (pianissimo-sv, pianissimo-da, pianissimo-no)
         #[arg(long, value_name = "ID", default_value = "pianissimo-sv", value_parser = parse_pianissimo)]
         model: PianissimoModel,
     },
@@ -105,7 +105,7 @@ canary makes the command exit non-zero once the hold ends.",
         /// While holding, run a canary prediction every N seconds and print its time
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
         canary_every: Option<u64>,
-        /// Pianissimo model to load (pianissimo-sv, pianissimo-da)
+        /// Pianissimo model to load (pianissimo-sv, pianissimo-da, pianissimo-no)
         #[arg(long, value_name = "ID", default_value = "pianissimo-sv", value_parser = parse_pianissimo)]
         model: PianissimoModel,
     },
@@ -219,6 +219,9 @@ impl Probe {
             verify: match model {
                 PianissimoModel::Swedish => |force| verify_model(PianissimoModel::Swedish, force),
                 PianissimoModel::Danish => |force| verify_model(PianissimoModel::Danish, force),
+                PianissimoModel::Norwegian => {
+                    |force| verify_model(PianissimoModel::Norwegian, force)
+                }
             },
         }
     }

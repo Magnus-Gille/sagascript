@@ -134,6 +134,18 @@ tests. Each artifact is verified file by file before it is installed.
 | `pianissimo-sv` | Windows on ARM | `KlangAI/pianissimo-sv-onnx` (int8) | `32118e6c01a88e3c4b4b735971195303a88d21ce` | 5 files |
 | `pianissimo-da` | macOS | `KlangAI/pianissimo-da-coreml` (Klang AI's compiled 8-bit Core ML build, used unmodified) | `9e6213c13d3a91b87f8e4a2310ac77bec45e54ef` | 18 files, 631,355,155 B |
 | `pianissimo-da` | Windows on ARM | `KlangAI/pianissimo-da-onnx` (int8) | `07f0f281017b06158012e463a60ee0e9b4817cab` | 5 files, 684,186,609 B |
+| `pianissimo-no` | macOS | `KlangAI/pianissimo-no-coreml` (Klang AI's compiled 8-bit Core ML build, used unmodified; `Prompt.mlmodelc` and the fp16 folder are not downloaded) | `d93fe7c49d87ab03355507324a58118990a025a3` | 17 files, 639,851,007 B |
+| `pianissimo-no` | Windows on ARM | `KlangAI/pianissimo-no-onnx` (int8; `prompt.onnx` is not downloaded) | `787efb7be7493f05df20fa8693772d68ce1f3304` | 5 files, 702,026,764 B |
+
+The Norwegian checkpoint `KlangAI/pianissimo-no` (CC BY 4.0) serves Bokmål and
+Nynorsk. Both exports have Bokmål (prompt 103) built into the encoder, so the
+same four-model layout as Danish decodes Bokmål; Nynorsk (prompt 104) needs the
+separate `Prompt` model after the encoder, which Sagascript does not run yet.
+The SHA-256 digests were taken on 2026-12-02 (LFS digests from the Hub, small
+files hashed after download) and match the publisher's `manifest.json` in the
+ONNX repository. Setting `SAGASCRIPT_PIANISSIMO_NO_MODEL_DIR` to a full
+`hf download` clone can pick up the `fp16/` encoder; point it at a folder with
+only the files above.
 
 The Danish checkpoint `KlangAI/pianissimo-da` (revision
 `84b50304ce3c0eb4ca5e97c5ee1d6e6423c6e1a9`, `pianissimo-da.nemo` SHA-256

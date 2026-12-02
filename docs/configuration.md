@@ -25,7 +25,7 @@ identical.
 
 The JSON file contains application settings and dictation profiles. Each
 profile owns its language, model (`auto`, a compatible Whisper ID, or the
-language's Pianissimo model `pianissimo-sv` or `pianissimo-da`), shortcuts and
+language's Pianissimo model `pianissimo-sv`, `pianissimo-da` or `pianissimo-no`), shortcuts and
 dictionary. The plain-text files under
 `glossaries/` contain one entry per line. On upgrade, the old `glossary.txt`
 hint source is copied into the profiles while the original file is retained
@@ -35,7 +35,7 @@ use their dictionary as hints only, without deterministic alias replacement.
 **Model rule.** The model belongs to the profile, not to a global setting.
 `auto` (the default) resolves to the recommended model for the profile's
 language; each Pianissimo model serves only its own language (`pianissimo-sv`
-Swedish, `pianissimo-da` Danish). When a profile's
+Swedish, `pianissimo-da` Danish, `pianissimo-no` Norwegian). When a profile's
 language changes (in Settings, `config profiles update ID --language ...`,
 `config set language ...`) and its explicit model does not support the new
 language, that profile's model is reset to `auto` instead of the change being
@@ -66,7 +66,10 @@ Finnish (`fi`), Danish (`da`) and auto-detect (`auto`). Danish uses Klang AI's
 Danish Pianissimo model (`pianissimo-da`) where Pianissimo runs (macOS 14+ on
 Apple Silicon, Windows on ARM) and the multilingual Whisper models elsewhere
 (Medium is the recommended one there). Each Pianissimo model serves only its own
-language: `pianissimo-sv` Swedish, `pianissimo-da` Danish.
+language: `pianissimo-sv` Swedish, `pianissimo-da` Danish, `pianissimo-no`
+Norwegian. Norwegian Pianissimo covers Bokmål only (Nynorsk is not supported yet)
+and is opt-in: Auto stays on NB-Whisper Base, and you pick `pianissimo-no` in the
+profile or with `--model pianissimo-no`.
 
 Use the CLI to discover the effective paths rather than duplicating the
 resolution rules in scripts:

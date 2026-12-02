@@ -90,6 +90,12 @@ fn pianissimo_description(model: PianissimoModel) -> &'static str {
         (PianissimoModel::Danish, false) => {
             "Danish file transcription · Core ML on the Neural Engine · macOS 14+ on Apple Silicon"
         }
+        (PianissimoModel::Norwegian, true) => {
+            "Norwegian (Bokmål) file transcription · ONNX Runtime on the CPU · Windows on ARM (Snapdragon)"
+        }
+        (PianissimoModel::Norwegian, false) => {
+            "Norwegian (Bokmål) file transcription · Core ML on the Neural Engine · macOS 14+ on Apple Silicon"
+        }
     }
 }
 
