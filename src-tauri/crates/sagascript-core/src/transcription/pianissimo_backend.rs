@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use crate::audio::decoder::{decode_audio_file_streaming, StreamInfo, MAX_DECODE_SAMPLES};
+use crate::audio::decoder::{
+    decode_audio_file_streaming, StreamInfo, MAX_STREAMING_DECODE_SAMPLES,
+};
 use crate::error::DictationError;
 use crate::models::{PianissimoModel, PIANISSIMO_UNSUPPORTED_MESSAGE};
 use crate::path_scrub::scrub_paths;
@@ -1242,7 +1244,9 @@ fn stream_decode_into(
             if let Some(expected) = info.expected_samples {
                 sink.set_expected_total(expected);
                 // A header is untrusted: cap it, as the sink does.
-                on_audio_length(AudioLength::Estimate(expected.min(MAX_DECODE_SAMPLES)));
+                on_audio_length(AudioLength::Estimate(
+                    expected.min(MAX_STREAMING_DECODE_SAMPLES),
+                ));
             }
             *opened.borrow_mut() = Some(info.clone());
         },
@@ -1476,7 +1480,7 @@ impl PianissimoBackend {
     /// `on_audio_length` runs on the decoder thread and receives, in order: the
     /// length the container announces when it opens (if it does; a header can
     /// understate or overstate, so it is capped at the longest audio the decoder
-    /// accepts, about 4 hours); the length decoded so far, each time 60 s more
+    /// accepts, about 48 hours); the length decoded so far, each time 60 s more
     /// were decoded (a floor no header can lower); and, last, the exact length. All but the last are
     /// [`AudioLength::Estimate`]; the last is [`AudioLength::Exact`], once the decode is done.
     /// The values are not monotonic (a header can be above the real length): a
