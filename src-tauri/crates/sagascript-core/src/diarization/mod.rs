@@ -169,8 +169,9 @@ impl DiarizationAnalysis {
     }
 }
 
-/// Clipped segments shorter than this are dropped (the diarizer's own minimum).
-const MIN_CLIPPED_SEGMENT_SECONDS: f64 = 0.3;
+/// A clipped segment no longer than this is an empty intersection and is dropped;
+/// shorter-than-minimum fragments stay (the analyzer accepted the whole region).
+const EMPTY_CLIP_SECONDS: f64 = 1e-6;
 
 /// One chunk's analysis for [`DiarizationAnalysis::concat_shifted`].
 pub struct AnalysisPart {
@@ -226,7 +227,7 @@ impl DiarizationAnalysis {
                 // overlap is never counted twice.
                 let start = (start + offset_seconds).max(own_start);
                 let end = (end + offset_seconds).min(own_end);
-                if end - start < MIN_CLIPPED_SEGMENT_SECONDS {
+                if end - start <= EMPTY_CLIP_SECONDS {
                     continue;
                 }
                 let track = track + chunk * track_stride;

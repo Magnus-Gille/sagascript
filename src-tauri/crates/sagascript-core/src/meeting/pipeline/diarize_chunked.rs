@@ -129,25 +129,30 @@ fn append_words(
     }
 }
 
-/// Keeps the items whose midpoint is in `[own_start, own_end)`, shifted by `offset`.
-fn own_items<T>(
-    items: Vec<T>,
-    offset: f64,
+/// Appends one chunk's coverage segments (file time) to those kept so far.
+/// Like the words, they are cut at the chunk's end and continue from where the
+/// kept ones stop; a segment that starts inside what is already covered is
+/// trimmed to start where it ends, so no interval is lost or counted twice.
+fn append_coverage(
+    kept: &mut Vec<TranscriptSegment>,
+    segments: Vec<TranscriptSegment>,
     own: (f64, f64),
-    span: impl Fn(&T) -> (f64, f64),
-    shift: impl Fn(&mut T, f64),
-) -> Vec<T> {
-    items
-        .into_iter()
-        .filter_map(|mut item| {
-            let (start, end) = span(&item);
-            let midpoint = (start + end) / 2.0 + offset;
-            (midpoint >= own.0 && midpoint < own.1).then(|| {
-                shift(&mut item, offset);
-                item
-            })
-        })
-        .collect()
+) {
+    let covered_to = kept.last().map(|s| s.end);
+    for mut segment in segments {
+        if (segment.start + segment.end) / 2.0 >= own.1 {
+            continue;
+        }
+        if let Some(covered_to) = covered_to {
+            if segment.end <= covered_to + 0.05 {
+                continue;
+            }
+            segment.start = segment.start.max(covered_to);
+        } else if (segment.start + segment.end) / 2.0 < own.0 {
+            continue;
+        }
+        kept.push(segment);
+    }
 }
 
 /// Runs `analyze` on the whole audio when it is short, else per chunk, and
@@ -183,16 +188,16 @@ pub fn analyze_chunked(
             .map(|(a, b, t)| (a + offset, b + offset, t))
             .collect();
         append_words(&mut words, shifted, own);
-        coverage.extend(own_items(
-            transcription.coverage_segments,
-            offset,
-            own,
-            |s| (s.start, s.end),
-            |s, o| {
-                s.start += o;
-                s.end += o;
-            },
-        ));
+        let shifted: Vec<TranscriptSegment> = transcription
+            .coverage_segments
+            .into_iter()
+            .map(|mut c| {
+                c.start += offset;
+                c.end += offset;
+                c
+            })
+            .collect();
+        append_coverage(&mut coverage, shifted, own);
         parts.push(AnalysisPart {
             analysis,
             offset_seconds: offset,
@@ -359,5 +364,27 @@ mod tests {
             own,
         );
         assert_eq!(kept.len(), 3);
+    }
+
+    fn seg(start: f64, end: f64) -> TranscriptSegment {
+        TranscriptSegment {
+            start,
+            end,
+            text: "x".to_string(),
+            avg_logprob: None,
+            no_speech_prob: 0.0,
+        }
+    }
+
+    #[test]
+    fn coverage_across_the_seam_has_no_gap_and_no_double() {
+        let own = (550.0, f64::INFINITY);
+        let mut kept = vec![seg(540.0, 549.0)];
+        // The earlier chunk's segment that straddles the boundary was not kept;
+        // the next chunk's copy of it is, trimmed to start where coverage ends.
+        append_coverage(&mut kept, vec![seg(548.0, 556.0), seg(556.0, 560.0)], own);
+        assert_eq!(kept.len(), 3);
+        assert_eq!(kept[1].start, 549.0);
+        assert_eq!(kept[1].end, 556.0);
     }
 }
