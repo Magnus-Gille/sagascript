@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   ModelDownloads,
   PIANISSIMO_DA_ID,
+  PIANISSIMO_NO_ID,
   PIANISSIMO_ID,
   downloadModelById,
   firstPianissimoId,
@@ -28,6 +29,14 @@ describe("downloadModelById", () => {
     expect(ipc.calls).toEqual([{ command: "download_pianissimo_model", args: { model: "pianissimo-da" } }]);
   });
 
+  test("Norwegian Pianissimo goes through the same command, naming its model", async () => {
+    const ipc = mockIpc({ download_pianissimo_model: () => undefined });
+
+    await downloadModelById(PIANISSIMO_NO_ID);
+
+    expect(ipc.calls).toEqual([{ command: "download_pianissimo_model", args: { model: "pianissimo-no" } }]);
+  });
+
   test("an engine repair downloads the model the error is about", () => {
     // A Danish profile on Auto resolves to pianissimo-da: that is what to repair,
     // not the Swedish model, and not a file preference the dictation never used.
@@ -38,7 +47,8 @@ describe("downloadModelById", () => {
   test("each language has at most one Pianissimo model, its own", () => {
     expect(pianissimoIdForLanguage("sv")).toBe(PIANISSIMO_ID);
     expect(pianissimoIdForLanguage("da")).toBe(PIANISSIMO_DA_ID);
-    for (const language of ["en", "no", "fi", "auto", null, undefined]) expect(pianissimoIdForLanguage(language)).toBeNull();
+    expect(pianissimoIdForLanguage("no")).toBe(PIANISSIMO_NO_ID);
+    for (const language of ["en", "fi", "auto", null, undefined]) expect(pianissimoIdForLanguage(language)).toBeNull();
     // A failed Danish job is repaired with the Danish model even when the file preference is Swedish.
     expect(firstPianissimoId([pianissimoIdForLanguage("da"), PIANISSIMO_ID])).toBe(PIANISSIMO_DA_ID);
   });

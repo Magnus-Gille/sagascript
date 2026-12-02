@@ -46,15 +46,17 @@ impl FileModel {
     /// transcription, CLI, UI labels).
     pub fn recommended_for(language: Language, pianissimo_supported: bool) -> FileModel {
         match PianissimoModel::for_language(language) {
-            Some(model) if pianissimo_supported => FileModel::Pianissimo(model),
+            Some(model) if pianissimo_supported && model.is_recommended() => {
+                FileModel::Pianissimo(model)
+            }
             _ => FileModel::Whisper(WhisperModel::recommended(language)),
         }
     }
 
     /// Models the app offers for `language`, after the "Recommended" entry.
     /// Swedish: Pianissimo + KB-Whisper Large where Pianissimo runs, otherwise
-    /// KB-Whisper Medium + Large. Danish: Pianissimo where it runs, then the
-    /// multilingual Whisper models. `include` keeps an already-selected model
+    /// KB-Whisper Medium + Large. Danish and Norwegian (opt-in, not the
+    /// recommendation): their Pianissimo model where it runs, then the Whisper models. `include` keeps an already-selected model
     /// (e.g. a legacy KB-Whisper Base) selectable instead of hiding the
     /// current choice.
     pub fn app_lineup(

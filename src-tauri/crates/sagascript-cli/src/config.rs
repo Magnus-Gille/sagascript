@@ -92,7 +92,7 @@ path` for the separate personal dictionary.")]
 Manage dictation profiles. Each profile owns its language, shortcut(s), \
 dictionary and model. The model is `auto` (the recommended model for the \
 profile's language, the default), a Whisper model compatible with that \
-language, or `pianissimo-sv` (Swedish only). File transcription has its own \
+language, or the language's Pianissimo model (`pianissimo-sv`, `pianissimo-da`, `pianissimo-no`; each serves only its own language). File transcription has its own \
 separate model choice (`config set file_transcription_model`).
 
 If a profile's language changes to one its model does not support, that \
@@ -130,7 +130,7 @@ pub enum ProfileAction {
         clear_toggle_shortcut: bool,
         #[arg(long)]
         language: String,
-        /// Live dictation model ID (auto, compatible Whisper model, or Swedish pianissimo-sv)
+        /// Live dictation model ID (auto, compatible Whisper model, or the language's Pianissimo model: pianissimo-sv, pianissimo-da, pianissimo-no)
         #[arg(long)]
         model: Option<String>,
     },
@@ -155,7 +155,7 @@ pub enum ProfileAction {
         clear_toggle_shortcut: bool,
         #[arg(long)]
         language: Option<String>,
-        /// Live dictation model ID (auto, compatible Whisper model, or Swedish pianissimo-sv)
+        /// Live dictation model ID (auto, compatible Whisper model, or the language's Pianissimo model: pianissimo-sv, pianissimo-da, pianissimo-no)
         #[arg(long)]
         model: Option<String>,
     },

@@ -4,6 +4,9 @@
 //!
 //! - Swedish on macOS: our Core ML conversion (`pianissimo-sv-coreml`), one zip
 //!   archive (Klang publishes no Swedish Core ML build).
+//! - Norwegian (Bokmål) on macOS: KlangAI's official compiled Core ML build
+//!   (`pianissimo-no-coreml`), on Windows its ONNX int8 export
+//!   (`pianissimo-no-onnx`), individually downloaded files.
 //! - Danish on macOS: KlangAI's official compiled Core ML build
 //!   (`pianissimo-da-coreml`), individually downloaded files.
 //! - Windows: KlangAI's official ONNX int8 export (`pianissimo-sv-onnx`,
@@ -23,7 +26,8 @@
 //! never leave a half-populated model directory behind.
 //!
 //! Developers can point `SAGASCRIPT_PIANISSIMO_MODEL_DIR` (Swedish) or
-//! `SAGASCRIPT_PIANISSIMO_DA_MODEL_DIR` (Danish) at an existing model directory;
+//! `SAGASCRIPT_PIANISSIMO_DA_MODEL_DIR` (Danish) or
+//! `SAGASCRIPT_PIANISSIMO_NO_MODEL_DIR` (Norwegian) at an existing model directory;
 //! downloads and hash verification are then skipped (the directory must still
 //! contain the manifest's required items).
 
@@ -54,6 +58,13 @@ pub(crate) const DA_ONNX_MODEL_ID: &str = "pianissimo-da-onnx";
 /// Licence and attribution for both Swedish artifacts.
 pub(crate) const ATTRIBUTION: &str = "Pianissimo by Klang AI AB, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); https://huggingface.co/KlangAI/pianissimo-sv";
 
+/// Model family ids of the Norwegian artifacts (macOS, Windows).
+pub(crate) const NO_MODEL_ID: &str = "pianissimo-no-coreml";
+pub(crate) const NO_ONNX_MODEL_ID: &str = "pianissimo-no-onnx";
+
+/// Licence and attribution for both Norwegian artifacts.
+pub(crate) const NO_ATTRIBUTION: &str = "Pianissimo for Norwegian by Klang AI AB, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); https://huggingface.co/KlangAI/pianissimo-no";
+
 /// Licence and attribution for both Danish artifacts.
 pub(crate) const DA_ATTRIBUTION: &str = "Pianissimo for Danish by Klang AI AB, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); https://huggingface.co/KlangAI/pianissimo-da";
 
@@ -63,11 +74,15 @@ pub const MODEL_DIR_ENV: &str = "SAGASCRIPT_PIANISSIMO_MODEL_DIR";
 /// Environment override (development): use this existing Danish model directory.
 pub const DA_MODEL_DIR_ENV: &str = "SAGASCRIPT_PIANISSIMO_DA_MODEL_DIR";
 
+/// Environment override (development): use this existing Norwegian model directory.
+pub const NO_MODEL_DIR_ENV: &str = "SAGASCRIPT_PIANISSIMO_NO_MODEL_DIR";
+
 /// The development override variable for `model`.
 pub fn model_dir_env(model: PianissimoModel) -> &'static str {
     match model {
         PianissimoModel::Swedish => MODEL_DIR_ENV,
         PianissimoModel::Danish => DA_MODEL_DIR_ENV,
+        PianissimoModel::Norwegian => NO_MODEL_DIR_ENV,
     }
 }
 
@@ -203,6 +218,8 @@ pub fn manifest(model: PianissimoModel, windows: bool) -> &'static ModelManifest
         (PianissimoModel::Swedish, true) => &ONNX_MANIFEST,
         (PianissimoModel::Danish, false) => &DA_MANIFEST,
         (PianissimoModel::Danish, true) => &DA_ONNX_MANIFEST,
+        (PianissimoModel::Norwegian, false) => &NO_MANIFEST,
+        (PianissimoModel::Norwegian, true) => &NO_ONNX_MANIFEST,
     }
 }
 
@@ -478,6 +495,148 @@ pub(crate) const DA_ONNX_MANIFEST: ModelManifest = ModelManifest {
             path: "encoder-model.int8.onnx",
             size: 630313965,
             sha256: "c24b31ad20d0ca17f7fda376edd36f2c3384fe3da2d55f25986a5cb190c7753d",
+        },
+        ManifestFile {
+            path: "nemo128.onnx",
+            size: 138824,
+            sha256: "5b4a84c52eeaa615dc46d781cc7e4598f9b432184831d57493c48adcd01371a9",
+        },
+        ManifestFile {
+            path: "vocab.txt",
+            size: 93939,
+            sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+        },
+    ],
+};
+
+/// Norwegian on macOS: KlangAI's official Core ML build (8-bit palettized
+/// encoder, compiled `.mlmodelc`, FluidAudio layout), pinned to an immutable
+/// Hugging Face commit (CC BY 4.0, Klang AI AB). The encoder has Bokmål
+/// (prompt 103) built in, so the four-model layout decodes Bokmål exactly like
+/// the other languages; the separate `Prompt` model (Nynorsk) is not fetched.
+pub(crate) const NO_MANIFEST: ModelManifest = ModelManifest {
+    model_id: NO_MODEL_ID,
+    revision: "d93fe7c",
+    source: ModelSource::Files {
+        base_url: "https://huggingface.co/KlangAI/pianissimo-no-coreml/resolve/d93fe7c49d87ab03355507324a58118990a025a3",
+    },
+    required_items: &COMPILED_REQUIRED_ITEMS,
+    attribution: NO_ATTRIBUTION,
+    files: &[
+        ManifestFile {
+            path: "Decoder.mlmodelc/analytics/coremldata.bin",
+            size: 243,
+            sha256: "2f9c4f1ca8c41d5b96c216a73275578f90d8671c6471ca581f9e31d8988d9ec1",
+        },
+        ManifestFile {
+            path: "Decoder.mlmodelc/coremldata.bin",
+            size: 582,
+            sha256: "a4affec3ec30eee0cafa90da8b89d0ca3186a3e62c781f839c29586b9a065327",
+        },
+        ManifestFile {
+            path: "Decoder.mlmodelc/model.mil",
+            size: 13115,
+            sha256: "dc8e78f3c8f019a3060e276c6042986060280f6d11aa5abde6db829d37199993",
+        },
+        ManifestFile {
+            path: "Decoder.mlmodelc/weights/weight.bin",
+            size: 23604992,
+            sha256: "9ea2a3575af249844dce0f1e60627a09931f3e3d87f4618a830aa013e4a2b841",
+        },
+        ManifestFile {
+            path: "Encoder.mlmodelc/analytics/coremldata.bin",
+            size: 243,
+            sha256: "8676b7e530ff0a9935d08e86050dd1ee654d1f33fe02d48d048ac07a9c4b61c4",
+        },
+        ManifestFile {
+            path: "Encoder.mlmodelc/coremldata.bin",
+            size: 539,
+            sha256: "6a8985e95f933baed69408f122d438a12d9fe5a4f72bda0249bb983d8efde6a7",
+        },
+        ManifestFile {
+            path: "Encoder.mlmodelc/model.mil",
+            size: 964337,
+            sha256: "8acf1031248d68f89bbdcecf8de4a39bacbf305cc59b36d2d8a50f7afcb4e735",
+        },
+        ManifestFile {
+            path: "Encoder.mlmodelc/weights/weight.bin",
+            size: 601840960,
+            sha256: "44f9553f21e6b75bf172ce6425b5c2f994d92193410119c00f09e6720049b51b",
+        },
+        ManifestFile {
+            path: "JointDecisionv3.mlmodelc/analytics/coremldata.bin",
+            size: 243,
+            sha256: "2152fd8f064f5a1a37e57928f6b1cd1af91c8bb441efd9c3ee7e9cddbbb71993",
+        },
+        ManifestFile {
+            path: "JointDecisionv3.mlmodelc/coremldata.bin",
+            size: 619,
+            sha256: "d5e90b657e5dc600c3f1d63bfb44a9830b80d77909db34069f26ef5a2be18b3c",
+        },
+        ManifestFile {
+            path: "JointDecisionv3.mlmodelc/model.mil",
+            size: 11782,
+            sha256: "da0da53fbd6acd2532f97b6488766ab1f04f2ab9a192153ac3acaecb2441e91a",
+        },
+        ManifestFile {
+            path: "JointDecisionv3.mlmodelc/weights/weight.bin",
+            size: 12642764,
+            sha256: "36b48aca3ed8e0750c6b02ac2d6ca549e28eb4518d0618fe8dc4003b31e403a7",
+        },
+        ManifestFile {
+            path: "Preprocessor.mlmodelc/analytics/coremldata.bin",
+            size: 243,
+            sha256: "c27aec9bb2c036c446b2437cc7b56efa24d46bca82e0276bbf05e36abd207e5e",
+        },
+        ManifestFile {
+            path: "Preprocessor.mlmodelc/coremldata.bin",
+            size: 521,
+            sha256: "52bb8675d11867e13d0350692884ef7c4b841e983925c122a9a419f48ff7d932",
+        },
+        ManifestFile {
+            path: "Preprocessor.mlmodelc/model.mil",
+            size: 26318,
+            sha256: "5a1c1e18e12ef020d578fd9269294c989fe74afaf479abea31dfe1c9e90143aa",
+        },
+        ManifestFile {
+            path: "Preprocessor.mlmodelc/weights/weight.bin",
+            size: 592384,
+            sha256: "d374edc6e5cdb6e0429cfee7cc43b3a899150c3c3ebc24edcfb460046a3a9bf1",
+        },
+        ManifestFile {
+            path: "parakeet_vocab.json",
+            size: 151122,
+            sha256: "7ec60e05f1b24480736ec0eed40900f4626bce1fa9a60fd700ec7e2a59198735",
+        },
+    ],
+};
+
+/// Norwegian on Windows on ARM: KlangAI's official ONNX int8 export, pinned to
+/// an immutable Hugging Face commit (CC BY 4.0, Klang AI AB). The encoder has
+/// Bokmål built in; `prompt.onnx` (Nynorsk) is not fetched.
+pub(crate) const NO_ONNX_MANIFEST: ModelManifest = ModelManifest {
+    model_id: NO_ONNX_MODEL_ID,
+    revision: "787efb7",
+    source: ModelSource::Files {
+        base_url: "https://huggingface.co/KlangAI/pianissimo-no-onnx/resolve/787efb7be7493f05df20fa8693772d68ce1f3304",
+    },
+    required_items: &ONNX_REQUIRED_ITEMS,
+    attribution: NO_ATTRIBUTION,
+    files: &[
+        ManifestFile {
+            path: "config.json",
+            size: 261,
+            sha256: "abe9e29a004fa73f0bf7196990b79f0208df42f2869d7a44fa987d17caef5637",
+        },
+        ManifestFile {
+            path: "decoder_joint-model.int8.onnx",
+            size: 53639765,
+            sha256: "073abf9dfd0ce7b6599dd601d42282b2f080da10afae634f2c7989b153295314",
+        },
+        ManifestFile {
+            path: "encoder-model.int8.onnx",
+            size: 648153975,
+            sha256: "dda868690225e5348ac1c2cc31957959afe1970119bd6542559f6845a111309a",
         },
         ManifestFile {
             path: "nemo128.onnx",
@@ -773,7 +932,14 @@ const STALE_STAGING_AGE: std::time::Duration = std::time::Duration::from_secs(60
 const OTHER_MODEL_STAGING_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 /// Every artifact's model id: staging directories are named after them.
-const ALL_MODEL_IDS: [&str; 4] = [MODEL_ID, ONNX_MODEL_ID, DA_MODEL_ID, DA_ONNX_MODEL_ID];
+const ALL_MODEL_IDS: [&str; 6] = [
+    MODEL_ID,
+    ONNX_MODEL_ID,
+    DA_MODEL_ID,
+    DA_ONNX_MODEL_ID,
+    NO_MODEL_ID,
+    NO_ONNX_MODEL_ID,
+];
 
 /// A fresh staging directory for `manifest`'s install:
 /// `.pianissimo-extract-<model id>-<uuid>`.
@@ -2018,6 +2184,52 @@ mod tests {
     }
 
     #[test]
+    fn norwegian_manifests_are_pinned_complete_and_distinct_from_swedish() {
+        let hex40 = |s: &str| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit());
+        let hex64 = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+        for (manifest, repo) in [
+            (&NO_MANIFEST, "KlangAI/pianissimo-no-coreml"),
+            (&NO_ONNX_MANIFEST, "KlangAI/pianissimo-no-onnx"),
+        ] {
+            let ModelSource::Files { base_url } = manifest.source else {
+                panic!("{} must be a pinned file list", manifest.model_id);
+            };
+            let prefix = format!("https://huggingface.co/{repo}/resolve/");
+            let commit = base_url.strip_prefix(&prefix).expect("pinned repository");
+            assert!(hex40(commit), "{base_url} is not pinned to a commit");
+            assert!(!manifest.is_placeholder());
+            assert!(manifest.attribution.contains("KlangAI/pianissimo-no"));
+            for file in manifest.files {
+                assert!(hex64(file.sha256) && file.size > 0, "{}", file.path);
+            }
+            for item in manifest.required_items {
+                assert!(
+                    manifest.files.iter().any(
+                        |file| file.path == *item || file.path.starts_with(&format!("{item}/"))
+                    ),
+                    "{item} is required but not downloaded"
+                );
+            }
+            // Never shares an installed directory with a Swedish artifact.
+            assert!(![MODEL_ID, ONNX_MODEL_ID, DA_MODEL_ID, DA_ONNX_MODEL_ID]
+                .contains(&manifest.model_id));
+            assert!(!is_swedish(manifest));
+        }
+        assert_eq!(NO_MANIFEST.required_items, COMPILED_REQUIRED_ITEMS);
+        assert_eq!(NO_ONNX_MANIFEST.required_items, ONNX_REQUIRED_ITEMS);
+        // Klang's export of the same architecture: same file names and front end.
+        let names = |m: &ModelManifest| m.files.iter().map(|f| f.path).collect::<Vec<_>>();
+        assert_eq!(names(&NO_ONNX_MANIFEST), names(&ONNX_MANIFEST));
+        assert_eq!(NO_MANIFEST.versioned_id(), "pianissimo-no-coreml-d93fe7c");
+        assert_eq!(
+            NO_ONNX_MANIFEST.versioned_id(),
+            "pianissimo-no-onnx-787efb7"
+        );
+        assert_eq!(model_dir_env(PianissimoModel::Norwegian), NO_MODEL_DIR_ENV);
+        assert_ne!(NO_MODEL_DIR_ENV, MODEL_DIR_ENV);
+    }
+
+    #[test]
     fn file_list_download_verifies_installs_atomically_and_writes_attribution() {
         let root = tmp();
         let models = root.path().join("Models");
@@ -2246,11 +2458,25 @@ mod tests {
 
     #[test]
     fn staging_directories_are_named_after_their_model() {
-        for manifest in [&MANIFEST, &ONNX_MANIFEST, &DA_MANIFEST, &DA_ONNX_MANIFEST] {
+        for manifest in [
+            &MANIFEST,
+            &ONNX_MANIFEST,
+            &DA_MANIFEST,
+            &DA_ONNX_MANIFEST,
+            &NO_MANIFEST,
+            &NO_ONNX_MANIFEST,
+        ] {
             let dir = staging_dir_in(manifest, Path::new("/m"));
             let name = dir.file_name().unwrap().to_string_lossy().into_owned();
             assert_eq!(staging_kind(&name, manifest), Some(Staging::Own));
-            for other in [&MANIFEST, &ONNX_MANIFEST, &DA_MANIFEST, &DA_ONNX_MANIFEST] {
+            for other in [
+                &MANIFEST,
+                &ONNX_MANIFEST,
+                &DA_MANIFEST,
+                &DA_ONNX_MANIFEST,
+                &NO_MANIFEST,
+                &NO_ONNX_MANIFEST,
+            ] {
                 if other.model_id != manifest.model_id {
                     assert_eq!(staging_kind(&name, other), Some(Staging::Other));
                 }

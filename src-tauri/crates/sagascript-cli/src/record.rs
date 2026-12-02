@@ -31,7 +31,7 @@ pub struct RecordArgs {
     #[arg(long, value_name = "ID", conflicts_with = "language")]
     pub profile: Option<String>,
 
-    /// Whisper model ID, or pianissimo-sv (Swedish) / pianissimo-da (Danish) [see: sagascript list-models]
+    /// Whisper model ID, or pianissimo-sv (Swedish) / pianissimo-da (Danish) / pianissimo-no (Norwegian) [see: sagascript list-models]
     #[arg(short, long, value_name = "MODEL_ID")]
     pub model: Option<String>,
 
@@ -441,7 +441,8 @@ fn resolve_record_model(
         }
         return Ok(RecordModel::Pianissimo(model));
     }
-    let saved_pianissimo = PianissimoModel::for_language(language).filter(|_| use_saved_pianissimo);
+    let saved_pianissimo = PianissimoModel::for_language(language)
+        .filter(|model| use_saved_pianissimo && model.is_recommended());
     match (model_arg, saved_pianissimo) {
         (None, Some(model)) => Ok(RecordModel::Pianissimo(model)),
         (model_arg, _) => {
@@ -707,6 +708,36 @@ mod tests {
                     .unwrap_err();
             assert!(error.to_string().contains("Swedish dictation only"));
         }
+    }
+
+    #[test]
+    fn norwegian_pianissimo_is_opt_in_and_only_for_norwegian() {
+        // Explicit choice works for Norwegian only.
+        assert_eq!(
+            resolve_record_model(
+                Some("pianissimo-no"),
+                Language::Norwegian,
+                false,
+                FALLBACK,
+                false
+            )
+            .unwrap(),
+            RecordModel::Pianissimo(PianissimoModel::Norwegian)
+        );
+        let error = resolve_record_model(
+            Some("pianissimo-no"),
+            Language::Swedish,
+            false,
+            FALLBACK,
+            true,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("Norwegian dictation only"));
+        // "Recommended" / the saved setting never picks it.
+        assert_eq!(
+            resolve_record_model(None, Language::Norwegian, false, FALLBACK, true).unwrap(),
+            RecordModel::Whisper(FALLBACK)
+        );
     }
 
     #[test]

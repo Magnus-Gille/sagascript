@@ -142,7 +142,7 @@ pub(super) const KEYS: &[Key] = &[
     Key {
         name: "file_transcription_model",
         note: None,
-        help: &["auto, any compatible Whisper model ID, pianissimo-sv"],
+        help: &["auto, any compatible Whisper model ID, pianissimo-sv, pianissimo-da, pianissimo-no"],
         get: |settings| settings.file_transcription_model.id().to_string(),
         set: |settings, value| {
             settings.file_transcription_model =

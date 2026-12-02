@@ -21,12 +21,7 @@ fn swedish_lineup_per_platform() {
     );
     // Other languages are unchanged and ignore the gate.
     for gate in [true, false] {
-        for language in [
-            Language::English,
-            Language::Norwegian,
-            Language::Finnish,
-            Language::Auto,
-        ] {
+        for language in [Language::English, Language::Finnish, Language::Auto] {
             let expected: Vec<FileModel> = WhisperModel::models_for_language(language)
                 .iter()
                 .copied()
@@ -34,22 +29,24 @@ fn swedish_lineup_per_platform() {
                 .collect();
             assert_eq!(FileModel::app_lineup(language, gate, None), expected);
         }
-        // Danish: its Pianissimo model first where it runs, then Whisper.
-        let whisper = WhisperModel::models_for_language(Language::Danish)
-            .iter()
-            .copied()
-            .map(FileModel::Whisper);
-        let expected: Vec<FileModel> = if gate {
-            std::iter::once(FileModel::Pianissimo(PianissimoModel::Danish))
-                .chain(whisper)
-                .collect()
-        } else {
-            whisper.collect()
-        };
-        assert_eq!(
-            FileModel::app_lineup(Language::Danish, gate, None),
-            expected
-        );
+        // Danish and Norwegian: their Pianissimo model first where it runs, then Whisper.
+        for (language, pianissimo) in [
+            (Language::Danish, PianissimoModel::Danish),
+            (Language::Norwegian, PianissimoModel::Norwegian),
+        ] {
+            let whisper = WhisperModel::models_for_language(language)
+                .iter()
+                .copied()
+                .map(FileModel::Whisper);
+            let expected: Vec<FileModel> = if gate {
+                std::iter::once(FileModel::Pianissimo(pianissimo))
+                    .chain(whisper)
+                    .collect()
+            } else {
+                whisper.collect()
+            };
+            assert_eq!(FileModel::app_lineup(language, gate, None), expected);
+        }
     }
     // The retired models stay in the full catalogue.
     let all = WhisperModel::models_for_language(Language::Swedish);
@@ -114,7 +111,11 @@ fn a_pianissimo_model_serves_only_its_own_language() {
     for model in PianissimoModel::ALL {
         let choice = FileModel::Pianissimo(model);
         assert_eq!(FileModel::from_id(model.id()), Some(choice));
-        assert_eq!(FileModel::recommended_for(model.language(), true), choice);
+        // Opt-in models are offered but never the recommendation.
+        assert_eq!(
+            FileModel::recommended_for(model.language(), true) == choice,
+            model.is_recommended()
+        );
         assert_ne!(FileModel::recommended_for(model.language(), false), choice);
         for language in Language::ALL {
             assert_eq!(
