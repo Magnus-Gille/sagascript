@@ -708,7 +708,7 @@ attribution as well. No matching CoreML encoder is supplied for the fine-tune.
 | chai | 6.3.0 | MIT | [upstream](https://www.npmjs.com/package/chai/v/6.3.0) |
 | chokidar | 4.0.3 | MIT | [upstream](https://www.npmjs.com/package/chokidar/v/4.0.3) |
 | clsx | 2.1.1 | MIT | [upstream](https://www.npmjs.com/package/clsx/v/2.1.1) |
-| cross-spawn | 7.0.6 | MIT | [upstream](https://www.npmjs.com/package/cross-spawn/v/7.0.6) |
+| cross-spawn | 7.1.2 | MIT | [upstream](https://www.npmjs.com/package/cross-spawn/v/7.1.2) |
 | css.escape | 1.5.1 | MIT | [upstream](https://www.npmjs.com/package/css.escape/v/1.5.1) |
 | cssesc | 3.0.0 | MIT | [upstream](https://www.npmjs.com/package/cssesc/v/3.0.0) |
 | debug | 4.4.3 | MIT | [upstream](https://www.npmjs.com/package/debug/v/4.4.3) |
@@ -839,7 +839,7 @@ attribution as well. No matching CoreML encoder is supplied for the fine-tune.
 | which | 2.0.2 | ISC | [upstream](https://www.npmjs.com/package/which/v/2.0.2) |
 | why-is-node-running | 3.2.1 | MIT | [upstream](https://www.npmjs.com/package/why-is-node-running/v/3.2.1) |
 | word-wrap | 1.2.5 | MIT | [upstream](https://www.npmjs.com/package/word-wrap/v/1.2.5) |
-| ws | 8.22.0 | MIT | [upstream](https://www.npmjs.com/package/ws/v/8.22.0) |
+| ws | 8.23.1 | MIT | [upstream](https://www.npmjs.com/package/ws/v/8.23.1) |
 | yaml | 1.10.3 | ISC | [upstream](https://www.npmjs.com/package/yaml/v/1.10.3) |
 | yaml | 2.9.1 | ISC | [upstream](https://www.npmjs.com/package/yaml/v/2.9.1) |
 | yocto-queue | 0.1.0 | MIT | [upstream](https://www.npmjs.com/package/yocto-queue/v/0.1.0) |
@@ -7828,7 +7828,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### 5e7b89989b94
 
-Components: npm cross-spawn@7.0.6
+Components: npm cross-spawn@7.1.2
 
 Source filenames: LICENSE
 
@@ -10525,7 +10525,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### 7adebaeee45b
 
-Components: npm ws@8.22.0
+Components: npm ws@8.23.1
 
 Source filenames: LICENSE
 
