@@ -69,8 +69,7 @@ pub fn plan_chunks(total_samples: usize) -> Vec<Chunk> {
         .collect()
 }
 
-/// How far before its owned range a chunk's words may reach back to meet the
-/// words already kept, in seconds.
+/// Words this close to the seam, in seconds, may be copies of the last kept word.
 const SEAM_REACH: f64 = 3.0;
 /// Two copies of a word whose starts differ by less than this are the same word.
 const SAME_WORD_WITHIN: f64 = 1.0;
@@ -107,9 +106,6 @@ fn append_words(
         }
         // With nothing kept yet, the earlier chunks found nothing to reconcile with.
         if let Some(last) = &last {
-            if midpoint < own.0 - SEAM_REACH {
-                continue;
-            }
             let at_seam = midpoint < own.0 + SEAM_REACH;
             let covered = word.1 <= last.1 + 0.05;
             let same_word =
@@ -388,5 +384,15 @@ mod tests {
         let mut coverage = Vec::new();
         append_coverage(&mut coverage, vec![seg(540.0, 560.0)], own);
         assert_eq!(coverage.len(), 1);
+    }
+
+    #[test]
+    fn a_long_segment_timed_far_before_the_seam_is_not_lost() {
+        // Segment granularity (VAD): one entry spans 20 s and its midpoint is
+        // more than 3 s before the owned range, the earlier chunk cut it away.
+        let own = (550.0, f64::INFINITY);
+        let mut kept = vec![(500.0, 520.0, "x".to_string())];
+        append_words(&mut kept, vec![(525.0, 565.0, "lång".to_string())], own);
+        assert_eq!(kept.len(), 2);
     }
 }
