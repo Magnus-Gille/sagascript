@@ -105,8 +105,10 @@ impl WorkBackend for NativeBackend<'_> {
         config: &DiarizeConfig,
         control: Option<&MeetingControl<'_>>,
     ) -> Result<DiarizationAnalysis, DictationError> {
-        diarization::analyze_with_control(audio, config, &|| meeting_check(control))
-            .map(|(analysis, _)| analysis)
+        crate::meeting::pipeline::diarize_chunked::analyze_speakers_chunked(audio, |chunk| {
+            diarization::analyze_with_control(chunk, config, &|| meeting_check(control))
+        })
+        .map(|(analysis, _)| analysis)
     }
 
     fn full(
