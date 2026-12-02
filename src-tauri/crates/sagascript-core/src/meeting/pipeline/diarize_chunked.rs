@@ -105,25 +105,18 @@ fn append_words(
         if midpoint >= own.1 {
             continue;
         }
-        match &last {
-            Some(last) => {
-                if midpoint < own.0 - SEAM_REACH {
-                    continue;
-                }
-                let at_seam = midpoint < own.0 + SEAM_REACH;
-                if at_seam
-                    && (word.1 <= last.1 + 0.05
-                        || (same_text(&word.2, &last.2)
-                            && (word.0 - last.0).abs() < SAME_WORD_WITHIN))
-                {
-                    continue;
-                }
-                if !at_seam && word.1 <= last.1 + 0.05 {
-                    continue;
-                }
+        // With nothing kept yet, the earlier chunks found nothing to reconcile with.
+        if let Some(last) = &last {
+            if midpoint < own.0 - SEAM_REACH {
+                continue;
             }
-            None if midpoint < own.0 => continue,
-            None => {}
+            let at_seam = midpoint < own.0 + SEAM_REACH;
+            let covered = word.1 <= last.1 + 0.05;
+            let same_word =
+                same_text(&word.2, &last.2) && (word.0 - last.0).abs() < SAME_WORD_WITHIN;
+            if covered || (at_seam && same_word) {
+                continue;
+            }
         }
         kept.push(word);
     }
@@ -148,8 +141,6 @@ fn append_coverage(
                 continue;
             }
             segment.start = segment.start.max(covered_to);
-        } else if (segment.start + segment.end) / 2.0 < own.0 {
-            continue;
         }
         kept.push(segment);
     }
@@ -386,5 +377,16 @@ mod tests {
         assert_eq!(kept.len(), 3);
         assert_eq!(kept[1].start, 549.0);
         assert_eq!(kept[1].end, 556.0);
+    }
+
+    #[test]
+    fn first_words_and_coverage_at_a_seam_are_kept_when_nothing_came_before() {
+        let own = (550.0, f64::INFINITY);
+        let mut words = Vec::new();
+        append_words(&mut words, vec![(548.0, 549.0, "a".to_string())], own);
+        assert_eq!(words.len(), 1);
+        let mut coverage = Vec::new();
+        append_coverage(&mut coverage, vec![seg(540.0, 560.0)], own);
+        assert_eq!(coverage.len(), 1);
     }
 }

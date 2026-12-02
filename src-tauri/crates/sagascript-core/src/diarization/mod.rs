@@ -206,6 +206,7 @@ impl DiarizationAnalysis {
         let mut raw_segments = Vec::new();
         let mut embeddings = Vec::new();
         let mut support: Option<Vec<RegionActivitySupport>> = None;
+        let mut support_valid = true;
         // At least the segmentation model's speaker count (3), so no two chunks share a track id.
         let track_stride = 16;
         for (chunk, part) in parts.into_iter().enumerate() {
@@ -225,10 +226,16 @@ impl DiarizationAnalysis {
                 // A region that runs on across the seam is cut at the chunk's
                 // owned range: each chunk contributes only its own part, so the
                 // overlap is never counted twice.
-                let start = (start + offset_seconds).max(own_start);
-                let end = (end + offset_seconds).min(own_end);
+                let (full_start, full_end) = (start + offset_seconds, end + offset_seconds);
+                let start = full_start.max(own_start);
+                let end = full_end.min(own_end);
                 if end - start <= EMPTY_CLIP_SECONDS {
                     continue;
+                }
+                if start != full_start || end != full_end {
+                    // The activity totals describe the whole region and cannot
+                    // be split; they are diagnostics only, so they are left out.
+                    support_valid = false;
                 }
                 let track = track + chunk * track_stride;
                 let new_index = raw_segments.len();
@@ -238,14 +245,11 @@ impl DiarizationAnalysis {
                 }
                 if let (Some(all), Some(items)) = (support.as_mut(), chunk_support.as_ref()) {
                     if let Some(item) = items.get(index) {
-                        let length = end - start;
-                        let active = item.active_speech_seconds.min(length);
                         all.push(RegionActivitySupport {
                             start,
                             end,
                             track,
-                            active_speech_seconds: active,
-                            overlap_seconds: item.overlap_seconds.min(active),
+                            ..item.clone()
                         });
                     }
                 }
@@ -254,7 +258,7 @@ impl DiarizationAnalysis {
         DiarizationAnalysis {
             raw_segments,
             embeddings,
-            region_activity_support: support,
+            region_activity_support: support.filter(|_| support_valid),
         }
     }
 }
