@@ -206,7 +206,6 @@ impl DiarizationAnalysis {
         let mut raw_segments = Vec::new();
         let mut embeddings = Vec::new();
         let mut support: Option<Vec<RegionActivitySupport>> = None;
-        let mut support_valid = true;
         // At least the segmentation model's speaker count (3), so no two chunks share a track id.
         let track_stride = 16;
         for (chunk, part) in parts.into_iter().enumerate() {
@@ -232,11 +231,7 @@ impl DiarizationAnalysis {
                 if end - start <= EMPTY_CLIP_SECONDS {
                     continue;
                 }
-                if start != full_start || end != full_end {
-                    // The activity totals describe the whole region and cannot
-                    // be split; they are diagnostics only, so they are left out.
-                    support_valid = false;
-                }
+                let kept_share = (end - start) / (full_end - full_start).max(EMPTY_CLIP_SECONDS);
                 let track = track + chunk * track_stride;
                 let new_index = raw_segments.len();
                 raw_segments.push((start, end, track));
@@ -245,11 +240,17 @@ impl DiarizationAnalysis {
                 }
                 if let (Some(all), Some(items)) = (support.as_mut(), chunk_support.as_ref()) {
                     if let Some(item) = items.get(index) {
+                        // The totals cover the whole region; a clipped region
+                        // keeps its share (diagnostic only, but exclusive-mode
+                        // caches must still carry valid support).
+                        let share = kept_share.min(1.0);
+                        let active = (item.active_speech_seconds * share).min(end - start);
                         all.push(RegionActivitySupport {
                             start,
                             end,
                             track,
-                            ..item.clone()
+                            active_speech_seconds: active,
+                            overlap_seconds: (item.overlap_seconds * share).min(active),
                         });
                     }
                 }
@@ -258,7 +259,7 @@ impl DiarizationAnalysis {
         DiarizationAnalysis {
             raw_segments,
             embeddings,
-            region_activity_support: support.filter(|_| support_valid),
+            region_activity_support: support,
         }
     }
 }

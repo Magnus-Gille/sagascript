@@ -413,4 +413,27 @@ mod tests {
         );
         assert_eq!(kept.len(), 1);
     }
+
+    #[test]
+    fn clipped_regions_keep_valid_activity_support() {
+        let analysis: DiarizationAnalysis = serde_json::from_value(serde_json::json!({
+            "raw_segments": [[0.0, 100.0, 0]],
+            "embeddings": [[0, vec![0.0f32; 256]]],
+            "region_activity_support": [{
+                "start": 0.0, "end": 100.0, "track": 0,
+                "active_speech_seconds": 80.0, "overlap_seconds": 20.0
+            }],
+        }))
+        .unwrap();
+        let stitched = DiarizationAnalysis::concat_shifted(vec![AnalysisPart {
+            analysis,
+            offset_seconds: 0.0,
+            own_start: 0.0,
+            own_end: 50.0,
+        }]);
+        stitched.validate().unwrap();
+        let support = stitched.region_activity_support().unwrap();
+        assert_eq!(support.len(), 1);
+        assert!((support[0].active_speech_seconds - 40.0).abs() < 1e-9);
+    }
 }
