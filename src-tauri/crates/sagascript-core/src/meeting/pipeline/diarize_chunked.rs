@@ -5,8 +5,8 @@
 //! for 3.6 hours). Audio over [`TRIGGER_SECONDS`] is therefore analysed in
 //! chunks of [`CHUNK_SECONDS`] that overlap by [`OVERLAP_SECONDS`]; the parts
 //! are stitched in file time. Each chunk owns the range up to the midpoint of
-//! its overlap with the next one, and a segment or word belongs to the chunk
-//! that owns its midpoint, so nothing is dropped or doubled. Speakers are
+//! its overlap with the next one, and raw speaker segments are cut to the owned range, and words are reconciled
+//! at the seam (`append_words`). Speakers are
 //! matched across chunks by the usual clustering of all embeddings together.
 
 use crate::diarization::{AnalysisPart, DiarizationAnalysis, DiarizationTimings};
@@ -317,5 +317,19 @@ mod tests {
         let mut kept = vec![(553.0, 553.4, "a".to_string())];
         append_words(&mut kept, vec![(554.0, 554.4, "b".to_string())], own);
         assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn a_region_spanning_the_whole_chunk_is_not_counted_twice() {
+        let seconds = 25 * 60;
+        let audio = vec![0.0f32; seconds * SAMPLE_RATE];
+        let (analysis, _, _) = analyze_chunked(&audio, |a| {
+            let secs = a.len() as f64 / SAMPLE_RATE as f64;
+            Ok(outcome(vec![], vec![(0.0, secs, 0)]))
+        })
+        .unwrap();
+        analysis.validate().unwrap();
+        let covered = analysis.raw_segment_total_seconds();
+        assert!((covered - seconds as f64).abs() < 1e-6, "covered {covered}");
     }
 }

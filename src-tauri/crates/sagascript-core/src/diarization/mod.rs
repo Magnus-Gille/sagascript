@@ -169,13 +169,16 @@ impl DiarizationAnalysis {
     }
 }
 
+/// Clipped segments shorter than this are dropped (the diarizer's own minimum).
+const MIN_CLIPPED_SEGMENT_SECONDS: f64 = 0.3;
+
 /// One chunk's analysis for [`DiarizationAnalysis::concat_shifted`].
 pub struct AnalysisPart {
     pub analysis: DiarizationAnalysis,
     /// Where the chunk starts in the whole file, in seconds.
     pub offset_seconds: f64,
-    /// The chunk owns the file-time range `[own_start, own_end)`: a raw
-    /// segment is kept only when its midpoint falls inside it.
+    /// The chunk owns the file-time range `[own_start, own_end)`: its raw
+    /// segments are cut to it.
     pub own_start: f64,
     pub own_end: f64,
 }
@@ -186,10 +189,15 @@ impl DiarizationAnalysis {
         self.raw_segments.iter().map(|s| s.2).collect()
     }
 
+    /// The summed length of the raw segments, in seconds.
+    pub fn raw_segment_total_seconds(&self) -> f64 {
+        self.raw_segments.iter().map(|s| s.1 - s.0).sum()
+    }
+
     /// Joins per-chunk analyses of one file into one, in file time.
     ///
-    /// Chunks overlap; each segment is kept by exactly one chunk (the one
-    /// whose owned range holds its midpoint). Track ids only label segments
+    /// Chunks overlap; each chunk contributes only the part of its segments
+    /// inside its owned range. Track ids only label segments
     /// too short to embed, so each chunk's tracks are moved to an id range of
     /// their own and never alias another chunk's. Speakers are matched across
     /// chunks later, by clustering all embeddings together.
@@ -213,9 +221,12 @@ impl DiarizationAnalysis {
                 support = Some(Vec::new());
             }
             for (index, &(start, end, track)) in analysis.raw_segments.iter().enumerate() {
-                let (start, end) = (start + offset_seconds, end + offset_seconds);
-                let midpoint = (start + end) / 2.0;
-                if midpoint < own_start || midpoint >= own_end {
+                // A region that runs on across the seam is cut at the chunk's
+                // owned range: each chunk contributes only its own part, so the
+                // overlap is never counted twice.
+                let start = (start + offset_seconds).max(own_start);
+                let end = (end + offset_seconds).min(own_end);
+                if end - start < MIN_CLIPPED_SEGMENT_SECONDS {
                     continue;
                 }
                 let track = track + chunk * track_stride;
@@ -226,11 +237,14 @@ impl DiarizationAnalysis {
                 }
                 if let (Some(all), Some(items)) = (support.as_mut(), chunk_support.as_ref()) {
                     if let Some(item) = items.get(index) {
+                        let length = end - start;
+                        let active = item.active_speech_seconds.min(length);
                         all.push(RegionActivitySupport {
                             start,
                             end,
                             track,
-                            ..item.clone()
+                            active_speech_seconds: active,
+                            overlap_seconds: item.overlap_seconds.min(active),
                         });
                     }
                 }
