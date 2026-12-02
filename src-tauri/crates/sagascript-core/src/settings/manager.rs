@@ -29,7 +29,11 @@ fn auto_file_model(
     candidates.extend(rest.into_iter().map(FileModel::Whisper));
     candidates
         .into_iter()
-        .filter(|m| allow_pianissimo || !matches!(m, FileModel::Pianissimo(_)))
+        // Opt-in Pianissimo models are never picked by Auto: they stay in the explicit picker only.
+        .filter(|m| match m {
+            FileModel::Pianissimo(model) => allow_pianissimo && model.is_recommended(),
+            FileModel::Whisper(_) => true,
+        })
         .find(|m| is_ready(*m))
         .unwrap_or(recommended)
 }

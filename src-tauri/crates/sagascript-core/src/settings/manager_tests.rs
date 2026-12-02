@@ -1867,6 +1867,37 @@ fn auto_file_model_falls_back_to_downloaded_models() {
 }
 
 #[test]
+fn auto_file_model_never_falls_back_to_opt_in_norwegian_pianissimo() {
+    let auto = Settings {
+        file_transcription_model: FileModelPreference::Auto,
+        ..Default::default()
+    };
+    let no_pian = FileModel::Pianissimo(PianissimoModel::Norwegian);
+    let nb_base = FileModel::Whisper(WhisperModel::NbWhisperBase);
+    let nb_small = FileModel::Whisper(WhisperModel::NbWhisperSmall);
+    for supported in [true, false] {
+        // Only the opt-in Pianissimo is installed: Auto still names NB-Whisper Base.
+        assert_eq!(
+            auto.effective_file_model_for_gated(
+                Language::Norwegian,
+                supported,
+                &ready_set(&[no_pian])
+            ),
+            Ok(nb_base)
+        );
+        // A downloaded NB-Whisper wins over it, whatever the lineup order.
+        assert_eq!(
+            auto.effective_file_model_for_gated(
+                Language::Norwegian,
+                supported,
+                &ready_set(&[no_pian, nb_small])
+            ),
+            Ok(nb_small)
+        );
+    }
+}
+
+#[test]
 fn auto_whisper_file_model_never_returns_pianissimo() {
     let auto = Settings {
         file_transcription_model: FileModelPreference::Auto,
