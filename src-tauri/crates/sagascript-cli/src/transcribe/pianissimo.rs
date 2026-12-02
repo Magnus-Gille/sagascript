@@ -281,7 +281,7 @@ impl sagascript_core::meeting::pipeline::diarize::DiarizationWordSource for Pian
     ) -> Result<sagascript_core::transcription::DiarizationTranscription, DictationError> {
         let started = Instant::now();
         let result = self.engine.transcribe(audio, &|_| {}, self.cancelled)?;
-        let words: Vec<(f64, f64, String)> = result
+        let mut words: Vec<(f64, f64, String)> = result
             .words
             .iter()
             .filter(|word| word.start.is_finite() && word.end.is_finite())
@@ -290,6 +290,7 @@ impl sagascript_core::meeting::pipeline::diarize::DiarizationWordSource for Pian
                 (!text.is_empty()).then(|| (word.start, word.end, text.to_string()))
             })
             .collect();
+        words.sort_by(|a, b| a.0.total_cmp(&b.0));
         Ok(sagascript_core::transcription::DiarizationTranscription {
             coverage_segments: coverage_segments_from_words(&words),
             segments: words,
