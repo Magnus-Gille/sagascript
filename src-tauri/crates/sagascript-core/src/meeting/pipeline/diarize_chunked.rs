@@ -110,7 +110,12 @@ fn append_words(
             let covered = word.1 <= last.1 + 0.05;
             let same_word =
                 same_text(&word.2, &last.2) && (word.0 - last.0).abs() < SAME_WORD_WITHIN;
-            if covered || (at_seam && same_word) {
+            // The same entry timed a little later by the next chunk (a word, or
+            // a whole segment under VAD) overlaps the last kept one mostly.
+            let overlap = last.1.min(word.1) - last.0.max(word.0);
+            let shorter = (last.1 - last.0).min(word.1 - word.0).max(1e-3);
+            let same_span = overlap / shorter >= 0.5;
+            if covered || (at_seam && (same_word || same_span)) {
                 continue;
             }
         }
@@ -394,5 +399,18 @@ mod tests {
         let mut kept = vec![(500.0, 520.0, "x".to_string())];
         append_words(&mut kept, vec![(525.0, 565.0, "lång".to_string())], own);
         assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn a_segment_timed_later_by_the_next_chunk_is_not_doubled() {
+        let own = (550.0, f64::INFINITY);
+        let mut kept = vec![(540.0, 551.0, "Hela meningen.".to_string())];
+        // Same sentence, starts 2 s later and ends 3 s later.
+        append_words(
+            &mut kept,
+            vec![(542.0, 554.0, "Hela meningen.".to_string())],
+            own,
+        );
+        assert_eq!(kept.len(), 1);
     }
 }
