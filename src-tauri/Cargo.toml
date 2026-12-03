@@ -188,5 +188,10 @@ codegen-units = 1
 # Note: the same line of development (keyboard-types 0.8) reports the Command/
 # Win modifier as `meta` instead of `super` in shortcut events; the settings
 # validator accepts both spellings (see sagascript-core settings/hotkey.rs).
+#
+# whisper-rs-sys is vendored with a one-spot whisper.cpp fix: the DTW median filter
+# aborted the whole process on a very short final window (SAGA-589). See
+# vendor/whisper-rs-sys/PATCHES.md; drop it once a release bundles ggml-org/whisper.cpp#4096.
 [patch.crates-io]
+whisper-rs-sys = { path = "vendor/whisper-rs-sys" }
 global-hotkey = { git = "https://github.com/tauri-apps/global-hotkey", rev = "35b81e58ffb6b7c333851ee4b75121616ea0ab3b" }

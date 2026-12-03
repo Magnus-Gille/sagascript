@@ -39,3 +39,6 @@
 *.yml
 *.yaml
 *.html
+
+# Vendored third-party source (src-tauri/vendor/whisper-rs-sys/PATCHES.md)
+src-tauri/vendor/
