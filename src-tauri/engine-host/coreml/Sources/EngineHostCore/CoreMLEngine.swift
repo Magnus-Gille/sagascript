@@ -569,8 +569,7 @@ public final class CoreMLEngine: EngineBackend {
         modelID: String,
         encoderComputeUnits: MLComputeUnits
     ) throws -> LoadedModel {
-        guard let audioShape = shape(of: preprocessor, input: "audio_signal"), audioShape.count >= 2,
-              let windowSamples = audioShape.last?.intValue, windowSamples > 0 else {
+        guard let windowSamples = Self.preprocessorWindowSamples(preprocessor), windowSamples > 0 else {
             throw EngineHostError(code: .modelLoadFailed, message: "Preprocessor audio_signal shape is unavailable")
         }
         guard let encoderShape = shape(of: encoder, output: "encoder"), encoderShape.count == 3 else {
@@ -618,6 +617,40 @@ public final class CoreMLEngine: EngineBackend {
             encoderMelPrecision: try floatPrecision(of: encoder, input: "mel", model: "Encoder"),
             encoderComputeUnits: encoderComputeUnits
         )
+    }
+
+    /// The audio window the preprocessor accepts, in samples. A fixed-shape
+    /// model states it in `shape`; a flexible-shape one (the Norwegian export:
+    /// default `[1, 1]`, range `[1, 240000]`) reports its default there, so the
+    /// window is the upper bound of the last dimension's allowed sizes.
+    static func preprocessorWindowSamples(_ model: MLModel) -> Int? {
+        guard let constraint = model.modelDescription.inputDescriptionsByName["audio_signal"]?.multiArrayConstraint,
+              constraint.shape.count >= 2 else { return nil }
+        let range = constraint.shapeConstraint.sizeRangeForDimension.last?.rangeValue
+        return windowSamples(
+            defaultLast: constraint.shape.last?.intValue,
+            rangeUpperBound: constraint.shapeConstraint.type == .range
+                ? range.flatMap { Self.inclusiveUpperBound(location: $0.location, length: $0.length) } : nil,
+            enumeratedLasts: constraint.shapeConstraint.type == .enumerated
+                ? constraint.shapeConstraint.enumeratedShapes.compactMap { $0.last?.intValue } : []
+        )
+    }
+
+    /// The inclusive upper bound of a Core ML size range (`location` is the
+    /// smallest allowed size, `length` the count of allowed sizes). An unbounded
+    /// range reports a huge length: that is no window, so it yields nil rather
+    /// than overflowing.
+    static func inclusiveUpperBound(location: Int, length: Int) -> Int? {
+        let (sum, overflow) = location.addingReportingOverflow(length)
+        guard !overflow, length > 0, sum - 1 <= 60 * 16_000 else { return nil }
+        return sum - 1
+    }
+
+    /// The pure decision behind `preprocessorWindowSamples`: the largest size
+    /// the input allows, never smaller than its default shape.
+    static func windowSamples(defaultLast: Int?, rangeUpperBound: Int?, enumeratedLasts: [Int]) -> Int? {
+        let candidates = [defaultLast, rangeUpperBound].compactMap { $0 } + enumeratedLasts
+        return candidates.max()
     }
 
     private func shape(of model: MLModel, input name: String) -> [NSNumber]? {
