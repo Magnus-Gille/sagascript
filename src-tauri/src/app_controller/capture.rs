@@ -6,7 +6,7 @@ use sagascript_core::error::DictationError;
 
 pub(crate) trait Capture: Send {
     /// Choose the microphone for the next capture (empty = the system default).
-    fn set_input_device(&mut self, name: &str);
+    fn use_input_device(&mut self, name: &str);
     fn start_capture(&mut self) -> Result<(), DictationError>;
     fn stop_capture(&mut self) -> Result<Vec<f32>, DictationError>;
     fn stop_timings(&self) -> (Duration, Duration);
@@ -14,8 +14,8 @@ pub(crate) trait Capture: Send {
 }
 
 impl Capture for AudioCaptureService {
-    fn set_input_device(&mut self, name: &str) {
-        AudioCaptureService::set_input_device(self, name);
+    fn use_input_device(&mut self, name: &str) {
+        AudioCaptureService::use_input_device(self, name);
     }
 
     fn start_capture(&mut self) -> Result<(), DictationError> {
@@ -54,7 +54,7 @@ mod tests {
     struct FakeCapture(Arc<Mutex<FakeState>>);
 
     impl Capture for FakeCapture {
-        fn set_input_device(&mut self, name: &str) {
+        fn use_input_device(&mut self, name: &str) {
             self.0.lock().unwrap().input_devices.push(name.to_string());
         }
 

@@ -102,11 +102,11 @@ impl AudioCaptureService {
     /// Choose the input for the next capture by the name `sagascript devices`
     /// prints; empty = the system default. A name that is not connected falls
     /// back to the default.
-    pub fn set_input_device(&mut self, name: &str) {
+    pub fn use_input_device(&mut self, name: &str) {
         self.input_device = name.trim().to_string();
     }
 
-    /// Start capturing audio from the input chosen with `set_input_device`
+    /// Start capturing audio from the input chosen with `use_input_device`
     /// (the system default input when none is set)
     pub fn start_capture(&mut self) -> Result<(), DictationError> {
         let permission = super::permission::microphone_permission();
