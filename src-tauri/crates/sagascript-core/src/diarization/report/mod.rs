@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 const MAX_ITEMS: usize = 500_000;
-const MAX_DURATION: f64 = 14_400.0;
+const MAX_DURATION: f64 = 43_200.0;
 
 /// Floor-clipped 16kHz sample counts can exceed floating-point interval length
 /// by less than one sample. This bound applies only to discrete activity support.
@@ -476,5 +476,11 @@ mod tests {
         assert_eq!(spans.len(), 2);
         assert_eq!(spans[0].end, 1.0);
         assert_eq!(spans[1].start, 2.0);
+    }
+    #[test]
+    fn report_duration_limit_covers_the_twelve_hour_decode_cap() {
+        // A file the collected decode path accepts (up to 12 h) must not be
+        // rejected afterwards by report validation.
+        assert!(std::hint::black_box(MAX_DURATION) >= 12.0 * 3600.0);
     }
 }
