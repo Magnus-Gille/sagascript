@@ -44,6 +44,16 @@ pub(crate) const MAX_DECODE_SAMPLES: usize = 4 * 3600 * 16_000; // ~230M, ~4h @ 
 /// [`MAX_DECODE_SAMPLES`].
 pub(crate) const MAX_STREAMING_DECODE_SAMPLES: usize = 48 * 3600 * 16_000;
 
+/// The duration cap of a decode that collects its 16 kHz output into one
+/// vector (~12 h, 2.8 GB of `f32`). Files longer than [`MAX_DECODE_SAMPLES`]
+/// take this streaming path: the source-rate mono signal is never held, so only
+/// the output counts. Whisper and diarization need the whole signal in memory,
+/// which is what bounds this below the streaming cap.
+pub(crate) const MAX_COLLECTED_DECODE_SAMPLES: usize = 12 * 3600 * 16_000;
+
+/// Text of the over-long error, matched to fall back from the batch decode.
+const TOO_LONG_TO_DECODE: &str = "too long to decode";
+
 /// Check whether the accumulated decode so far has exceeded
 /// [`MAX_DECODE_SAMPLES`], normalized to a 16kHz-mono-equivalent duration.
 /// Factored out of the decode loop so it can be unit tested without
@@ -76,7 +86,7 @@ fn check_decode_size_cap_within(
 
     if equivalent_16k_mono_samples > limit as f64 {
         return Err(DictationError::FileDecodeError(format!(
-            "Audio file is too long to decode (exceeds the ~{} hour / {limit}-sample \
+            "Audio file is {TOO_LONG_TO_DECODE} (exceeds the ~{} hour / {limit}-sample \
              16kHz-mono-equivalent limit); aborting to avoid unbounded memory use",
             limit / (3600 * 16_000)
         )));
@@ -688,6 +698,114 @@ fn open_audio(
 }
 
 fn decode_audio_file_inner(
+    path: &Path,
+    checkpoint: Option<&dyn Fn() -> Result<(), DictationError>>,
+    on_decode: Option<&dyn Fn(u8)>,
+    on_resample: Option<&dyn Fn(u8)>,
+) -> Result<Vec<f32>, DictationError> {
+    match decode_audio_file_batch(path, checkpoint, on_decode, on_resample) {
+        // Longer than the batch decode holds: collect the 16 kHz output by
+        // streaming instead, which never keeps the source-rate signal.
+        Err(DictationError::FileDecodeError(message)) if message.contains(TOO_LONG_TO_DECODE) => {
+            info!("Audio exceeds the batch decode cap; decoding by streaming");
+            decode_audio_file_collected(path, checkpoint, on_decode, on_resample)
+        }
+        other => other,
+    }
+}
+
+/// Decode by streaming and collect the 16 kHz mono output in one vector, for
+/// files up to [`MAX_COLLECTED_DECODE_SAMPLES`]. The samples equal those of the
+/// batch decode. Decode progress is the byte fraction; there is no separate
+/// resample stage, so that stage (when asked for) is reported as done at once.
+fn decode_audio_file_collected(
+    path: &Path,
+    checkpoint: Option<&dyn Fn() -> Result<(), DictationError>>,
+    on_decode: Option<&dyn Fn(u8)>,
+    on_resample: Option<&dyn Fn(u8)>,
+) -> Result<Vec<f32>, DictationError> {
+    let OpenedAudio {
+        mut format,
+        mut decoder,
+        track_id,
+        sample_rate,
+        codec_channels,
+        total_bytes,
+        n_frames,
+    } = open_audio(path, checkpoint)?;
+    let budget = DecodeBudget {
+        max_duration_samples: MAX_COLLECTED_DECODE_SAMPLES,
+        ..STREAMING_DECODE_BUDGET
+    };
+    let mut out: Vec<f32> = Vec::new();
+    // The header's frame count is untrusted: reserve at most the cap.
+    if let Some(expected) = expected_output_samples(n_frames, sample_rate) {
+        let reserve = expected.min(MAX_COLLECTED_DECODE_SAMPLES);
+        out.try_reserve_exact(reserve)
+            .map_err(|_| budget_error("collected output"))?;
+    }
+    let consumed = AtomicU64::new(0);
+    let last_pct = std::cell::Cell::new(0u8);
+    let never = || Ok(());
+    let check: &dyn Fn() -> Result<(), DictationError> = match checkpoint {
+        Some(c) => c,
+        None => &never,
+    };
+    let mut next_packet = || format.next_packet();
+    let mut sink = |chunk: &[f32]| -> Result<(), DictationError> {
+        // Grow once, by the exact need: `Vec` doubling would peak at twice the output.
+        if out.capacity() - out.len() < chunk.len() {
+            let extra = chunk.len().max(out.len() / 8);
+            out.try_reserve_exact(extra)
+                .map_err(|_| budget_error("collected output"))?;
+        }
+        out.extend_from_slice(chunk);
+        if let Some(on_decode) = on_decode {
+            let pct = decode_percent(consumed.load(Ordering::Relaxed), total_bytes).min(99);
+            if pct > last_pct.get() {
+                last_pct.set(pct);
+                on_decode(pct);
+            }
+        }
+        Ok(())
+    };
+    stream_packets(
+        &mut next_packet,
+        decoder.as_mut(),
+        track_id,
+        sample_rate,
+        codec_channels,
+        total_bytes,
+        check,
+        &consumed,
+        &budget,
+        &mut sink,
+    )?;
+    if out.is_empty() {
+        return Err(DictationError::FileDecodeError(
+            "No audio samples decoded from file".to_string(),
+        ));
+    }
+    if total_bytes > 0 {
+        if let Some(on_decode) = on_decode {
+            on_decode(100);
+        }
+    }
+    if let Some(on_resample) = on_resample {
+        on_resample(0);
+        on_resample(100);
+    }
+    check()?;
+    info!(
+        "Streamed {} samples ({:.1}s at 16kHz) from a {} Hz source",
+        out.len(),
+        out.len() as f64 / 16_000.0,
+        sample_rate
+    );
+    Ok(out)
+}
+
+fn decode_audio_file_batch(
     path: &Path,
     checkpoint: Option<&dyn Fn() -> Result<(), DictationError>>,
     on_decode: Option<&dyn Fn(u8)>,
@@ -2227,6 +2345,54 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../test-audio")
             .join(name)
+    }
+
+    #[test]
+    fn collected_decode_equals_batch_decode_and_reports_progress() {
+        for name in [
+            "english-jfk.wav",
+            "swedish-fleurs-hongkong.wav",
+            "norwegian-short-3s.mp3",
+        ] {
+            let path = repo_fixture(name);
+            let want = decode_audio_file(&path).unwrap();
+            let decode = std::cell::RefCell::new(Vec::new());
+            let resample = std::cell::RefCell::new(Vec::new());
+            let got = decode_audio_file_collected(
+                &path,
+                None,
+                Some(&|p| decode.borrow_mut().push(p)),
+                Some(&|p| resample.borrow_mut().push(p)),
+            )
+            .unwrap();
+            assert_eq!(bits_of(&got), bits_of(&want), "{name}");
+            assert_eq!(decode.borrow().last(), Some(&100), "{name}");
+            assert!(decode.borrow().windows(2).all(|w| w[0] < w[1]), "{name}");
+            assert_eq!(*resample.borrow(), vec![0, 100], "{name}");
+        }
+    }
+
+    #[test]
+    fn collected_decode_checks_the_checkpoint_and_honours_cancel() {
+        let path = repo_fixture("english-jfk.wav");
+        let cancelled = || Err(DictationError::FileDecodeError("cancelled".into()));
+        let error = decode_audio_file_collected(&path, Some(&cancelled), None, None).unwrap_err();
+        assert!(error.to_string().contains("cancelled"));
+    }
+
+    #[test]
+    fn the_collected_cap_is_longer_than_the_batch_cap_and_shorter_than_streaming() {
+        assert!(MAX_DECODE_SAMPLES < MAX_COLLECTED_DECODE_SAMPLES);
+        assert!(MAX_COLLECTED_DECODE_SAMPLES < MAX_STREAMING_DECODE_SAMPLES);
+        let error = check_decode_size_cap_within(
+            MAX_COLLECTED_DECODE_SAMPLES,
+            13 * 3600 * 16_000,
+            1,
+            16_000,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains(TOO_LONG_TO_DECODE));
+        assert!(error.to_string().contains("12 hour"));
     }
 
     #[test]
