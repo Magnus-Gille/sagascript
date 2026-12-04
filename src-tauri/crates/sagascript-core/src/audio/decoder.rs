@@ -51,6 +51,10 @@ pub(crate) const MAX_STREAMING_DECODE_SAMPLES: usize = 48 * 3600 * 16_000;
 /// which is what bounds this below the streaming cap.
 pub(crate) const MAX_COLLECTED_DECODE_SAMPLES: usize = 12 * 3600 * 16_000;
 
+/// Upper bound on 16 kHz output samples per source file byte, for sizing the
+/// initial reservation of a collected decode from the file rather than its header.
+const MAX_SAMPLES_PER_FILE_BYTE: usize = 128;
+
 /// Text of the over-long error, matched to fall back from the batch decode.
 const TOO_LONG_TO_DECODE: &str = "too long to decode";
 
@@ -738,9 +742,16 @@ fn decode_audio_file_collected(
         ..STREAMING_DECODE_BUDGET
     };
     let mut out: Vec<f32> = Vec::new();
-    // The header's frame count is untrusted: reserve at most the cap.
+    // The header's frame count is untrusted: reserve at most the cap, and no
+    // more than the file's own size can plausibly decode to (even 6 kbit/s speech
+    // is under 25 output samples per byte).
     if let Some(expected) = expected_output_samples(n_frames, sample_rate) {
-        let reserve = expected.min(MAX_COLLECTED_DECODE_SAMPLES);
+        let plausible = usize::try_from(total_bytes)
+            .ok()
+            .and_then(|bytes| bytes.checked_mul(MAX_SAMPLES_PER_FILE_BYTE))
+            .filter(|&limit| limit > 0)
+            .unwrap_or(0);
+        let reserve = expected.min(MAX_COLLECTED_DECODE_SAMPLES).min(plausible);
         out.try_reserve_exact(reserve)
             .map_err(|_| budget_error("collected output"))?;
     }
@@ -2382,8 +2393,13 @@ mod tests {
 
     #[test]
     fn the_collected_cap_is_longer_than_the_batch_cap_and_shorter_than_streaming() {
-        assert!(MAX_DECODE_SAMPLES < MAX_COLLECTED_DECODE_SAMPLES);
-        assert!(MAX_COLLECTED_DECODE_SAMPLES < MAX_STREAMING_DECODE_SAMPLES);
+        let (batch, collected, streaming) = std::hint::black_box((
+            MAX_DECODE_SAMPLES,
+            MAX_COLLECTED_DECODE_SAMPLES,
+            MAX_STREAMING_DECODE_SAMPLES,
+        ));
+        assert!(batch < collected);
+        assert!(collected < streaming);
         let error = check_decode_size_cap_within(
             MAX_COLLECTED_DECODE_SAMPLES,
             13 * 3600 * 16_000,
