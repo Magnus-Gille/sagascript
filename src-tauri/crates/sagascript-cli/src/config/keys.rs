@@ -397,6 +397,24 @@ pub(super) const KEYS: &[Key] = &[
         warning: no_warning,
     },
     Key {
+        name: "input_device",
+        note: None,
+        help: &[
+            "Microphone for live dictation (not the recorder), by the name `sagascript devices` prints.",
+            "Empty = the system default input; a name that is not connected falls back to it",
+        ],
+        get: |settings| settings.input_device.clone(),
+        set: |settings, value| {
+            settings.input_device = value.trim().to_string();
+            Ok(Vec::new())
+        },
+        reset: |settings, defaults| {
+            settings.input_device = defaults.input_device.clone();
+            Ok(Vec::new())
+        },
+        warning: no_warning,
+    },
+    Key {
         name: "recording_directory",
         note: None,
         help: &[

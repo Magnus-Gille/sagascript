@@ -151,6 +151,18 @@ On macOS and Windows, pressing the key while recording a shortcut in Settings ca
 Like every other modified shortcut it is registered through the platform hotkey API and needs no Accessibility permission.
 The crates.io release of `global-hotkey` cannot register this key yet, so `src-tauri/Cargo.toml` pins the upstream commit that added it (tauri-apps/global-hotkey#216).
 
+## Choosing the microphone
+
+`sagascript devices` lists the input devices and marks the system default and the one
+dictation will use. `sagascript config set input_device "MacBook Microphone"` makes live
+live dictation (the app's shortcut and plain `sagascript record`) record from that device, by name;
+`sagascript config reset input_device` (or an empty value) goes back to the system default.
+A configured name that is not connected falls back to the system default for that recording.
+Recorder mode (`record --quality`, the app's Record tab) still uses the system default input.
+With Bluetooth headphones, a wired or built-in microphone keeps playback in the
+high-quality profile, because opening the headset's own microphone switches it to the
+low-quality call profile. This does not change the system default input or output.
+
 ## Dictation latency diagnostics
 
 The macOS app writes local JSONL events to

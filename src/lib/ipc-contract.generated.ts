@@ -181,6 +181,8 @@ export interface CommandMap {
   set_hotkey_profiles: { args: { profiles: HotkeyProfile[] }; result: string[]; error: BackendError };
   /** `commands::set_initial_prompt(prompt: String, expected_source: Option<String>) -> Result<(), CommandError>` */
   set_initial_prompt: { args: { prompt: string; expectedSource?: string | null }; result: void; error: BackendError };
+  /** `commands::set_input_device(name: String) -> Result<(), CommandError>` */
+  set_input_device: { args: { name: string }; result: void; error: BackendError };
   /** `commands::set_language(language: Language) -> Result<Vec<String>, CommandError>` */
   set_language: { args: { language: Language }; result: string[]; error: BackendError };
   /** `commands::set_onboarding_completed() -> Result<(), CommandError>` */
@@ -314,6 +316,7 @@ export const COMMAND_NAMES = [
   "set_hotkey_mode",
   "set_hotkey_profiles",
   "set_initial_prompt",
+  "set_input_device",
   "set_language",
   "set_onboarding_completed",
   "set_pianissimo_dictation",
@@ -425,6 +428,7 @@ export const BACKEND_ERROR_COMMANDS = [
   "set_hotkey_mode",
   "set_hotkey_profiles",
   "set_initial_prompt",
+  "set_input_device",
   "set_language",
   "set_onboarding_completed",
   "set_pianissimo_dictation",
@@ -541,6 +545,7 @@ export const COMMAND_ARGUMENTS: {
   set_hotkey_mode: { required: ["mode"], optional: [] },
   set_hotkey_profiles: { required: ["profiles"], optional: [] },
   set_initial_prompt: { required: ["prompt"], optional: ["expectedSource"] },
+  set_input_device: { required: ["name"], optional: [] },
   set_language: { required: ["language"], optional: [] },
   set_onboarding_completed: { required: [], optional: [] },
   set_pianissimo_dictation: { required: ["enabled"], optional: [] },

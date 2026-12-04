@@ -18,6 +18,7 @@
     }
   ],
   "initial_prompt": "",
+  "input_device": "",
   "language": "en",
   "model_lineup_version": 1,
   "pianissimo_dictation": false,

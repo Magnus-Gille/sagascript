@@ -925,6 +925,8 @@ async fn the_recording_being_made_is_not_deleted() {
 struct NoDevice;
 
 impl crate::app_controller::Capture for NoDevice {
+    fn use_input_device(&mut self, _name: &str) {}
+
     fn start_capture(&mut self) -> Result<(), sagascript_core::error::DictationError> {
         Ok(())
     }

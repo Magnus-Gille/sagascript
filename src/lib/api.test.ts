@@ -136,6 +136,7 @@ const contracts: Contract[] = [
   contract(api.setShowOverlay, [false], "set_show_overlay", { enabled: false }),
   contract(api.setBeamSize, [5], "set_beam_size", { beamSize: 5 }),
   contract(api.setTemperatureFallback, [true], "set_temperature_fallback", { enabled: true }),
+  contract(api.setInputDevice, ["Studio Mic"], "set_input_device", { name: "Studio Mic" }),
   contract(api.setEnginePrewarm, ["on_app_start"], "set_engine_prewarm", { mode: "on_app_start" }),
   contract(api.setEngineIdleUnloadMinutes, [30], "set_engine_idle_unload_minutes", { minutes: 30 }),
   contract(api.getEngineStatus, [], "engine_status", {}),

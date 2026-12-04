@@ -29,6 +29,8 @@ struct CaptureState {
 struct FakeCapture(Arc<Mutex<CaptureState>>);
 
 impl Capture for FakeCapture {
+    fn use_input_device(&mut self, _name: &str) {}
+
     fn start_capture(&mut self) -> Result<(), DictationError> {
         let mut state = self.0.lock().unwrap();
         state.starts += 1;

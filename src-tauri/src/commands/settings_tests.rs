@@ -451,6 +451,7 @@ mod transport_contract_tests {
             recording_quality: sagascript_core::settings::RecordingQuality::Compact,
             recording_source: sagascript_core::recording::source_plan::RecordSource::Both,
             recording_directory: "/Volumes/Archive/Sagascript".into(),
+            input_device: "Studio Mic".into(),
             recording_channel_pair: [3, 4],
             recording_folder_confirmed: true,
             recording_consent_acknowledged: true,

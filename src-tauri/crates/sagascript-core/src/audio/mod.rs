@@ -3,6 +3,8 @@
 #[cfg(feature = "record")]
 pub mod capture;
 pub mod decoder;
+#[cfg(feature = "record")]
+pub mod devices;
 pub mod permission;
 pub mod resample;
 pub mod speech;

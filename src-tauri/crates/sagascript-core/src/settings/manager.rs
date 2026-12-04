@@ -317,6 +317,10 @@ pub struct Settings {
     /// Folder the recordings are kept in. Empty = the default folder
     /// ([`Settings::recordings_dir`]); created on the first recording.
     pub recording_directory: String,
+    /// Name of the microphone live dictation records from, as `sagascript
+    /// devices` lists it. Empty = the system default input. A name that is
+    /// not connected falls back to the system default for that recording.
+    pub input_device: String,
     /// Input channels recorded, 1-based: `[n, m]` is a stereo pair, `[n, n]`
     /// mono channel `n`.
     pub recording_channel_pair: [u16; 2],
@@ -395,6 +399,7 @@ impl Default for Settings {
             recording_quality: RecordingQuality::default(),
             recording_source: RecordSource::default(),
             recording_directory: String::new(),
+            input_device: String::new(),
             recording_channel_pair: DEFAULT_RECORDING_CHANNEL_PAIR,
             recording_folder_confirmed: false,
             recording_consent_acknowledged: false,

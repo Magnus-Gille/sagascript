@@ -316,6 +316,7 @@ pub fn run(args: RecordArgs, out: &Out) -> Result<(), DictationError> {
 
     // Start recording
     let mut capture = AudioCaptureService::new();
+    capture.use_input_device(&stored.input_device);
     capture.start_capture()?;
 
     if let Some(secs) = args.duration {

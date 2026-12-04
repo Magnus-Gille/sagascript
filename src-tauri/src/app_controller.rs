@@ -514,6 +514,7 @@ impl AppController {
             "auto_paste": self.settings.auto_paste,
         }));
         self.release_started = None;
+        self.audio.use_input_device(&self.settings.input_device);
         if let Err(error) = start_capture(self.audio.as_mut()) {
             let message = error.to_string();
             self.on_transcription_error(&message);

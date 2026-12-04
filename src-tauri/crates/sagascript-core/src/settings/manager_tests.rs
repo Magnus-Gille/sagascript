@@ -100,6 +100,7 @@ fn settings_default_values() {
     assert_eq!(s.recording_quality, RecordingQuality::Lossless);
     assert_eq!(s.recording_source, RecordSource::Mic);
     assert_eq!(s.recording_directory, "");
+    assert_eq!(s.input_device, "");
     assert_eq!(s.recording_channel_pair, [1, 2]);
     assert!(!s.recording_folder_confirmed);
     assert!(!s.recording_consent_acknowledged);
