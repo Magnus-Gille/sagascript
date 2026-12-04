@@ -66,6 +66,11 @@ pub fn list_input_devices() -> Vec<InputDeviceInfo> {
 /// or not connected. The caller logs a fallback.
 pub(crate) fn resolve_input_device(configured: &str) -> (Option<cpal::Device>, InputChoice) {
     let host = cpal::default_host();
+    // The common case (nothing configured) must not enumerate devices: this
+    // runs on the hot path between the hotkey and the first audio.
+    if configured.trim().is_empty() {
+        return (host.default_input_device(), InputChoice::SystemDefault);
+    }
     let devices: Vec<cpal::Device> = host
         .input_devices()
         .map(Iterator::collect)

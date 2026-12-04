@@ -106,7 +106,8 @@ impl AudioCaptureService {
         self.input_device = name.trim().to_string();
     }
 
-    /// Start capturing audio from the default input device
+    /// Start capturing audio from the input chosen with `set_input_device`
+    /// (the system default input when none is set)
     pub fn start_capture(&mut self) -> Result<(), DictationError> {
         let permission = super::permission::microphone_permission();
         info!(status = ?permission.status, in_app_bundle = permission.in_app_bundle, "Microphone permission preflight");

@@ -6,7 +6,7 @@ use sagascript_core::error::DictationError;
 
 pub(crate) trait Capture: Send {
     /// Choose the microphone for the next capture (empty = the system default).
-    fn set_input_device(&mut self, _name: &str) {}
+    fn set_input_device(&mut self, name: &str);
     fn start_capture(&mut self) -> Result<(), DictationError>;
     fn stop_capture(&mut self) -> Result<Vec<f32>, DictationError>;
     fn stop_timings(&self) -> (Duration, Duration);
@@ -48,11 +48,16 @@ mod tests {
         stops: usize,
         start_result: Option<Result<(), DictationError>>,
         stop_result: Option<Result<Vec<f32>, DictationError>>,
+        input_devices: Vec<String>,
     }
 
     struct FakeCapture(Arc<Mutex<FakeState>>);
 
     impl Capture for FakeCapture {
+        fn set_input_device(&mut self, name: &str) {
+            self.0.lock().unwrap().input_devices.push(name.to_string());
+        }
+
         fn start_capture(&mut self) -> Result<(), DictationError> {
             let mut state = self.0.lock().unwrap();
             state.starts += 1;
@@ -106,6 +111,21 @@ mod tests {
         assert_eq!(state.starts, 1);
         assert_eq!(state.stops, 1);
         assert_eq!(controller.state(), AppState::Transcribing);
+    }
+
+    #[test]
+    fn start_hands_the_configured_input_device_to_the_capture() {
+        let shared = Arc::new(Mutex::new(FakeState::default()));
+        let settings = Settings {
+            input_device: "Studio Mic".into(),
+            ..Settings::default()
+        };
+        let mut controller = AppController::with_capture(settings, FakeCapture(shared.clone()));
+        let profile = default_profile(&controller);
+
+        assert!(controller.start_recording_for_profile(profile).unwrap());
+
+        assert_eq!(shared.lock().unwrap().input_devices, vec!["Studio Mic"]);
     }
 
     #[test]

@@ -400,7 +400,7 @@ pub(super) const KEYS: &[Key] = &[
         name: "input_device",
         note: None,
         help: &[
-            "Microphone for live dictation, by the name `sagascript devices` prints.",
+            "Microphone for live dictation (not the recorder), by the name `sagascript devices` prints.",
             "Empty = the system default input; a name that is not connected falls back to it",
         ],
         get: |settings| settings.input_device.clone(),
