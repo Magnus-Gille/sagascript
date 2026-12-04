@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
+  import { listInputDevices, setInputDevice } from "../api";
   import { dictateButtonAction } from "../dictation-ui-state";
   import ErrorRecovery from "../ErrorRecovery.svelte";
   import { supportedBareFunctionKeyRange } from "../hotkey";
@@ -17,6 +18,24 @@
   const downloading = $derived(modelDownloads.id);
   const downloadProgress = $derived(modelDownloads.progress);
   const updatePreparing = $derived(recovery.preparing);
+
+  // The microphones the system offers, read once when the tab opens. A failed
+  // read leaves only "System default" and the configured name.
+  let inputDevices: string[] = $state([]);
+  onMount(() => {
+    listInputDevices().then(
+      (names) => (inputDevices = names),
+      () => {},
+    );
+  });
+  const configuredInput = $derived(settings.input_device);
+  const missingInput = $derived(configuredInput !== "" && !inputDevices.includes(configuredInput));
+
+  async function onInputDeviceChange(e: Event) {
+    const select = e.currentTarget as HTMLSelectElement;
+    const saved = await session.applyScalar(() => setInputDevice(select.value));
+    if (!saved && settings) select.value = settings.input_device;
+  }
 
   let hotkeyRecorderEl: HTMLButtonElement | undefined = $state();
 
@@ -240,6 +259,23 @@
     >
   </div>
 {/if}
+
+<div class="field">
+  <label class="field-label" for="input-device">Microphone</label>
+  <select id="input-device" value={configuredInput} onchange={onInputDeviceChange} disabled={session.locked}>
+    <option value="">System default</option>
+    {#each inputDevices as name (name)}
+      <option value={name}>{name}</option>
+    {/each}
+    {#if missingInput}
+      <option value={configuredInput}>{configuredInput} (not connected)</option>
+    {/if}
+  </select>
+</div>
+<div class="hotkey-hint">
+  Which microphone dictation records from. With Bluetooth headphones, picking another microphone keeps music in high quality; opening the
+  headset's own microphone switches it to the call profile. A microphone that is not connected falls back to the system default.
+</div>
 
 <div class="test-section">
   <div class="test-section-label">Try it out</div>

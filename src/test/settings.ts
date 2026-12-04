@@ -85,6 +85,7 @@ export function settingsBackend(overrides: CommandHandlers = {}): CommandHandler
     get_settings: () => settingsValue(),
     get_platform: () => "windows",
     get_supported_formats: () => ["wav", "mp3", "m4a"],
+    list_input_devices: () => ["MacBook Microphone", "Studio Mic"],
     hotkey_status: () => hotkeyRegistered,
     get_profile_model_info: () => pianissimo,
     get_file_model_options: () => [pianissimo, kbWhisperMedium],

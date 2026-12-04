@@ -271,6 +271,7 @@ fn build_app(gui_launch_mode: GuiLaunchMode) -> tauri::App {
             commands::get_recording_folder_info,
             commands::set_recording_quality,
             commands::set_recording_source,
+            commands::list_input_devices,
             commands::set_input_device,
             commands::set_recording_directory,
             commands::set_recording_channel_pair,

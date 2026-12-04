@@ -227,6 +227,11 @@ export async function setTemperatureFallback(enabled: boolean): Promise<void> {
   return invoke("set_temperature_fallback", { enabled });
 }
 
+/** Names of the microphones the system offers, the system default first. */
+export async function listInputDevices(): Promise<string[]> {
+  return invoke("list_input_devices");
+}
+
 export async function setInputDevice(name: string): Promise<void> {
   return invoke("set_input_device", { name });
 }

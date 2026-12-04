@@ -59,6 +59,14 @@ pub fn list_input_devices() -> Vec<InputDeviceInfo> {
         })
         .unwrap_or_default();
     devices.sort_by_key(|device| !device.is_default);
+    dedupe_by_name(devices)
+}
+
+/// Two identical microphones share one name and cannot be told apart by name;
+/// keep the first of each (the default, as the default sorts first).
+fn dedupe_by_name(mut devices: Vec<InputDeviceInfo>) -> Vec<InputDeviceInfo> {
+    let mut seen = std::collections::HashSet::new();
+    devices.retain(|device| seen.insert(device.name.clone()));
     devices
 }
 
@@ -127,6 +135,23 @@ mod tests {
             InputChoice::FallbackToDefault {
                 missing: "Studio Mic".into()
             }
+        );
+    }
+
+    #[test]
+    fn identical_names_are_listed_once() {
+        let device = |name: &str, is_default: bool| InputDeviceInfo {
+            name: name.into(),
+            is_default,
+        };
+        let listed = dedupe_by_name(vec![
+            device("USB Mic", true),
+            device("Built-in", false),
+            device("USB Mic", false),
+        ]);
+        assert_eq!(
+            listed,
+            vec![device("USB Mic", true), device("Built-in", false)]
         );
     }
 

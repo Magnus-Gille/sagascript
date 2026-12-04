@@ -153,7 +153,7 @@ The crates.io release of `global-hotkey` cannot register this key yet, so `src-t
 
 ## Choosing the microphone
 
-`sagascript devices` lists the input devices and marks the system default and the one
+In the app it is the Microphone menu on the Dictate tab. `sagascript devices` lists the input devices and marks the system default and the one
 dictation will use. `sagascript config set input_device "MacBook Microphone"` makes live
 live dictation (the app's shortcut and plain `sagascript record`) record from that device, by name;
 `sagascript config reset input_device` (or an empty value) goes back to the system default.

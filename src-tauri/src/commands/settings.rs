@@ -403,6 +403,19 @@ pub async fn set_temperature_fallback(
     Ok(())
 }
 
+/// The names of the input devices (microphones), the system default first.
+#[tauri::command]
+pub async fn list_input_devices() -> Result<Vec<String>, CommandError> {
+    // Enumerating the audio devices blocks; keep it off the async workers.
+    let devices =
+        tauri::async_runtime::spawn_blocking(sagascript_core::audio::devices::list_input_devices)
+            .await
+            .map_err(|error| {
+                CommandError::task_failed(format!("Device listing failed: {error}"))
+            })?;
+    Ok(devices.into_iter().map(|device| device.name).collect())
+}
+
 /// Choose the microphone live dictation records from, by the name
 /// `sagascript devices` lists; empty = the system default input.
 #[tauri::command]
