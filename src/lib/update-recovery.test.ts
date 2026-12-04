@@ -230,6 +230,24 @@ test("meeting recovery preserves bounded acoustic diarization evidence", () => {
   expect(parsed!.meetings[0].review.transcript.diarization!.activity[0].speakers.length).toBe(2);
 });
 
+test("recovery accepts a diarized meeting up to the 12 hour decode cap and rejects beyond it", () => {
+  const withDuration = (seconds: number) => {
+    const payload = completePayload();
+    payload.meetings[0].review.transcript = {
+      ...transcript,
+      duration_seconds: seconds,
+      schema_version: 2,
+      source_sha256: diarizationReport.source_sha256,
+      diarization: { ...structuredClone(diarizationReport), duration_seconds: seconds },
+    };
+    return payload;
+  };
+  const sevenHours = 7.4 * 3600;
+  const parsed = recovery.parseUpdateRecoveryPayload(recovery.serializeUpdateRecoveryPayload(withDuration(sevenHours)));
+  expect(parsed!.meetings[0].review.transcript.diarization!.duration_seconds).toBe(sevenHours);
+  expect(() => recovery.serializeUpdateRecoveryPayload(withDuration(12 * 3600 + 1))).toThrow();
+});
+
 test("silent acoustic reports round trip with zero-duration ASR evidence", () => {
   const report: DiarizationReport = {
     ...diarizationReport,

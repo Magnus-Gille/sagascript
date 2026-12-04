@@ -28,7 +28,7 @@ use crate::diarization::speaker_hint::{SpeakerCountHint, SpeakerHintOutcome};
 
 const SCHEMA_VERSION: u32 = 1;
 const ACTIVITY_SCHEMA_VERSION: u32 = 2;
-const MAX_DURATION_SECONDS: f64 = 14_400.0;
+const MAX_DURATION_SECONDS: f64 = 43_200.0;
 const MAX_SEGMENTS: usize = 100_000;
 const MAX_SPEAKERS: usize = 64;
 const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
