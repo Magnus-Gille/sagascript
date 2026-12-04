@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,6 +17,12 @@ use crate::sync::lock_or_recover;
 /// 16 kHz on stop.
 const MAX_BUFFER_SECONDS: usize = 60 * 15;
 const STREAM_NOT_READY: u64 = u64::MAX;
+
+/// Longest `start_capture` waits for the capture thread to open the input
+/// before it returns. The wait ends as soon as the stream plays or the thread
+/// fails, so this bound only applies to a slow device (for example a Bluetooth
+/// headset switching profile), where the stream keeps opening in the background.
+const STARTUP_WAIT: Duration = Duration::from_millis(50);
 
 // Poisoned capture locks are recovered as-is (ADR 0005): each critical section
 // is one push/extend/clear/take of a sample `Vec`, a `bool` store or an
@@ -129,6 +136,10 @@ impl AudioCaptureService {
         first_callback_ms.store(STREAM_NOT_READY, Ordering::SeqCst);
         let capture_requested_at = Instant::now();
 
+        // The capture thread reports on this channel once the input plays, or
+        // drops its end after recording a startup error.
+        let (startup_tx, startup_rx) = mpsc::channel::<()>();
+
         // Spawn a thread that owns the cpal::Stream
         let handle = thread::spawn(move || {
             if let Err(e) = run_capture(
@@ -139,16 +150,22 @@ impl AudioCaptureService {
                 first_callback_ms,
                 worker_error.clone(),
                 capture_requested_at,
+                &startup_tx,
             ) {
                 record_first_worker_error(&worker_error, e.clone());
                 error!("Audio capture thread error: {e}");
             }
+            // Dropped only after the error above is recorded, so a waiting
+            // `start_capture` never reads the error slot too early.
+            drop(startup_tx);
         });
 
         self.capture_thread = Some(handle);
 
-        // Give the capture thread a moment to initialize
-        thread::sleep(std::time::Duration::from_millis(50));
+        // Wait for the capture thread to initialize, but not a fixed time:
+        // a built-in microphone is usually ready within a few milliseconds.
+        let startup_wait = await_startup(&startup_rx, STARTUP_WAIT);
+        info!("Audio capture startup wait: {}ms", startup_wait.as_millis());
 
         // Initialization failures are often known by now. Return them to the
         // caller while retaining the error for stop_capture as well.
@@ -248,6 +265,7 @@ impl AudioCaptureService {
 }
 
 /// Run audio capture on a dedicated thread (owns the !Send cpal::Stream)
+#[allow(clippy::too_many_arguments)] // one shared handle per published value
 fn run_capture(
     buffer: Arc<Mutex<Vec<f32>>>,
     stop_signal: Arc<Mutex<bool>>,
@@ -256,6 +274,7 @@ fn run_capture(
     first_callback_ms_out: Arc<AtomicU64>,
     worker_error: Arc<Mutex<Option<DictationError>>>,
     capture_requested_at: Instant,
+    startup_done: &mpsc::Sender<()>,
 ) -> Result<(), DictationError> {
     let host = cpal::default_host();
     let device = host
@@ -348,6 +367,8 @@ fn run_capture(
     let stream_play_return_ms = elapsed_ms(capture_requested_at);
     stream_play_return_ms_out.store(stream_play_return_ms, Ordering::SeqCst);
     info!("Audio input stream play returned after {stream_play_return_ms}ms");
+    // The receiver may already have stopped waiting; that is fine.
+    let _ = startup_done.send(());
 
     // Spin until stop signal (the stream callback fills the buffer)
     loop {
@@ -360,6 +381,16 @@ fn run_capture(
 
     // Stream is dropped here, stopping capture
     Ok(())
+}
+
+/// Blocks until the capture thread reports that the input plays, drops its end
+/// (it failed or exited), or `max` has passed. Returns how long it waited.
+fn await_startup(startup_rx: &mpsc::Receiver<()>, max: Duration) -> Duration {
+    let started = Instant::now();
+    // Ready, failed (sender dropped) and timed out all end the wait; the caller
+    // reads the worker error slot to tell them apart.
+    let _ = startup_rx.recv_timeout(max);
+    started.elapsed()
 }
 
 fn clear_worker_error(error: &Arc<Mutex<Option<DictationError>>>) {
@@ -460,6 +491,30 @@ mod tests {
 
     fn buf() -> Arc<Mutex<Vec<f32>>> {
         Arc::new(Mutex::new(Vec::new()))
+    }
+
+    #[test]
+    fn startup_wait_ends_as_soon_as_the_input_plays() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(()).unwrap();
+        let waited = await_startup(&rx, Duration::from_secs(5));
+        assert!(waited < Duration::from_secs(1), "waited {waited:?}");
+    }
+
+    #[test]
+    fn startup_wait_ends_when_the_capture_thread_fails() {
+        let (tx, rx) = mpsc::channel::<()>();
+        drop(tx);
+        let waited = await_startup(&rx, Duration::from_secs(5));
+        assert!(waited < Duration::from_secs(1), "waited {waited:?}");
+    }
+
+    #[test]
+    fn startup_wait_is_bounded_for_a_slow_device() {
+        let (_tx, rx) = mpsc::channel::<()>();
+        let waited = await_startup(&rx, Duration::from_millis(20));
+        assert!(waited >= Duration::from_millis(20), "waited {waited:?}");
+        assert!(waited < Duration::from_secs(2), "waited {waited:?}");
     }
 
     #[test]
