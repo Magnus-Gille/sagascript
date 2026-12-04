@@ -30,6 +30,8 @@ pub mod speaker_args;
 // batch-transcribe build (`--no-default-features`) carries no audio-capture
 // stack — on Linux, no cpal/ALSA.
 #[cfg(feature = "record")]
+pub mod devices;
+#[cfg(feature = "record")]
 pub mod record;
 #[cfg(feature = "record")]
 mod recorder;
@@ -399,6 +401,14 @@ EXAMPLES:
     )]
     Record(record::RecordArgs),
 
+    /// List the microphones live dictation can record from.
+    #[cfg(feature = "record")]
+    #[command(
+        long_about = "List the input devices (microphones) the audio system offers, mark the system default and the one dictation will use. Choose another with 'sagascript config set input_device \"NAME\"'; an empty value means the system default. A configured name that is not connected falls back to the system default.",
+        after_long_help = "EXAMPLES:\n  sagascript devices\n  sagascript devices --json\n  sagascript config set input_device \"MacBook Microphone\"\n  sagascript config reset input_device"
+    )]
+    Devices(devices::DevicesArgs),
+
     /// List, show, export, recover and delete recordings made with `record`
     #[command(
         long_about = "\
@@ -755,6 +765,8 @@ fn json_output(command: &Command) -> Option<JsonOutput> {
         Command::Transcribe(args) if args.json => Some(JsonOutput::Pretty),
         #[cfg(feature = "record")]
         Command::Record(args) if args.json => Some(JsonOutput::Pretty),
+        #[cfg(feature = "record")]
+        Command::Devices(args) if args.json => Some(JsonOutput::Pretty),
         Command::Engine(args) => match args.action {
             engine::EngineAction::Status { json: true, .. }
             | engine::EngineAction::Doctor { json: true, .. } => Some(JsonOutput::Pretty),
@@ -801,6 +813,8 @@ fn dispatch(
             let out = out.clone();
             run_inference_command("record", move || Ok(record::run(args, &out)?))?
         }
+        #[cfg(feature = "record")]
+        Command::Devices(args) => devices::run(args, out)?,
         Command::Recordings(args) => recordings::run(args, out)?,
         Command::ListModels(args) => models::list(args, out)?,
         Command::DownloadModel(args) => tokio::runtime::Runtime::new()

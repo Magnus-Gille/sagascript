@@ -403,6 +403,21 @@ pub async fn set_temperature_fallback(
     Ok(())
 }
 
+/// Choose the microphone live dictation records from, by the name
+/// `sagascript devices` lists; empty = the system default input.
+#[tauri::command]
+pub async fn set_input_device(
+    controller: State<'_, SharedController>,
+    name: String,
+) -> Result<(), CommandError> {
+    let name = name.trim().to_string();
+    persist_and_sync(&controller, |settings| {
+        settings.input_device = name.clone();
+    })?;
+    info!("Input device changed (default: {})", name.is_empty());
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn set_vad_enabled(
     controller: State<'_, SharedController>,

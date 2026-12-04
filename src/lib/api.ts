@@ -59,6 +59,8 @@ export interface Settings {
   recording_source: RecordSource;
   /** Empty = the default folder. */
   recording_directory: string;
+  /** Microphone for live dictation by name (see `sagascript devices`); empty = system default. */
+  input_device: string;
   /** 1-based input channels; `[n, n]` records channel n as mono. */
   recording_channel_pair: [number, number];
   /** First use: the user has confirmed the recordings folder. */
@@ -223,6 +225,10 @@ export async function setBeamSize(beamSize: number): Promise<void> {
 
 export async function setTemperatureFallback(enabled: boolean): Promise<void> {
   return invoke("set_temperature_fallback", { enabled });
+}
+
+export async function setInputDevice(name: string): Promise<void> {
+  return invoke("set_input_device", { name });
 }
 
 export async function setEnginePrewarm(mode: EnginePrewarm): Promise<void> {

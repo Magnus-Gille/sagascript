@@ -61,6 +61,7 @@ export function settingsValue(overrides: Partial<SettingsValue> = {}): SettingsV
     recording_quality: "lossless",
     recording_source: "mic",
     recording_directory: "",
+    input_device: "",
     recording_channel_pair: [1, 2],
     recording_folder_confirmed: false,
     recording_consent_acknowledged: false,

@@ -37,6 +37,7 @@ export const settings = object(
     recording_quality: literal("lossless", "compact"),
     recording_source: literal("mic", "system", "both"),
     recording_directory: string,
+    input_device: string,
     recording_channel_pair: pair(number),
     recording_folder_confirmed: boolean,
     recording_consent_acknowledged: boolean,

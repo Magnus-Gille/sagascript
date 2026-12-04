@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::SampleFormat;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use super::resample::{resample_to_16khz, TARGET_SAMPLE_RATE};
 use crate::error::DictationError;
@@ -65,6 +65,8 @@ pub struct AudioCaptureService {
     worker_error: Arc<Mutex<Option<DictationError>>>,
     capture_thread: Option<thread::JoinHandle<()>>,
     stop_timings: (Duration, Duration),
+    /// Name of the input to open (empty = the system default), set before each capture.
+    input_device: String,
 }
 
 // The `cpal::Stream` is !Send and lives on the capture thread, never in this
@@ -93,7 +95,15 @@ impl AudioCaptureService {
             worker_error: Arc::new(Mutex::new(None)),
             capture_thread: None,
             stop_timings: (Duration::ZERO, Duration::ZERO),
+            input_device: String::new(),
         }
+    }
+
+    /// Choose the input for the next capture by the name `sagascript devices`
+    /// prints; empty = the system default. A name that is not connected falls
+    /// back to the default.
+    pub fn set_input_device(&mut self, name: &str) {
+        self.input_device = name.trim().to_string();
     }
 
     /// Start capturing audio from the default input device
@@ -129,6 +139,7 @@ impl AudioCaptureService {
         let device_sample_rate = Arc::clone(&self.device_sample_rate);
         let stream_play_return_ms = Arc::clone(&self.stream_play_return_ms);
         let first_callback_ms = Arc::clone(&self.first_callback_ms);
+        let input_device = self.input_device.clone();
         clear_worker_error(&self.worker_error);
         let worker_error = Arc::clone(&self.worker_error);
         device_sample_rate.store(0, Ordering::SeqCst);
@@ -151,6 +162,7 @@ impl AudioCaptureService {
                 worker_error.clone(),
                 capture_requested_at,
                 &startup_tx,
+                &input_device,
             ) {
                 record_first_worker_error(&worker_error, e.clone());
                 error!("Audio capture thread error: {e}");
@@ -275,11 +287,13 @@ fn run_capture(
     worker_error: Arc<Mutex<Option<DictationError>>>,
     capture_requested_at: Instant,
     startup_done: &mpsc::Sender<()>,
+    input_device: &str,
 ) -> Result<(), DictationError> {
-    let host = cpal::default_host();
-    let device = host
-        .default_input_device()
-        .ok_or(DictationError::MicrophonePermissionDenied)?;
+    let (device, choice) = super::devices::resolve_input_device(input_device);
+    if let super::devices::InputChoice::FallbackToDefault { .. } = choice {
+        warn!("Configured input device is not connected; using the system default input");
+    }
+    let device = device.ok_or(DictationError::MicrophonePermissionDenied)?;
 
     let config = device.default_input_config().map_err(|e| {
         DictationError::AudioCaptureError(format!("Failed to get input config: {e}"))

@@ -308,6 +308,16 @@ const ROWS: &[Row] = &[
         landed: |s| !s.temperature_fallback,
     },
     Row {
+        commands: &["set_input_device"],
+        mirror: Mirror::Field(&["input_device"]),
+        arrange: nothing,
+        run: |app, rt| {
+            rt.block_on(set_input_device(controller(app), "Studio Mic".into()))
+                .map_err(text)
+        },
+        landed: |s| s.input_device == "Studio Mic",
+    },
+    Row {
         commands: &["set_vad_enabled"],
         mirror: Mirror::Field(&["vad_enabled"]),
         // Disabling is the direction that downloads nothing; the file starts

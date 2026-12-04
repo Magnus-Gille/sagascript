@@ -26,6 +26,7 @@
     }
   ],
   "initial_prompt": "Sagascript",
+  "input_device": "",
   "language": "sv",
   "model_lineup_version": 0,
   "pianissimo_dictation": false,

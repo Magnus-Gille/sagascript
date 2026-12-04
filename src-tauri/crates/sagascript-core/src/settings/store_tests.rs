@@ -1252,6 +1252,7 @@ fn every_field_set() -> serde_json::Map<String, serde_json::Value> {
         "recording_quality": "compact",
         "recording_source": "both",
         "recording_directory": "/Volumes/Audio/Sagascript",
+        "input_device": "Studio Mic",
         "recording_channel_pair": [3, 4],
         "recording_folder_confirmed": true,
         "recording_consent_acknowledged": true,

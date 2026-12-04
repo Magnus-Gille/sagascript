@@ -27,6 +27,7 @@
       }
     ],
     "initial_prompt": "Astrid, Grimnir",
+    "input_device": "Studio Mic",
     "language": "sv",
     "model_lineup_version": 1,
     "pianissimo_dictation": true,
@@ -73,6 +74,7 @@
       }
     ],
     "initial_prompt": "",
+    "input_device": "",
     "language": "en",
     "model_lineup_version": 1,
     "pianissimo_dictation": false,

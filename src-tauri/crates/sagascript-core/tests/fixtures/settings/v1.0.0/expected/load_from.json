@@ -18,6 +18,7 @@
     }
   ],
   "initial_prompt": "Sagascript, OpenRouter, Magnus Gille",
+  "input_device": "",
   "language": "sv",
   "model_lineup_version": 0,
   "pianissimo_dictation": false,
