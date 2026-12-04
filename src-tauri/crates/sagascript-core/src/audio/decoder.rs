@@ -57,6 +57,10 @@ const MAX_SAMPLES_PER_FILE_BYTE: usize = 128;
 
 /// Text of the over-long error, matched to fall back from the batch decode.
 const TOO_LONG_TO_DECODE: &str = "too long to decode";
+/// Start of every [`budget_error`]: the batch decode ran out of its memory
+/// budget (a high source rate reaches that before the duration cap), which the
+/// streaming collection, holding only 16 kHz output, can still serve.
+const PCM_BUDGET_EXCEEDED: &str = "decodes to too much PCM data";
 
 /// Check whether the accumulated decode so far has exceeded
 /// [`MAX_DECODE_SAMPLES`], normalized to a 16kHz-mono-equivalent duration.
@@ -153,7 +157,7 @@ const SAMPLE_BYTES: u64 = std::mem::size_of::<f32>() as u64;
 
 fn budget_error(what: &str) -> DictationError {
     DictationError::FileDecodeError(format!(
-        "Audio file decodes to too much PCM data ({what}); aborting to avoid unbounded memory use"
+        "Audio file {PCM_BUDGET_EXCEEDED} ({what}); aborting to avoid unbounded memory use"
     ))
 }
 
@@ -710,7 +714,9 @@ fn decode_audio_file_inner(
     match decode_audio_file_batch(path, checkpoint, on_decode, on_resample) {
         // Longer than the batch decode holds: collect the 16 kHz output by
         // streaming instead, which never keeps the source-rate signal.
-        Err(DictationError::FileDecodeError(message)) if message.contains(TOO_LONG_TO_DECODE) => {
+        Err(DictationError::FileDecodeError(message))
+            if message.contains(TOO_LONG_TO_DECODE) || message.contains(PCM_BUDGET_EXCEEDED) =>
+        {
             info!("Audio exceeds the batch decode cap; decoding by streaming");
             decode_audio_file_collected(path, checkpoint, on_decode, on_resample)
         }
@@ -751,7 +757,14 @@ fn decode_audio_file_collected(
             .and_then(|bytes| bytes.checked_mul(MAX_SAMPLES_PER_FILE_BYTE))
             .filter(|&limit| limit > 0)
             .unwrap_or(0);
-        let reserve = expected.min(MAX_COLLECTED_DECODE_SAMPLES).min(plausible);
+        // A little headroom for the resampler's padding and flush, so finishing
+        // the decode does not reallocate with the whole recording resident.
+        let with_headroom = expected
+            .saturating_add(expected / 50)
+            .saturating_add(1 << 20);
+        let reserve = with_headroom
+            .min(MAX_COLLECTED_DECODE_SAMPLES)
+            .min(plausible);
         out.try_reserve_exact(reserve)
             .map_err(|_| budget_error("collected output"))?;
     }
@@ -767,6 +780,12 @@ fn decode_audio_file_collected(
         // Grow once, by the exact need: `Vec` doubling would peak at twice the output.
         if out.capacity() - out.len() < chunk.len() {
             let extra = chunk.len().max(out.len() / 8);
+            // Growing copies: the old and the new allocation are live together.
+            let peak_bytes =
+                (out.capacity() as u64 + out.len() as u64 + extra as u64) * SAMPLE_BYTES;
+            if peak_bytes > budget.max_total_bytes {
+                return Err(budget_error("collected output reallocation overlap"));
+            }
             out.try_reserve_exact(extra)
                 .map_err(|_| budget_error("collected output"))?;
         }
@@ -2916,5 +2935,13 @@ mod tests {
             done.expected_samples,
             got.calls.len()
         );
+    }
+
+    #[test]
+    fn batch_budget_errors_route_to_the_streaming_collection() {
+        // A recording at a high source rate exhausts the batch budget before
+        // the duration cap; the fallback keys on this message.
+        let error = budget_error("total decoded audio");
+        assert!(error.to_string().contains(PCM_BUDGET_EXCEEDED));
     }
 }

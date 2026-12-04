@@ -183,7 +183,7 @@ function normalizeDiarization(value: unknown): DiarizationReport | null {
   const sourceSha = strictStringValue(source.source_sha256, 64, false);
   const buildRevision = validDiarizationId(source.build_revision) ? source.build_revision : null;
   const buildVersion = validDiarizationId(source.build_version) ? source.build_version : null;
-  const duration = finiteNumber(source.duration_seconds, 0, 14_400);
+  const duration = finiteNumber(source.duration_seconds, 0, 43_200);
   const activity = boundedArray(source.activity, UPDATE_RECOVERY_LIMITS.maxDiarizationItems);
   const regions = boundedArray(source.regions, UPDATE_RECOVERY_LIMITS.maxDiarizationItems);
   const attributions = boundedArray(source.attributions, UPDATE_RECOVERY_LIMITS.maxDiarizationItems);
@@ -230,9 +230,9 @@ function normalizeDiarization(value: unknown): DiarizationReport | null {
     return null;
   if (
     finiteNumber(parameters.threshold, 0, 2) === null ||
-    finiteNumber(parameters.min_segment_seconds, 0, 14_400) === null ||
-    finiteNumber(parameters.min_gap_seconds, 0, 14_400) === null ||
-    finiteNumber(parameters.min_speaker_seconds, 0, 14_400) === null ||
+    finiteNumber(parameters.min_segment_seconds, 0, 43_200) === null ||
+    finiteNumber(parameters.min_gap_seconds, 0, 43_200) === null ||
+    finiteNumber(parameters.min_speaker_seconds, 0, 43_200) === null ||
     finiteNumber(parameters.absorb_max_distance, 0, 2) === null ||
     finiteNumber(parameters.hint_merge_max_distance, 0, 2) === null ||
     (parameters.exclusive_speech_embeddings !== undefined && typeof parameters.exclusive_speech_embeddings !== "boolean")
@@ -364,7 +364,7 @@ function normalizeDiarization(value: unknown): DiarizationReport | null {
           seconds === undefined ||
           seconds === null ||
           (typeof seconds === "number" &&
-            finiteNumber(seconds, 0, 14_400) !== null &&
+            finiteNumber(seconds, 0, 43_200) !== null &&
             // Match Rust's discrete 16kHz activity duration quantization bound.
             seconds <= finiteNumber(region.end, 0, duration)! - finiteNumber(region.start, 0, duration)! + 1 / 16_000 + 1e-9),
       )
@@ -402,7 +402,7 @@ function normalizeDiarization(value: unknown): DiarizationReport | null {
       new Set(support.map((entry) => record(entry)?.speaker)).size === support.length &&
       support.every((entry) => {
         const item = record(entry);
-        const overlapSeconds = item === null ? null : finiteNumber(item.overlap_seconds, 0, 14_400);
+        const overlapSeconds = item === null ? null : finiteNumber(item.overlap_seconds, 0, 43_200);
         return (
           item !== null &&
           hasOnlyKeys(item, ["speaker", "overlap_seconds"]) &&
@@ -413,10 +413,10 @@ function normalizeDiarization(value: unknown): DiarizationReport | null {
       }) &&
       (attribution.margin_seconds === undefined ||
         attribution.margin_seconds === null ||
-        finiteNumber(attribution.margin_seconds, 0, 14_400) !== null) &&
+        finiteNumber(attribution.margin_seconds, 0, 43_200) !== null) &&
       (attribution.gap_seconds === undefined ||
         attribution.gap_seconds === null ||
-        finiteNumber(attribution.gap_seconds, 0, 14_400) !== null)
+        finiteNumber(attribution.gap_seconds, 0, 43_200) !== null)
     );
   });
   const validEvidence = validRegionKeys && validRegions && validAttributions;
