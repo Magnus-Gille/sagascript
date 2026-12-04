@@ -115,6 +115,8 @@ export interface CommandMap {
   is_model_downloaded: { args: { whisperModel: string }; result: boolean; error: BackendError };
   /** `commands::is_model_ready() -> Result<bool, CommandError>` */
   is_model_ready: { args: NoArgs; result: boolean; error: BackendError };
+  /** `commands::list_input_devices() -> Result<Vec<String>, CommandError>` */
+  list_input_devices: { args: NoArgs; result: string[]; error: BackendError };
   /** `commands::list_recordings() -> Result<Vec<RecordingSummary>, CommandError>` */
   list_recordings: { args: NoArgs; result: RecordingSummary[]; error: BackendError };
   /** `commands::load_update_recovery() -> Result<Option<serde_json::Value>, CommandError>` */
@@ -283,6 +285,7 @@ export const COMMAND_NAMES = [
   "hotkey_status",
   "is_model_downloaded",
   "is_model_ready",
+  "list_input_devices",
   "list_recordings",
   "load_update_recovery",
   "merge_meeting_speakers",
@@ -395,6 +398,7 @@ export const BACKEND_ERROR_COMMANDS = [
   "hotkey_status",
   "is_model_downloaded",
   "is_model_ready",
+  "list_input_devices",
   "list_recordings",
   "load_update_recovery",
   "merge_meeting_speakers",
@@ -512,6 +516,7 @@ export const COMMAND_ARGUMENTS: {
   hotkey_status: { required: [], optional: [] },
   is_model_downloaded: { required: ["whisperModel"], optional: [] },
   is_model_ready: { required: [], optional: [] },
+  list_input_devices: { required: [], optional: [] },
   list_recordings: { required: [], optional: [] },
   load_update_recovery: { required: [], optional: [] },
   merge_meeting_speakers: { required: ["transcript", "fromId", "intoId"], optional: [] },

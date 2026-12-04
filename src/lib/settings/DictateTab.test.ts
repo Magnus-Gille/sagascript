@@ -251,6 +251,46 @@ describe("auto-paste", () => {
   });
 });
 
+describe("the microphone", () => {
+  test("lists the system default and each microphone, and saves the choice", async () => {
+    const { ipc } = await render({ set_input_device: () => undefined });
+    const select = screen.getByRole("combobox", { name: "Microphone" });
+    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(3));
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["System default", "MacBook Microphone", "Studio Mic"]);
+    expect(select).toHaveValue("");
+
+    await userEvent.setup().selectOptions(select, "Studio Mic");
+
+    await waitFor(() => expect(ipc.callsTo("set_input_device")).toEqual([{ name: "Studio Mic" }]));
+  });
+
+  test("a configured microphone that is not connected stays selected and says so", async () => {
+    await render({ get_settings: () => settingsValue({ input_device: "Old Headset" }) });
+
+    const select = screen.getByRole("combobox", { name: "Microphone" });
+    expect(await within(select).findByRole("option", { name: "Old Headset (not connected)" })).toBeInTheDocument();
+    expect(select).toHaveValue("Old Headset");
+  });
+
+  test("the choice goes back when saving fails", async () => {
+    await render({
+      set_input_device: () => {
+        throw backendError("settings_error", "no");
+      },
+    });
+    const select = screen.getByRole("combobox", { name: "Microphone" });
+    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(3));
+
+    await userEvent.setup().selectOptions(select, "Studio Mic");
+
+    await waitFor(() => expect(select).toHaveValue(""));
+  });
+});
+
 describe("the hotkey registration health", () => {
   const unregistered = {
     ok: false,
