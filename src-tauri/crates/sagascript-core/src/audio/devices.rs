@@ -59,6 +59,10 @@ pub fn list_input_devices() -> Vec<InputDeviceInfo> {
         })
         .unwrap_or_default();
     devices.sort_by_key(|device| !device.is_default);
+    // Two identical microphones share one name and cannot be told apart by
+    // name; list it once (the first, the default if it is one).
+    let mut seen = std::collections::HashSet::new();
+    devices.retain(|device| seen.insert(device.name.clone()));
     devices
 }
 
