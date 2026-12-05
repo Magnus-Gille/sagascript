@@ -416,3 +416,54 @@ fn dtw_preset_follows_the_base_architecture_of_every_model() {
         assert_eq!(format!("{:?}", dtw_preset(model)), preset, "{model:?}");
     }
 }
+
+#[cfg(test)]
+mod vad_span_merge_tests {
+    use super::{decode_spans_merged, DiarizationTranscription, DiarizationTranscriptionTimings};
+    use crate::error::DictationError;
+
+    fn part(offset: f64) -> DiarizationTranscription {
+        DiarizationTranscription {
+            segments: vec![(offset + 0.5, offset + 1.0, "ord".to_string())],
+            coverage_segments: Vec::new(),
+            timings: DiarizationTranscriptionTimings {
+                whisper_inference_seconds: 1.0,
+                word_timestamp_attribution_seconds: 0.25,
+            },
+        }
+    }
+
+    #[test]
+    fn each_span_is_decoded_alone_at_its_own_offset_in_span_order() {
+        let audio = vec![0.0_f32; 64_000];
+        let spans = [(16_000, 32_000), (48_000, 64_000)];
+        let mut lengths = Vec::new();
+        let merged = decode_spans_merged(&spans, &audio, |span_audio, offset| {
+            lengths.push(span_audio.len());
+            Ok(part(offset))
+        })
+        .unwrap();
+        assert_eq!(lengths, vec![16_000, 16_000]);
+        let starts: Vec<f64> = merged.segments.iter().map(|s| s.0).collect();
+        assert_eq!(starts, vec![1.5, 3.5]);
+        assert_eq!(merged.timings.whisper_inference_seconds, 2.0);
+        assert_eq!(merged.timings.word_timestamp_attribution_seconds, 0.5);
+    }
+
+    #[test]
+    fn no_speech_spans_give_an_empty_transcript_without_decoding() {
+        let merged = decode_spans_merged(&[], &[0.0; 16_000], |_, _| {
+            panic!("no span, no decode");
+        })
+        .unwrap();
+        assert!(merged.segments.is_empty() && merged.coverage_segments.is_empty());
+    }
+
+    #[test]
+    fn a_failing_span_aborts_the_merge() {
+        let result = decode_spans_merged(&[(0, 100), (100, 200)], &[0.0; 200], |_, _| {
+            Err(DictationError::Cancelled)
+        });
+        assert!(matches!(result, Err(DictationError::Cancelled)));
+    }
+}

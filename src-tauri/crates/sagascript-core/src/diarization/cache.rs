@@ -27,7 +27,7 @@ use crate::transcription::diagnostics::{
 use crate::transcription::TranscriptSegment;
 use serde::{Deserialize, Serialize};
 
-const CACHE_SCHEMA_VERSION: u32 = 6;
+const CACHE_SCHEMA_VERSION: u32 = 7;
 const MAX_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 #[cfg(any(test, feature = "test-support"))]
 const DEFAULT_DIARIZATION_BEAM_SIZE: u32 = 0;
@@ -632,7 +632,7 @@ mod tests {
                 "vad_model_id".to_string(),
             ]
         );
-        assert_eq!(object["schema_version"], serde_json::json!(6));
+        assert_eq!(object["schema_version"], serde_json::json!(7));
         assert!(!object.contains_key("threshold"));
     }
 

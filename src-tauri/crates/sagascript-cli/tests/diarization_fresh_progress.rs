@@ -171,7 +171,7 @@ mod fresh_progress {
         assert_eq!(final_decoder["vad_enabled"], json!(true));
         assert_eq!(
             final_decoder["timestamp_method"],
-            json!("source_mapped_segments")
+            json!("dtw_words_with_segment_fallback")
         );
 
         let progress_events: Vec<Value> = stderr

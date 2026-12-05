@@ -170,17 +170,10 @@ impl WhisperBackend {
         let spans = super::entry::vad_speech_spans(vad_path, audio)?;
         let mut plain = options.clone();
         plain.vad_model_path = None;
-        let mut merged = DiarizationTranscription {
-            segments: Vec::new(),
-            coverage_segments: Vec::new(),
-            timings: DiarizationTranscriptionTimings::default(),
-        };
-        for (start, end) in spans {
+        decode_spans_merged(&spans, audio, |span_audio, offset| {
             if self.is_cancel_requested() {
                 return Err(DictationError::Cancelled);
             }
-            let offset = start as f64 / 16_000.0;
-            let span_audio = &audio[start..end];
             let mut part = self.transcribe_chunk_timestamps_profiled(
                 span_audio,
                 language,
@@ -206,13 +199,8 @@ impl WhisperBackend {
                 part.timings.word_timestamp_attribution_seconds +=
                     fallback.timings.word_timestamp_attribution_seconds;
             }
-            merged.segments.extend(part.segments);
-            merged.coverage_segments.extend(part.coverage_segments);
-            merged.timings.whisper_inference_seconds += part.timings.whisper_inference_seconds;
-            merged.timings.word_timestamp_attribution_seconds +=
-                part.timings.word_timestamp_attribution_seconds;
-        }
-        Ok(merged)
+            Ok(part)
+        })
     }
 
     /// Transcribe a single audio chunk with timestamps via DTW.
@@ -585,6 +573,33 @@ fn words_from_segments(segments: &[Vec<TokenTiming>]) -> Vec<(f64, f64, String)>
 
     // (b) Single-pass grouping carries last_valid_end across all segments.
     group_tokens_into_words(&flat)
+}
+
+/// Decode each VAD speech span with `decode(span_audio, offset_seconds)` and
+/// concatenate the results in span order. `decode` returns timestamps already
+/// shifted by the offset, so the merged transcript is on the original timeline.
+fn decode_spans_merged<F>(
+    spans: &[(usize, usize)],
+    audio: &[f32],
+    mut decode: F,
+) -> Result<DiarizationTranscription, DictationError>
+where
+    F: FnMut(&[f32], f64) -> Result<DiarizationTranscription, DictationError>,
+{
+    let mut merged = DiarizationTranscription {
+        segments: Vec::new(),
+        coverage_segments: Vec::new(),
+        timings: DiarizationTranscriptionTimings::default(),
+    };
+    for &(start, end) in spans {
+        let part = decode(&audio[start..end], start as f64 / 16_000.0)?;
+        merged.segments.extend(part.segments);
+        merged.coverage_segments.extend(part.coverage_segments);
+        merged.timings.whisper_inference_seconds += part.timings.whisper_inference_seconds;
+        merged.timings.word_timestamp_attribution_seconds +=
+            part.timings.word_timestamp_attribution_seconds;
+    }
+    Ok(merged)
 }
 
 #[cfg(test)]

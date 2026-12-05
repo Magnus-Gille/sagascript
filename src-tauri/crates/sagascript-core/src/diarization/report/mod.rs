@@ -69,7 +69,7 @@ pub struct DecoderEvidence {
     pub vad_min_silence_duration_ms: i32,
     pub vad_speech_pad_ms: i32,
     pub vad_samples_overlap: f32,
-    /// VAD uses source-mapped segments; compacted DTW is not source word timing.
+    /// DTW word timing per span. Older reports with VAD say `source_mapped_segments`.
     pub timestamp_method: String,
 }
 
@@ -84,12 +84,7 @@ impl From<crate::transcription::whisper_backend::DiarizationDecoderConfig> for D
             vad_min_silence_duration_ms: value.vad_min_silence_duration_ms,
             vad_speech_pad_ms: value.vad_speech_pad_ms,
             vad_samples_overlap: value.vad_samples_overlap,
-            timestamp_method: if value.vad_enabled {
-                "source_mapped_segments"
-            } else {
-                "dtw_words_with_segment_fallback"
-            }
-            .into(),
+            timestamp_method: "dtw_words_with_segment_fallback".into(),
         }
     }
 }

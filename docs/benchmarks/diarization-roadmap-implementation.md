@@ -34,8 +34,8 @@ both analysis and transcript cache entries. It is off by default.
 Diarized decoding preserves greedy search, no VAD, and temperature fallback when flags are
 omitted, regardless of saved ordinary-file settings. Beam search and VAD require explicit
 `--beam` and `--vad` choices. Beam 1 is rejected; supported beam search sizes are 2–8.
-VAD is now effective. Diarized VAD results use source-mapped segment timestamps, which are coarser
-than word DTW timestamps; compare text changes separately from speaker assignment changes.
+VAD is now effective: each speech span is decoded on its own (SAGA-583) and keeps DTW word
+timestamps on the original timeline; compare text changes separately from speaker assignment changes.
 
 Selective meeting reprocessing reuses the original effective decoder and extraction policy.
 It rebuilds the acoustic report from the validated cache, retaining ASR diagnostics and recording

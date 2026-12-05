@@ -152,8 +152,7 @@ pub struct TranscribeArgs {
     /// Enable voice activity detection (Silero VAD) to skip non-speech regions,
     /// reducing silence hallucination and repetition loops. Downloads a small
     /// model on first use. Overrides the `vad_enabled` setting. Diarized VAD is
-    /// opt-in even when the saved setting is enabled, and
-    /// uses source-mapped segment timing instead of DTW word timing.
+    /// opt-in even when the saved setting is enabled.
     #[arg(long)]
     pub vad: bool,
 
