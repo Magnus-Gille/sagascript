@@ -17,7 +17,7 @@ const SEGMENTATION_SHA256: &str =
     "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079";
 const EMBEDDING_SHA256: &str = "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068";
 const VAD_MODEL_ID: &str =
-    "ggml-silero-v5.1.2.bin@29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf;threshold=0.5;min_silence_ms=200;speech_pad_ms=50;samples_overlap=0.1";
+    "ggml-silero-v5.1.2.bin@29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf;threshold=0.5;min_silence_ms=400;speech_pad_ms=250;samples_overlap=0.0";
 
 #[derive(Clone, Copy, Debug)]
 struct DecoderCase {
@@ -261,7 +261,7 @@ fn write_cache(path: &std::path::Path, source: &[u8], decoder: DecoderCase) {
     let speech_frames = vec![false; 50];
     let fixture = json!({
         "identity": {
-            "schema_version": 6,
+            "schema_version": 7,
             "input_sha256": source_sha256,
             "language": "en",
             "model": "tiny.en",

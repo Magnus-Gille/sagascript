@@ -34,7 +34,7 @@ const DEFAULT_DIARIZATION_BEAM_SIZE: u32 = 0;
 #[cfg(any(test, feature = "test-support"))]
 const DEFAULT_DIARIZATION_TEMPERATURE_FALLBACK: bool = true;
 const VAD_MODEL_ID: &str =
-    "ggml-silero-v5.1.2.bin@29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf;threshold=0.5;min_silence_ms=200;speech_pad_ms=50;samples_overlap=0.1";
+    "ggml-silero-v5.1.2.bin@29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf;threshold=0.5;min_silence_ms=400;speech_pad_ms=250;samples_overlap=0.0";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheIdentity {
