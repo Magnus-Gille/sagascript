@@ -194,6 +194,7 @@ pub fn effective_diarization_decoder_config(
     options: &TranscribeOptions,
 ) -> Result<DiarizationDecoderConfig, DictationError> {
     validate_diarization_options(options)?;
+    let vad_enabled = options.vad_model_path.is_some();
     Ok(DiarizationDecoderConfig {
         strategy: if options.beam_size >= 2 {
             "beam_search"
@@ -202,11 +203,22 @@ pub fn effective_diarization_decoder_config(
         },
         beam_size: options.beam_size,
         temperature_fallback: options.temperature_fallback,
-        vad_enabled: options.vad_model_path.is_some(),
+        vad_enabled,
         vad_threshold: 0.5,
-        vad_min_silence_duration_ms: 200,
-        vad_speech_pad_ms: 50,
-        vad_samples_overlap: 0.1,
+        // With VAD the speech spans come from `entry::vad_speech_spans`: report
+        // what it uses (its own silence limit, 50 ms inside the VAD plus the
+        // span padding, no overlap) so evidence matches the real decode.
+        vad_min_silence_duration_ms: if vad_enabled {
+            entry::VAD_MIN_SILENCE_MS
+        } else {
+            200
+        },
+        vad_speech_pad_ms: if vad_enabled {
+            50 + (entry::VAD_SPAN_PAD_SAMPLES / 16) as i32
+        } else {
+            50
+        },
+        vad_samples_overlap: if vad_enabled { 0.0 } else { 0.1 },
     })
 }
 

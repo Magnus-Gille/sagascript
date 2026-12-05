@@ -467,3 +467,26 @@ mod vad_span_merge_tests {
         assert!(matches!(result, Err(DictationError::Cancelled)));
     }
 }
+
+#[cfg(test)]
+mod vad_span_clamp_tests {
+    use super::{decode_spans_merged, DiarizationTranscription, DiarizationTranscriptionTimings};
+
+    #[test]
+    fn words_without_timing_stay_inside_their_span() {
+        let audio = vec![0.0_f32; 64_000];
+        let merged = decode_spans_merged(&[(32_000, 48_000)], &audio, |_, _| {
+            Ok(DiarizationTranscription {
+                segments: vec![
+                    (0.0, 0.0, "utan".to_string()),
+                    (2.5, 3.0, "med".to_string()),
+                ],
+                coverage_segments: Vec::new(),
+                timings: DiarizationTranscriptionTimings::default(),
+            })
+        })
+        .unwrap();
+        assert_eq!(merged.segments[0], (2.0, 2.0, "utan".to_string()));
+        assert_eq!(merged.segments[1], (2.5, 3.0, "med".to_string()));
+    }
+}

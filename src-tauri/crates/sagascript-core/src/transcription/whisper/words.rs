@@ -592,8 +592,17 @@ where
         timings: DiarizationTranscriptionTimings::default(),
     };
     for &(start, end) in spans {
-        let part = decode(&audio[start..end], start as f64 / 16_000.0)?;
-        merged.segments.extend(part.segments);
+        let offset = start as f64 / 16_000.0;
+        let part = decode(&audio[start..end], offset)?;
+        // Words without DTW timing inherit 0.0, which is before this span:
+        // keep every word inside it so speaker merge never sees them at the
+        // start of the recording.
+        merged
+            .segments
+            .extend(part.segments.into_iter().map(|(t0, t1, text)| {
+                let t0 = t0.max(offset);
+                (t0, t1.max(t0), text)
+            }));
         merged.coverage_segments.extend(part.coverage_segments);
         merged.timings.whisper_inference_seconds += part.timings.whisper_inference_seconds;
         merged.timings.word_timestamp_attribution_seconds +=

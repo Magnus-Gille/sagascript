@@ -624,9 +624,9 @@ impl WhisperBackend {
 }
 
 /// Silence of at least this long ends a speech span (VAD segmented decode).
-const VAD_MIN_SILENCE_MS: i32 = 400;
+pub(super) const VAD_MIN_SILENCE_MS: i32 = 400;
 /// Padding kept around each span so word edges are not clipped.
-const VAD_SPAN_PAD_SAMPLES: usize = 16_000 / 5;
+pub(super) const VAD_SPAN_PAD_SAMPLES: usize = 16_000 / 5;
 /// A span never exceeds this, so one decode stays within Whisper's window.
 const VAD_MAX_SPEECH_S: f32 = 28.0;
 
