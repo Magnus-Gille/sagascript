@@ -923,6 +923,19 @@ mod tests {
     }
 
     #[test]
+    fn rows_with_the_engine_breakdown_are_summarized_like_old_rows() {
+        // SAGA-398: new rows add `engine` and a `pianissimo` object; old rows lack them.
+        let new = phase("a", "n1", "success", Some("succeeded"), 100).replace(
+            r#""outcome":"success""#,
+            r#""outcome":"success","engine":"pianissimo","pianissimo":{"windows":1,"encode_ms_sum":30}"#,
+        );
+        let old = phase("a", "o1", "success", Some("succeeded"), 100);
+        let report = summarize_reader(Cursor::new([new, old].join("\n"))).unwrap();
+        let total: u64 = report.groups.iter().map(|group| group.samples as u64).sum();
+        assert_eq!(total, 2);
+    }
+
+    #[test]
     fn debug_and_release_rows_are_never_pooled() {
         let input = [
             phase_with_profile("a", "d1", r#""release""#, 100),
