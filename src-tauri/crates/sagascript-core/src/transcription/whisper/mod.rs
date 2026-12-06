@@ -108,8 +108,11 @@ pub struct PianissimoBreakdown {
     pub decode_ms_max: u64,
     pub round_trip_ms_sum: u64,
     pub round_trip_ms_max: u64,
-    /// Client-observed inference wait minus the summed window round trips.
-    pub pcm_and_ipc_overhead_ms: u64,
+    /// Client-observed inference wait minus the longest window round trip. The
+    /// windows of a long dictation are in flight at the same time, so their
+    /// round trips overlap and cannot be summed: this is the most time that
+    /// PCM writing, IPC and other client work can have taken (exact for one window).
+    pub wait_beyond_longest_window_ms: u64,
     /// `load` requests sent during this inference (more than 0: a reload ran).
     pub load_count_delta: u64,
     /// Host processes spawned during this inference (more than 0: a crash or restart).
@@ -138,7 +141,7 @@ impl PianissimoBreakdown {
             out.round_trip_ms_sum += round_trip;
             out.round_trip_ms_max = out.round_trip_ms_max.max(round_trip);
         }
-        out.pcm_and_ipc_overhead_ms = inference_ms.saturating_sub(out.round_trip_ms_sum);
+        out.wait_beyond_longest_window_ms = inference_ms.saturating_sub(out.round_trip_ms_max);
         out
     }
 }

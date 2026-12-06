@@ -927,7 +927,7 @@ mod tests {
         // SAGA-398: new rows add `engine` and a `pianissimo` object; old rows lack them.
         let new = phase("a", "n1", "success", Some("succeeded"), 100).replace(
             r#""outcome":"success""#,
-            r#""outcome":"success","engine":"pianissimo-coreml","pianissimo":{"windows":1,"encode_ms_sum":30}"#,
+            r#""outcome":"success","engine":"pianissimo","pianissimo":{"windows":1,"encode_ms_sum":30}"#,
         );
         let old = phase("a", "o1", "success", Some("succeeded"), 100);
         let report = summarize_reader(Cursor::new([new, old].join("\n"))).unwrap();

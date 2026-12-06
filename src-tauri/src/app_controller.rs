@@ -766,7 +766,7 @@ impl AppController {
     /// retires the Whisper-only `context_profile` constant for this session.
     pub fn record_engine_breakdown(&mut self, breakdown: serde_json::Value) {
         if let Some(data) = self.session_data.as_mut() {
-            data["engine"] = serde_json::json!("pianissimo-coreml");
+            data["engine"] = serde_json::json!("pianissimo");
             data["context_profile"] = serde_json::Value::Null;
             data["pianissimo"] = breakdown;
         }

@@ -689,7 +689,7 @@ fn with_engine_fields(
     breakdown: &Option<serde_json::Value>,
 ) -> serde_json::Value {
     data["engine"] = serde_json::json!(if use_pianissimo {
-        "pianissimo-coreml"
+        "pianissimo"
     } else {
         "whisper"
     });

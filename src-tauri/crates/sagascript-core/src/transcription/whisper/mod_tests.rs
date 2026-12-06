@@ -117,7 +117,7 @@ mod pianissimo_breakdown_tests {
     use super::{DictationTimings, PianissimoBreakdown};
 
     #[test]
-    fn windows_are_summed_and_overhead_is_the_wait_minus_round_trips() {
+    fn windows_are_summed_and_overhead_is_the_wait_minus_the_longest_round_trip() {
         // (tokens, preprocess, encode, decode, round_trip)
         let windows = [(5, 2, 30, 10, 50), (7, 3, 400, 12, 430)];
         let breakdown = PianissimoBreakdown::from_windows(windows, 500, 1, 0);
@@ -133,7 +133,7 @@ mod pianissimo_breakdown_tests {
             (breakdown.round_trip_ms_sum, breakdown.round_trip_ms_max),
             (480, 430)
         );
-        assert_eq!(breakdown.pcm_and_ipc_overhead_ms, 20);
+        assert_eq!(breakdown.wait_beyond_longest_window_ms, 70);
         assert_eq!(
             (breakdown.load_count_delta, breakdown.spawn_count_delta),
             (1, 0)
@@ -144,7 +144,7 @@ mod pianissimo_breakdown_tests {
     fn a_failed_run_keeps_the_reload_and_crash_counts() {
         let breakdown = PianissimoBreakdown::from_windows([], 900, 1, 1);
         assert_eq!(breakdown.windows, 0);
-        assert_eq!(breakdown.pcm_and_ipc_overhead_ms, 900);
+        assert_eq!(breakdown.wait_beyond_longest_window_ms, 900);
         assert_eq!(
             (breakdown.load_count_delta, breakdown.spawn_count_delta),
             (1, 1)
@@ -166,12 +166,12 @@ mod pianissimo_breakdown_tests {
                 "encode_ms_max",
                 "encode_ms_sum",
                 "load_count_delta",
-                "pcm_and_ipc_overhead_ms",
                 "preprocess_ms",
                 "round_trip_ms_max",
                 "round_trip_ms_sum",
                 "spawn_count_delta",
                 "tokens",
+                "wait_beyond_longest_window_ms",
                 "windows",
             ]
         );
