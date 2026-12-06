@@ -395,6 +395,7 @@ async fn run(
     let mut model_load_ms = None;
     let mut key_up_to_model_ready_ms = None;
     let mut whisper_ms = None;
+    let mut pianissimo_breakdown: Option<serde_json::Value> = None;
     let result = {
         // Run blocking transcription on a separate thread with a timeout. On
         // timeout we trigger a REAL abort (whisper-rs abort callback wired in
@@ -437,6 +438,11 @@ async fn run(
                         u64::try_from(ready.saturating_duration_since(key_up_at).as_millis())
                             .unwrap_or(u64::MAX)
                     });
+                    if let Some(breakdown) = &timings.pianissimo {
+                        let value = serde_json::to_value(breakdown).unwrap_or_default();
+                        c.record_engine_breakdown(value.clone());
+                        pianissimo_breakdown = Some(value);
+                    }
                     if timings.inference_started {
                         whisper_ms = Some(timings.inference_ms);
                         c.record_phase(
@@ -487,22 +493,26 @@ async fn run(
                 session.finish(
                     &runtime,
                     TerminalOutcome::NoSpeech,
-                    Some(serde_json::json!({
-                        "outcome": "no_speech",
-                        "model": model_name,
-                        "language": language_name,
-                        "modelWasWarm": model_was_warm,
-                        "beamSize": beam_size,
-                        "temperatureFallback": temperature_fallback,
-                        "vadEnabled": vad_enabled,
-                        "keyUpToCaptureStoppedMs": key_up_to_capture_stopped_ms,
-                        "modelLoadMs": model_load_ms,
-                        "keyUpToModelReadyMs": key_up_to_model_ready_ms,
-                        "whisperMs": whisper_ms,
-                        "keyUpToWhisperCompleteMs": key_up_to_whisper_complete_ms,
-                        "keyUpToPasteCompletedMs": null,
-                        "totalMs": elapsed_ms(key_up_at, runtime.now()),
-                    })),
+                    Some(with_engine_fields(
+                        serde_json::json!({
+                            "outcome": "no_speech",
+                            "model": model_name,
+                            "language": language_name,
+                            "modelWasWarm": model_was_warm,
+                            "beamSize": beam_size,
+                            "temperatureFallback": temperature_fallback,
+                            "vadEnabled": vad_enabled,
+                            "keyUpToCaptureStoppedMs": key_up_to_capture_stopped_ms,
+                            "modelLoadMs": model_load_ms,
+                            "keyUpToModelReadyMs": key_up_to_model_ready_ms,
+                            "whisperMs": whisper_ms,
+                            "keyUpToWhisperCompleteMs": key_up_to_whisper_complete_ms,
+                            "keyUpToPasteCompletedMs": null,
+                            "totalMs": elapsed_ms(key_up_at, runtime.now()),
+                        }),
+                        use_pianissimo,
+                        &pianissimo_breakdown,
+                    )),
                 );
                 info!("No speech detected; returning to idle without paste");
                 return;
@@ -524,23 +534,27 @@ async fn run(
                     paste_outcome,
                     paste_error,
                 },
-                Some(serde_json::json!({
-                    "outcome": "success",
-                    "model": model_name,
-                    "language": language_name,
-                    "modelWasWarm": model_was_warm,
-                    "beamSize": beam_size,
-                    "temperatureFallback": temperature_fallback,
-                    "vadEnabled": vad_enabled,
-                    "keyUpToCaptureStoppedMs": key_up_to_capture_stopped_ms,
-                    "modelLoadMs": model_load_ms,
-                    "keyUpToModelReadyMs": key_up_to_model_ready_ms,
-                    "whisperMs": whisper_ms,
-                    "keyUpToWhisperCompleteMs": key_up_to_whisper_complete_ms,
-                    "pasteOutcome": paste_outcome,
-                    "keyUpToPasteCompletedMs": key_up_to_paste_completed_ms,
-                    "totalMs": elapsed_ms(key_up_at, runtime.now()),
-                })),
+                Some(with_engine_fields(
+                    serde_json::json!({
+                        "outcome": "success",
+                        "model": model_name,
+                        "language": language_name,
+                        "modelWasWarm": model_was_warm,
+                        "beamSize": beam_size,
+                        "temperatureFallback": temperature_fallback,
+                        "vadEnabled": vad_enabled,
+                        "keyUpToCaptureStoppedMs": key_up_to_capture_stopped_ms,
+                        "modelLoadMs": model_load_ms,
+                        "keyUpToModelReadyMs": key_up_to_model_ready_ms,
+                        "whisperMs": whisper_ms,
+                        "keyUpToWhisperCompleteMs": key_up_to_whisper_complete_ms,
+                        "pasteOutcome": paste_outcome,
+                        "keyUpToPasteCompletedMs": key_up_to_paste_completed_ms,
+                        "totalMs": elapsed_ms(key_up_at, runtime.now()),
+                    }),
+                    use_pianissimo,
+                    &pianissimo_breakdown,
+                )),
             );
             info!("Transcription flow complete, app should remain running");
         }
@@ -558,22 +572,26 @@ async fn run(
             session.finish(
                 &runtime,
                 TerminalOutcome::Failed(e),
-                Some(serde_json::json!({
-                    "outcome": "error",
-                    "model": model_name,
-                    "language": language_name,
-                    "modelWasWarm": model_was_warm,
-                    "beamSize": beam_size,
-                    "temperatureFallback": temperature_fallback,
-                    "vadEnabled": vad_enabled,
-                    "keyUpToCaptureStoppedMs": key_up_to_capture_stopped_ms,
-                    "modelLoadMs": model_load_ms,
-                    "keyUpToModelReadyMs": key_up_to_model_ready_ms,
-                    "whisperMs": whisper_ms,
-                    "keyUpToWhisperCompleteMs": key_up_to_whisper_complete_ms,
-                    "keyUpToPasteCompletedMs": null,
-                    "totalMs": elapsed_ms(key_up_at, runtime.now()),
-                })),
+                Some(with_engine_fields(
+                    serde_json::json!({
+                        "outcome": "error",
+                        "model": model_name,
+                        "language": language_name,
+                        "modelWasWarm": model_was_warm,
+                        "beamSize": beam_size,
+                        "temperatureFallback": temperature_fallback,
+                        "vadEnabled": vad_enabled,
+                        "keyUpToCaptureStoppedMs": key_up_to_capture_stopped_ms,
+                        "modelLoadMs": model_load_ms,
+                        "keyUpToModelReadyMs": key_up_to_model_ready_ms,
+                        "whisperMs": whisper_ms,
+                        "keyUpToWhisperCompleteMs": key_up_to_whisper_complete_ms,
+                        "keyUpToPasteCompletedMs": null,
+                        "totalMs": elapsed_ms(key_up_at, runtime.now()),
+                    }),
+                    use_pianissimo,
+                    &pianissimo_breakdown,
+                )),
             );
             info!("Error flow complete, app should remain running");
         }
@@ -661,3 +679,22 @@ mod tests;
 #[cfg(test)]
 #[path = "pipeline_lifecycle_tests.rs"]
 mod lifecycle_tests;
+
+/// Adds which engine ran and, for Pianissimo, the per-session breakdown to a
+/// `dictation_phase_timings` payload (SAGA-398). The Whisper-only fields
+/// stay for old `latency-report` readers; `engine` says which ones are meaningful.
+fn with_engine_fields(
+    mut data: serde_json::Value,
+    use_pianissimo: bool,
+    breakdown: &Option<serde_json::Value>,
+) -> serde_json::Value {
+    data["engine"] = serde_json::json!(if use_pianissimo {
+        "pianissimo-coreml"
+    } else {
+        "whisper"
+    });
+    if let Some(breakdown) = breakdown {
+        data["pianissimo"] = breakdown.clone();
+    }
+    data
+}

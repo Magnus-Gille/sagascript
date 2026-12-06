@@ -12,7 +12,7 @@ use super::engine_host::{CancelToken, EngineHostClient};
 use super::pianissimo_backend::{
     cancelled_error, map_engine_error, shared_client, warm_client, with_cancel_bridge,
 };
-use super::whisper_backend::DictationTimings;
+use super::whisper_backend::{DictationTimings, PianissimoBreakdown};
 use super::{TranscribeOptions, TranscribeRequest, WhisperBackend};
 
 /// Routes one live dictation operation to Whisper or Swedish Pianissimo.
@@ -162,6 +162,7 @@ impl LiveDictationBackend {
         // uses its fixed Swedish model and decoder defaults.
         let _ = (model, options);
         timings.inference_started = true;
+        let before = client.snapshot();
         let inference_started = Instant::now();
         let result = with_cancel_bridge(&self.cancelled, &token, || {
             client.transcribe_dictation(samples, &token)
@@ -180,6 +181,23 @@ impl LiveDictationBackend {
             ok = result.is_ok(),
             "Pianissimo dictation request finished"
         );
+        // Also on failure: the load/spawn deltas then show a reload or crash.
+        timings.pianissimo = Some(PianissimoBreakdown::from_windows(
+            result.iter().flat_map(|transcription| {
+                transcription.windows.iter().map(|window| {
+                    (
+                        window.tokens as u64,
+                        window.preprocess_ms,
+                        window.encode_ms,
+                        window.decode_ms,
+                        window.round_trip_ms,
+                    )
+                })
+            }),
+            timings.inference_ms as u64,
+            snapshot.loads.saturating_sub(before.loads),
+            snapshot.spawns.saturating_sub(before.spawns),
+        ));
         if let Ok(transcription) = &result {
             // Splits the client-observed wait into host stages plus IPC/PCM overhead
             // (round_trip_ms minus the stage sum).

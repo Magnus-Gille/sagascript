@@ -17,6 +17,7 @@ mod segment_confidence_tests {
             model_acquisition_started: true,
             inference_started: true,
             model_ready_at: Some(Instant::now()),
+            pianissimo: None,
         };
         let json = serde_json::to_value(timings).unwrap();
 
@@ -108,5 +109,73 @@ mod segment_confidence_tests {
         options.guard_prompt_echo = false;
         assert_eq!(options.echo_guard_prompt(), None);
         assert_eq!(TranscribeOptions::default().echo_guard_prompt(), None);
+    }
+}
+
+#[cfg(test)]
+mod pianissimo_breakdown_tests {
+    use super::{DictationTimings, PianissimoBreakdown};
+
+    #[test]
+    fn windows_are_summed_and_overhead_is_the_wait_minus_round_trips() {
+        // (tokens, preprocess, encode, decode, round_trip)
+        let windows = [(5, 2, 30, 10, 50), (7, 3, 400, 12, 430)];
+        let breakdown = PianissimoBreakdown::from_windows(windows, 500, 1, 0);
+        assert_eq!(breakdown.windows, 2);
+        assert_eq!(breakdown.tokens, 12);
+        assert_eq!(breakdown.preprocess_ms, 5);
+        assert_eq!(
+            (breakdown.encode_ms_sum, breakdown.encode_ms_max),
+            (430, 400)
+        );
+        assert_eq!((breakdown.decode_ms_sum, breakdown.decode_ms_max), (22, 12));
+        assert_eq!(
+            (breakdown.round_trip_ms_sum, breakdown.round_trip_ms_max),
+            (480, 430)
+        );
+        assert_eq!(breakdown.pcm_and_ipc_overhead_ms, 20);
+        assert_eq!(
+            (breakdown.load_count_delta, breakdown.spawn_count_delta),
+            (1, 0)
+        );
+    }
+
+    #[test]
+    fn a_failed_run_keeps_the_reload_and_crash_counts() {
+        let breakdown = PianissimoBreakdown::from_windows([], 900, 1, 1);
+        assert_eq!(breakdown.windows, 0);
+        assert_eq!(breakdown.pcm_and_ipc_overhead_ms, 900);
+        assert_eq!(
+            (breakdown.load_count_delta, breakdown.spawn_count_delta),
+            (1, 1)
+        );
+    }
+
+    #[test]
+    fn the_logged_shape_is_numbers_only_and_absent_for_whisper() {
+        let value = serde_json::to_value(PianissimoBreakdown::default()).unwrap();
+        let object = value.as_object().unwrap();
+        assert!(object.values().all(|field| field.is_u64()));
+        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "decode_ms_max",
+                "decode_ms_sum",
+                "encode_ms_max",
+                "encode_ms_sum",
+                "load_count_delta",
+                "pcm_and_ipc_overhead_ms",
+                "preprocess_ms",
+                "round_trip_ms_max",
+                "round_trip_ms_sum",
+                "spawn_count_delta",
+                "tokens",
+                "windows",
+            ]
+        );
+        let whisper = serde_json::to_value(DictationTimings::default()).unwrap();
+        assert!(whisper.get("pianissimo").is_none());
     }
 }

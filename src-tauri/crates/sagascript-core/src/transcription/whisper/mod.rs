@@ -88,6 +88,59 @@ pub struct DictationTimings {
     pub inference_started: bool,
     #[serde(skip)]
     pub model_ready_at: Option<Instant>,
+    /// Pianissimo engine-host breakdown of the inference wait (SAGA-398); `None` for Whisper.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pianissimo: Option<PianissimoBreakdown>,
+}
+
+/// Per-session sums over the windows of one Pianissimo dictation, so a slow
+/// run can be classed from the persistent log alone: encoder stall (`encode_ms`),
+/// hidden reload (`load_count_delta`), crash (`spawn_count_delta`) or IPC/PCM
+/// (`pcm_and_ipc_overhead_ms`). Only counts and durations: no text, no audio.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct PianissimoBreakdown {
+    pub windows: u64,
+    pub tokens: u64,
+    pub preprocess_ms: u64,
+    pub encode_ms_sum: u64,
+    pub encode_ms_max: u64,
+    pub decode_ms_sum: u64,
+    pub decode_ms_max: u64,
+    pub round_trip_ms_sum: u64,
+    pub round_trip_ms_max: u64,
+    /// Client-observed inference wait minus the summed window round trips.
+    pub pcm_and_ipc_overhead_ms: u64,
+    /// `load` requests sent during this inference (more than 0: a reload ran).
+    pub load_count_delta: u64,
+    /// Host processes spawned during this inference (more than 0: a crash or restart).
+    pub spawn_count_delta: u64,
+}
+
+impl PianissimoBreakdown {
+    /// Fold window timings into the sums; `inference_ms` is the whole wait.
+    pub fn from_windows<I>(windows: I, inference_ms: u64, loads: u64, spawns: u64) -> Self
+    where
+        I: IntoIterator<Item = (u64, u64, u64, u64, u64)>,
+    {
+        let mut out = Self {
+            load_count_delta: loads,
+            spawn_count_delta: spawns,
+            ..Self::default()
+        };
+        for (tokens, preprocess, encode, decode, round_trip) in windows {
+            out.windows += 1;
+            out.tokens += tokens;
+            out.preprocess_ms += preprocess;
+            out.encode_ms_sum += encode;
+            out.encode_ms_max = out.encode_ms_max.max(encode);
+            out.decode_ms_sum += decode;
+            out.decode_ms_max = out.decode_ms_max.max(decode);
+            out.round_trip_ms_sum += round_trip;
+            out.round_trip_ms_max = out.round_trip_ms_max.max(round_trip);
+        }
+        out.pcm_and_ipc_overhead_ms = inference_ms.saturating_sub(out.round_trip_ms_sum);
+        out
+    }
 }
 
 /// Maximum number of resident language models, including the active model.

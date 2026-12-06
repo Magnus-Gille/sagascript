@@ -77,6 +77,7 @@ mod segment_confidence_tests {
             model_acquisition_started: true,
             inference_started: true,
             model_ready_at: Some(Instant::now()),
+            pianissimo: None,
         };
         assert!(matches!(
             backend.transcribe_dictation(
@@ -117,6 +118,7 @@ mod segment_confidence_tests {
             model_acquisition_started: true,
             inference_started: true,
             model_ready_at: Some(Instant::now()),
+            pianissimo: None,
         };
 
         let result = backend.transcribe_dictation(
@@ -150,6 +152,7 @@ mod segment_confidence_tests {
             model_acquisition_started: false,
             inference_started: true,
             model_ready_at: Some(Instant::now()),
+            pianissimo: None,
         };
 
         let poisoning = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -714,6 +717,7 @@ mod dictation_transaction_tests {
             model_acquisition_started: false,
             inference_started: true,
             model_ready_at: Some(Instant::now()),
+            pianissimo: None,
         };
 
         let result = backend.dictation_transaction(
