@@ -440,7 +440,7 @@ mod cached {
     fn cache_fixture(model: &str) -> Vec<u8> {
         let fixture = json!({
             "identity": {
-                "schema_version": 6,
+                "schema_version": 7,
                 "input_sha256": sha256_hex(SOURCE),
                 "language": "en",
                 "model": model,

@@ -51,8 +51,10 @@ mod segment_confidence_tests {
         assert_eq!(config.beam_size, 4);
         assert!(!config.temperature_fallback);
         assert!(config.vad_enabled);
-        assert_eq!(config.vad_min_silence_duration_ms, 200);
-        assert_eq!(config.vad_speech_pad_ms, 50);
+        // The span decoder's real policy: 400 ms silence, 50 ms + 200 ms padding.
+        assert_eq!(config.vad_min_silence_duration_ms, 400);
+        assert_eq!(config.vad_speech_pad_ms, 250);
+        assert_eq!(config.vad_samples_overlap, 0.0);
     }
 
     #[test]
