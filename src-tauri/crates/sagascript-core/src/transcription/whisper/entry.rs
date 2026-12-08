@@ -608,16 +608,6 @@ impl WhisperBackend {
                 params.set_initial_prompt(prompt);
             }
         }
-        if let Some(vad_path) = &opts.vad_model_path {
-            model::verify_vad_model(std::path::Path::new(vad_path))?;
-            params.set_vad_model_path(Some(vad_path.as_str()));
-            let mut vad = WhisperVadParams::new();
-            vad.set_threshold(0.5);
-            vad.set_min_silence_duration(200);
-            vad.set_speech_pad(50);
-            params.set_vad_params(vad);
-            params.enable_vad(true);
-        }
         params.set_progress_callback_safe(clamped_progress_callback(on_progress));
         Ok(params)
     }
