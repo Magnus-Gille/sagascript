@@ -25,6 +25,10 @@ const ERROR_LOCK: &str = "audio.capture.stream_error";
 /// How often the input is looked at. A change must be seen twice in a row.
 pub(crate) const INPUT_POLL: Duration = Duration::from_millis(150);
 /// A device that keeps changing is not reopened for ever.
+/// How long a stream that has not delivered is left unprobed. After that a
+/// stream that never delivers (its device removed or the default switched while
+/// it started) is probed like any other, so it can be reopened.
+pub(crate) const STARTUP_GRACE: Duration = Duration::from_secs(2);
 const MAX_REOPENS: u32 = 8;
 /// Failed opens in a row before giving up (3 s: a new default takes a moment).
 const MAX_FAILED_OPENS: u32 = 20;
@@ -68,6 +72,11 @@ impl StreamHealth {
             .first_us
             .compare_exchange(NEVER, at, Ordering::SeqCst, Ordering::SeqCst);
         self.last_us.store(at, Ordering::SeqCst);
+    }
+
+    /// Whether the stream has delivered any audio yet.
+    pub(crate) fn has_heard(&self) -> bool {
+        self.first_us.load(Ordering::SeqCst) != NEVER
     }
 
     pub(crate) fn fail(&self, message: String) {
@@ -178,33 +187,55 @@ fn recorded(closed: &Mutex<Vec<Segment>>) -> Duration {
 }
 
 /// Records from `input` until `stopped` says so, reopening it when it changes
-/// or fails. `started` is called once the first stream plays. An error is
+/// or fails. `started` is called once the first stream plays and `ready` once
+/// it has delivered its first audio (a slow input, such as a Bluetooth headset
+/// switching profile, plays well before it delivers: speech in between is
+/// lost, so callers show "recording" only at `ready`). An error is
 /// returned only when there is no audio to give back. All streams together
 /// keep at most `max` of audio.
+#[allow(clippy::too_many_arguments)] // the callers' hooks, named at the call
 pub(crate) fn record(
     input: &mut dyn Input,
     buffer: &Mutex<Vec<f32>>,
     closed: &Mutex<Vec<Segment>>,
     poll: Duration,
+    grace: Duration,
     max: Duration,
     started: impl FnOnce(),
+    ready: impl FnOnce(),
     mut stopped: impl FnMut() -> bool,
 ) -> Result<(), DictationError> {
     let mut current = Some(input.open(max)?);
     started();
+    let mut ready = Some(ready);
     let mut failure = None;
     let mut reopens = 0;
     let mut failed_opens = 0;
     let mut looked = Instant::now();
+    let mut opened_at = Instant::now();
 
     while !stopped() {
+        if ready.is_some()
+            && current
+                .as_ref()
+                .is_some_and(|opened| opened.health.has_heard())
+        {
+            if let Some(ready) = ready.take() {
+                ready();
+            }
+        }
         let broken = current
             .as_ref()
             .and_then(|opened| opened.health.failure())
             .map(|message| {
                 DictationError::AudioCaptureError(format!("Audio stream error: {message}"))
             });
-        let due = looked.elapsed() >= poll;
+        // A stream that is still starting is left alone for `grace`: the
+        // probes compete with the device for CoreAudio.
+        let settled = current
+            .as_ref()
+            .is_none_or(|opened| opened.health.has_heard() || opened_at.elapsed() >= grace);
+        let due = settled && looked.elapsed() >= poll;
         if broken.is_none() && !due {
             continue;
         }
@@ -237,6 +268,7 @@ pub(crate) fn record(
                 Ok(opened) => {
                     reopens += 1;
                     failed_opens = 0;
+                    opened_at = Instant::now();
                     current = Some(opened);
                 }
                 // Tried again at the next poll: a new default can take a moment.

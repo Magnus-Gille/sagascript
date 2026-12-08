@@ -57,6 +57,9 @@ impl Input for Fake {
         self.rooms.push(room);
         self.buffer.lock().unwrap().extend(vec![0.0; samples]);
         let health = Arc::new(StreamHealth::new());
+        if samples > 0 {
+            health.heard_at(Duration::ZERO);
+        }
         self.healths.push(Arc::clone(&health));
         let id = *self.default.lock().unwrap();
         Ok(Opened {
@@ -104,7 +107,9 @@ fn run(
         &buffer,
         &closed,
         Duration::ZERO,
+        Duration::MAX,
         max,
+        || {},
         || {},
         || {
             let health = latest.lock().unwrap().clone();
@@ -266,4 +271,92 @@ fn the_joined_audio_is_capped() {
     };
     let audio = assemble(vec![segment.clone(), segment.clone(), segment], 2).unwrap();
     assert_eq!(audio.len(), 32_000);
+}
+
+/// A stream that plays but has not delivered yet (a Bluetooth headset
+/// switching profile) is neither probed nor reported ready; once it delivers,
+/// `ready` fires exactly once.
+#[test]
+fn a_starting_input_is_not_probed_and_ready_waits_for_its_first_audio() {
+    let mut fake = Fake::new(&[Some((24_000, 0))]);
+    let buffer = Arc::clone(&fake.buffer);
+    let default = Arc::clone(&fake.default);
+    let closed = Mutex::new(Vec::new());
+    let max = fake.max;
+    let readied = std::cell::Cell::new(0);
+    let health_seen = Arc::new(Mutex::new(None::<Arc<StreamHealth>>));
+    struct Seen<'a>(&'a mut Fake, Arc<Mutex<Option<Arc<StreamHealth>>>>);
+    impl Input for Seen<'_> {
+        fn open(&mut self, room: Duration) -> Result<Opened, DictationError> {
+            let opened = self.0.open(room)?;
+            *self.1.lock().unwrap() = Some(Arc::clone(&opened.health));
+            Ok(opened)
+        }
+        fn current_rate(&mut self) -> Option<u32> {
+            None
+        }
+    }
+    let mut step = 0;
+    record(
+        &mut Seen(&mut fake, Arc::clone(&health_seen)),
+        &buffer,
+        &closed,
+        Duration::ZERO,
+        Duration::MAX,
+        max,
+        || {},
+        || readied.set(readied.get() + 1),
+        || {
+            step += 1;
+            match step {
+                // The default flickers while the stream is still starting: it
+                // is not looked at (and so not reopened for), and is back by
+                // the time the stream delivers.
+                1 => *default.lock().unwrap() = 2,
+                2 => {
+                    assert_eq!(readied.get(), 0, "ready before any audio");
+                    *default.lock().unwrap() = 1;
+                }
+                3 => {
+                    let health = health_seen.lock().unwrap().clone().unwrap();
+                    health.heard_at(Duration::ZERO);
+                }
+                _ => {}
+            }
+            step > 5
+        },
+    )
+    .unwrap();
+    assert_eq!(readied.get(), 1);
+}
+
+/// A stream that never delivers is still probed once the grace has passed, so
+/// a device switched away during startup is reopened.
+#[test]
+fn a_stream_that_never_delivers_is_reopened_after_the_grace() {
+    let mut fake = Fake::new(&[Some((24_000, 0)), Some((48_000, 48_000))]);
+    let buffer = Arc::clone(&fake.buffer);
+    let default = Arc::clone(&fake.default);
+    let closed = Mutex::new(Vec::new());
+    let max = fake.max;
+    let mut step = 0;
+    record(
+        &mut fake,
+        &buffer,
+        &closed,
+        Duration::ZERO,
+        Duration::ZERO,
+        max,
+        || {},
+        || {},
+        || {
+            step += 1;
+            if step == 1 {
+                *default.lock().unwrap() = 2;
+            }
+            step > 6
+        },
+    )
+    .unwrap();
+    assert_eq!(shape(&closed.into_inner().unwrap()), [(48_000, 48_000)]);
 }
