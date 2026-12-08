@@ -26,8 +26,10 @@ const ERROR_LOCK: &str = "audio.capture.stream_error";
 pub(crate) const INPUT_POLL: Duration = Duration::from_millis(150);
 /// A device that keeps changing is not reopened for ever.
 const MAX_REOPENS: u32 = 8;
+/// Failed opens in a row before giving up (3 s: a new default takes a moment).
+const MAX_FAILED_OPENS: u32 = 20;
 /// More audio than this beyond what the elapsed time holds is not jitter.
-const EXCESS_TOLERANCE: Duration = Duration::from_millis(200);
+const EXCESS_TOLERANCE: Duration = Duration::from_millis(100);
 const NEVER: u64 = u64::MAX;
 
 /// Mono samples at the rate they were recorded at.
@@ -179,6 +181,7 @@ pub(crate) fn record(
     started();
     let mut failure = None;
     let mut reopens = 0;
+    let mut failed_opens = 0;
     let mut looked = Instant::now();
 
     while !stopped() {
@@ -208,15 +211,23 @@ pub(crate) fn record(
                 close(opened, || input.current_rate(), buffer, closed);
             }
         }
-        if current.is_none() && reopens < MAX_REOPENS {
+        if current.is_none() && reopens < MAX_REOPENS && failed_opens < MAX_FAILED_OPENS {
+            // Opening a device can take a second; do not make a stop wait for it.
+            if stopped() {
+                break;
+            }
             match input.open() {
                 Ok(opened) => {
                     reopens += 1;
+                    failed_opens = 0;
                     current = Some(opened);
                 }
                 // Tried again at the next poll: a new default can take a moment.
                 Err(error) => {
-                    warn!("Could not reopen the audio input: {error}");
+                    failed_opens += 1;
+                    if failed_opens == 1 || failed_opens == MAX_FAILED_OPENS {
+                        warn!("Could not reopen the audio input ({failed_opens}): {error}");
+                    }
                     failure.get_or_insert(error);
                 }
             }

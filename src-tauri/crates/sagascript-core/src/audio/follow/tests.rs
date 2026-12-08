@@ -157,6 +157,19 @@ fn audio_is_kept_when_no_other_input_can_be_opened() {
 }
 
 #[test]
+fn stopping_while_the_input_changes_does_not_open_another() {
+    let mut fake = Fake::new(&[Some((24_000, 100)), Some((48_000, 200))]);
+    // The key is released on the wait that follows the failure.
+    let (result, segments) = run(&mut fake, 1, |step, _, health| {
+        if step == 0 {
+            health.unwrap().fail("device gone".into());
+        }
+    });
+    result.unwrap();
+    assert_eq!(shape(&segments), [(24_000, 100)]);
+}
+
+#[test]
 fn a_failure_with_no_audio_is_reported() {
     let mut fake = Fake::new(&[Some((24_000, 0))]);
     let (result, segments) = run(&mut fake, 4, |step, _, health| {

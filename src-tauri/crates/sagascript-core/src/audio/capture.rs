@@ -325,6 +325,17 @@ fn run_capture(
     )
 }
 
+/// `cpal`'s disconnect listener keeps a handle to its stream, so dropping ours
+/// alone may leave it running.
+struct PauseOnDrop(cpal::Stream);
+
+impl Drop for PauseOnDrop {
+    fn drop(&mut self) {
+        // A removed device cannot be paused, and needs no pausing.
+        let _ = self.0.pause();
+    }
+}
+
 /// The `cpal` input the capture records from.
 struct CpalInput<'a> {
     buffer: Arc<Mutex<Vec<f32>>>,
@@ -346,7 +357,12 @@ impl follow::Input for CpalInput<'_> {
         // One read of the configuration: the stream is built with it and the
         // watch compares against it.
         let opened = describe(&device).ok_or_else(|| {
-            DictationError::AudioCaptureError("Failed to get input config".into())
+            let why = device
+                .default_input_config()
+                .err()
+                .map(|e| format!(": {e}"))
+                .unwrap_or_default();
+            DictationError::AudioCaptureError(format!("Failed to get input config{why}"))
         })?;
         let snapshot: DeviceSnapshot = opened.snapshot;
         let sample_format = opened.sample_format;
@@ -420,7 +436,7 @@ impl follow::Input for CpalInput<'_> {
             .then(|| DeviceWatch::new(Box::new(CpalProbe), snapshot, (1, 2)));
 
         Ok(follow::Opened {
-            stream: Box::new(stream),
+            stream: Box::new(PauseOnDrop(stream)),
             rate: device_sample_rate,
             health,
             watch,
