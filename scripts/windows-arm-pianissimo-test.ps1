@@ -43,10 +43,18 @@ function Invoke-Step([string]$name, [string[]]$Arguments, [switch]$Capture) {
     Add-Line "== $name : sagascript $($Arguments -join ' ')"
     $outFile = Join-Path $OutputDir ("$name.stdout.txt")
     $errFile = Join-Path $OutputDir ("$name.stderr.txt")
-    $elapsed = Measure-Command {
-        & $script:CliPath @Arguments > $outFile 2> $errFile
-        $script:LastExit = $LASTEXITCODE
+    # Windows PowerShell 5.1 turns any native stderr line into a terminating
+    # NativeCommandError under 'Stop'; the CLI writes progress to stderr. The exit
+    # code decides, so this call runs with 'Continue'.
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $elapsed = Measure-Command {
+            & $script:CliPath @Arguments > $outFile 2> $errFile
+            $script:LastExit = $LASTEXITCODE
+        }
     }
+    finally { $ErrorActionPreference = $previousPreference }
     $stdout = if (Test-Path $outFile) { Get-Content -LiteralPath $outFile -Raw } else { '' }
     $stderr = if (Test-Path $errFile) { Get-Content -LiteralPath $errFile -Raw } else { '' }
     $summary.steps[$name] = [ordered]@{ exit_code = $script:LastExit; seconds = [math]::Round($elapsed.TotalSeconds, 2) }
