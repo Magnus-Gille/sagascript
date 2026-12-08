@@ -20,11 +20,14 @@ use crate::sync::lock_or_recover;
 const MAX_BUFFER_SECONDS: usize = 60 * 15;
 const STREAM_NOT_READY: u64 = u64::MAX;
 
-/// Longest `start_capture` waits for the capture thread to open the input
-/// before it returns. The wait ends as soon as the stream plays or the thread
-/// fails, so this bound only applies to a slow device (for example a Bluetooth
-/// headset switching profile), where the stream keeps opening in the background.
-const STARTUP_WAIT: Duration = Duration::from_millis(50);
+/// Longest `start_capture` waits for the input to deliver its first audio
+/// before it returns. The wait ends as soon as the first audio arrives or the
+/// thread fails, so a built-in microphone costs a few milliseconds. A slow
+/// device (a Bluetooth headset switching profile took 0.5 to 0.9 s) loses
+/// whatever is said before its first audio, so the caller must not show
+/// "recording" earlier; this bound only keeps a stuck device from hanging the
+/// hotkey, and the stream keeps opening in the background past it.
+const STARTUP_WAIT: Duration = Duration::from_millis(1000);
 
 // Poisoned capture locks are recovered as-is (ADR 0005): each critical section
 // is one push/extend/clear/take of a sample `Vec`, a `bool` store or an
@@ -187,6 +190,9 @@ impl AudioCaptureService {
         // a built-in microphone is usually ready within a few milliseconds.
         let startup_wait = await_startup(&startup_rx, STARTUP_WAIT);
         info!("Audio capture startup wait: {}ms", startup_wait.as_millis());
+        if startup_wait >= STARTUP_WAIT {
+            warn!("The input had not delivered audio after {STARTUP_WAIT:?}; recording anyway");
+        }
 
         // Initialization failures are often known by now. Return them to the
         // caller while retaining the error for stop_capture as well.
@@ -310,11 +316,18 @@ fn run_capture(
         &buffer,
         &segments,
         follow::INPUT_POLL,
+        follow::STARTUP_GRACE,
         Duration::from_secs(MAX_BUFFER_SECONDS as u64),
         || {
             let stream_play_return_ms = elapsed_ms(capture_requested_at);
             stream_play_return_ms_out.store(stream_play_return_ms, Ordering::SeqCst);
             info!("Audio input stream play returned after {stream_play_return_ms}ms");
+        },
+        || {
+            info!(
+                "Audio input delivered its first audio after {}ms",
+                elapsed_ms(capture_requested_at)
+            );
             // The receiver may already have stopped waiting; that is fine.
             let _ = startup_done.send(());
         },
@@ -451,7 +464,7 @@ impl follow::Input for CpalInput<'_> {
     }
 }
 
-/// Blocks until the capture thread reports that the input plays, drops its end
+/// Blocks until the capture thread reports that the input delivers, drops its end
 /// (it failed or exited), or `max` has passed. Returns how long it waited.
 fn await_startup(startup_rx: &mpsc::Receiver<()>, max: Duration) -> Duration {
     let started = Instant::now();
