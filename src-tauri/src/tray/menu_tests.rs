@@ -102,7 +102,7 @@ fn menu_item_ids_choose_their_actions() {
 }
 
 #[test]
-fn record_menu_item_opens_the_record_window() {
+fn record_menu_item_opens_the_record_tab() {
     assert_eq!(RECORD_ITEM_ID, "record");
     assert_eq!(menu_action(RECORD_ITEM_ID), Some(MenuAction::Record));
 }

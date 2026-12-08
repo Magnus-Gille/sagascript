@@ -467,7 +467,7 @@
 
   {#if step === "folder"}
     <section class="step" id="first-use" aria-labelledby="step-folder">
-      <h2 id="step-folder">Where should recordings go?</h2>
+      <h3 id="step-folder">Where should recordings go?</h3>
       <p>
         Recordings are saved in
         {#if folder}<code>{folder.path}</code>{:else}the default folder{/if}. Use this folder, or change it first.
@@ -476,7 +476,7 @@
     </section>
   {:else if step === "consent"}
     <section class="step" id="first-use" aria-labelledby="step-consent">
-      <h2 id="step-consent">Before you record</h2>
+      <h3 id="step-consent">Before you record</h3>
       <p>
         Recording other people can require their consent. Make sure everyone who can be heard knows they are being recorded and agrees to
         it.
@@ -528,7 +528,7 @@
   {#if phase === "finished" && finished}
     {@const summary = finished.summary}
     <section class="finished" aria-label="Finished recording">
-      <h2>Saved: {nameOf(summary)}</h2>
+      <h3>Saved: {nameOf(summary)}</h3>
       <p class="meta">{formatDuration(summary.duration_seconds)} · {formatBytes(summary.bytes)}</p>
       {#if gapText(summary.gap_count, summary.gap_seconds)}
         <p class="meta">{gapText(summary.gap_count, summary.gap_seconds)}</p>
@@ -542,7 +542,7 @@
 
   {#if recoveryTitle}
     <section class="recovery" aria-label="Recovered recordings">
-      <h2>{recoveryTitle}</h2>
+      <h3>{recoveryTitle}</h3>
       <ul>
         {#each recoveryNotes as note (note.folder_name)}
           <li><strong>{note.title || note.folder_name}</strong>: {note.message}</li>
@@ -553,7 +553,7 @@
   {/if}
 
   <section class="recent" aria-labelledby="recent-title">
-    <h2 id="recent-title">Recent recordings</h2>
+    <h3 id="recent-title">Recent recordings</h3>
     {#if needsRecovery}
       <p class="muted">Some recordings were interrupted. Recover them to keep what was saved.</p>
     {/if}
@@ -582,16 +582,13 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
-    padding: 20px;
-    max-width: 520px;
-    margin: 0 auto;
   }
 
   .title {
     font-size: 18px;
   }
 
-  h2 {
+  h3 {
     font-size: 14px;
     margin-bottom: 6px;
   }

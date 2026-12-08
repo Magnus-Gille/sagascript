@@ -13,9 +13,15 @@
   $effect(() => {
     if (active) opened = true;
   });
+
+  // A hidden tab must not keep playing a recording nobody can stop.
+  let container: HTMLDivElement | undefined = $state();
+  $effect(() => {
+    if (!active) container?.querySelectorAll("audio").forEach((audio) => audio.pause());
+  });
 </script>
 
-<div hidden={!active}>
+<div bind:this={container} hidden={!active}>
   {#if opened}
     <Record />
   {/if}
