@@ -152,3 +152,12 @@ test("docs cover artifact, SmartScreen, script and hand-back", () => {
   for (const needle of ["windows-arm64-unsigned-candidate", "SmartScreen", "Defender", "windows-arm-pianissimo-test.ps1", ORT_SHA256])
     assert.ok(docs.includes(needle), `docs missing ${needle}`);
 });
+
+test("the test script tolerates native stderr under Windows PowerShell 5.1", () => {
+  // The CLI prints progress on stderr; 'Stop' would turn that into NativeCommandError.
+  const invoke = script.slice(script.indexOf("function Invoke-Step"));
+  const call = invoke.indexOf("& $script:CliPath");
+  const relax = invoke.indexOf("$ErrorActionPreference = 'Continue'");
+  assert.ok(relax >= 0 && relax < call, "Invoke-Step relaxes ErrorActionPreference before the native call");
+  assert.match(invoke, /finally \{ \$ErrorActionPreference = \$previousPreference \}/);
+});
