@@ -13,6 +13,10 @@
 //! reference quirks: strict `<`/`>` comparisons, first-best tie-breaking in the
 //! contiguous search, LCS back-tracking that prefers moving `j` on ties, and
 //! gap resolution that only takes window B's gap when it is strictly longer.
+//!
+//! One deliberate deviation (SAGA-608): windows that share only punctuation
+//! (the engine spelled the same speech differently in each) are cut at the
+//! middle, at a word boundary, instead of stitched on the punctuation.
 
 use serde::{Deserialize, Serialize};
 
@@ -308,6 +312,65 @@ fn cutoff_merge(a: &[AlignedToken], b: &[AlignedToken]) -> Vec<AlignedToken> {
         .collect()
 }
 
+/// Whether `token` continues the word before it: `tokens_to_words` joins every
+/// piece without a leading space to the word, punctuation inside it included
+/// ("e-post").
+fn continues_word(token: &AlignedToken) -> bool {
+    !starts_word(token)
+}
+
+/// Like [`cutoff_merge`], for windows that share no word piece: `a` runs to the
+/// cut and is extended to the end of the word it cuts, so a word is never left
+/// half written, and `b` takes over from the cut, no earlier than `a` ends and
+/// from the start of a word.
+fn word_cutoff_merge(a: &[AlignedToken], b: &[AlignedToken]) -> Vec<AlignedToken> {
+    let cutoff = (a[a.len() - 1].end + b[0].start) / 2.0;
+    let mut keep = a.iter().take_while(|t| t.end <= cutoff).count();
+    // A few pieces make a word; a long run of them is a script without spaces,
+    // where there is no word boundary to cut at.
+    let mut extended = keep;
+    // The cut may fall inside the first piece of a word; that word started
+    // before the cut, so it stays with `a` rather than being skipped by both.
+    if extended < a.len() && a[extended].start < cutoff && starts_word(&a[extended]) {
+        extended += 1;
+    }
+    while extended < a.len() && continues_word(&a[extended]) {
+        extended += 1;
+    }
+    if extended - keep > MAX_WORD_PIECES {
+        return cutoff_merge(a, b);
+    }
+    keep = extended;
+    let a_end = a[..keep].last().map_or(f64::MIN, |t| t.end);
+    let from = cutoff.max(a_end);
+    let resume: Vec<AlignedToken> = b
+        .iter()
+        .skip_while(|t| t.start < from || !starts_word(t))
+        .cloned()
+        .collect();
+    // No word boundary left in `b` to resume at (a script without spaces):
+    // cutting it all away would drop speech, so cut plainly instead.
+    if resume.is_empty() && b.iter().any(|t| t.start >= from) {
+        return cutoff_merge(a, b);
+    }
+    let mut out = a[..keep].to_vec();
+    out.extend(resume);
+    out
+}
+
+fn starts_word(token: &AlignedToken) -> bool {
+    token.text.starts_with(' ') || token.text.starts_with('▁')
+}
+
+/// The most SentencePiece pieces one word is taken to have.
+const MAX_WORD_PIECES: usize = 6;
+
+/// Whether the matched pieces say anything about where two windows line up: at
+/// least one is more than punctuation.
+fn has_word_anchor<'a>(mut matched: impl Iterator<Item = &'a AlignedToken>) -> bool {
+    matched.any(|t| t.text.chars().any(char::is_alphanumeric))
+}
+
 fn matches(x: &AlignedToken, y: &AlignedToken, overlap: f64) -> bool {
     x.id == y.id && (x.start - y.start).abs() < overlap / 2.0
 }
@@ -373,7 +436,8 @@ pub fn merge_longest_contiguous(
         }
     }
 
-    if best.len() >= enough_pairs {
+    // A run of punctuation alone is not a match (see the LCS merge).
+    if best.len() >= enough_pairs && has_word_anchor(best.iter().map(|&(k, _)| oa[k])) {
         // Every reference caller has enough_pairs >= 1 here, so `best` is non-empty.
         let a_start = a.len() - oa.len();
         let idx_a: Vec<usize> = best.iter().map(|p| a_start + p.0).collect();
@@ -428,6 +492,13 @@ pub fn merge_longest_common_subsequence(
     pairs.reverse();
     if pairs.is_empty() {
         return cutoff_merge(a, b);
+    }
+    // Punctuation alone proves nothing about where two windows line up: when the
+    // windows spell the same speech differently ("femton" against "15"), the
+    // commas still match, and stitching on them puts words out of order and
+    // repeats them (SAGA-608). With no word piece in common, cut at the middle.
+    if !has_word_anchor(pairs.iter().map(|&(i, _)| oa[i])) {
+        return word_cutoff_merge(a, b);
     }
     let a_start = a.len() - oa.len();
     let idx_a: Vec<usize> = pairs.iter().map(|p| a_start + p.0).collect();
@@ -953,5 +1024,208 @@ mod planner_tests {
             })
         );
         assert_eq!(planner.next_window(1_000_000, true), None);
+    }
+}
+
+/// SAGA-608: a recording of someone counting, windowed at 30 s with 6 s overlap
+/// (real engine-host tokens from a Windows ARM64 run). The first window wrote the
+/// numbers as words ("femton"), the second as digits ("1", "5"), so the only
+/// tokens the two windows had in common were the commas. The merge paired those
+/// commas, stitched the windows at the wrong places and returned words out of
+/// order and twice ("17 18 17 20", segments ending before they start).
+#[cfg(test)]
+mod windows_that_disagree_on_spelling {
+    use super::*;
+
+    /// (id, text, start, duration)
+    type Row = (u32, &'static str, f64, f64);
+
+    const FIRST: &[Row] = &[
+        (275, "▁s", 12.08, 0.16),
+        (540, "ju", 12.24, 0.32),
+        (7877, ",", 13.2, 0.32),
+        (7481, "▁åt", 13.52, 0.24),
+        (327, "ta", 13.76, 0.24),
+        (7877, ",", 15.12, 0.32),
+        (544, "▁ni", 15.44, 0.16),
+        (7869, "o", 15.6, 0.24),
+        (7877, ",", 16.56, 0.32),
+        (280, "▁t", 16.88, 0.16),
+        (572, "io", 17.04, 0.24),
+        (7877, ",", 18.08, 0.24),
+        (460, "▁el", 18.32, 0.24),
+        (526, "va", 18.8, 0.32),
+        (7877, ",", 19.28, 0.32),
+        (3448, "▁tol", 19.6, 0.16),
+        (7879, "v", 20.0, 0.24),
+        (7877, ",", 20.72, 0.24),
+        (640, "▁tr", 20.96, 0.24),
+        (861, "ett", 21.2, 0.24),
+        (289, "on", 21.44, 0.32),
+        (7877, ",", 22.16, 0.24),
+        (309, "▁f", 22.4, 0.16),
+        (7836, "jort", 22.56, 0.24),
+        (289, "on", 22.8, 0.24),
+        (7877, ",", 23.36, 0.24),
+        (5759, "▁fem", 23.6, 0.16),
+        (2414, "ton", 24.0, 0.32),
+        (7877, ",", 24.72, 0.32),
+        (6481, "▁sex", 25.04, 0.16),
+        (2414, "ton", 25.44, 0.32),
+        (7877, ",", 26.16, 0.24),
+        (3876, "▁sj", 26.4, 0.16),
+        (351, "ut", 26.56, 0.24),
+        (2414, "ton", 26.8, 0.24),
+        (7877, ",", 27.68, 0.24),
+        (535, "▁ar", 27.92, 0.16),
+        (2414, "ton", 28.32, 0.32),
+        (7877, ",", 28.96, 0.24),
+        (285, "▁n", 29.2, 0.08),
+        (1190, "itt", 29.28, 0.16),
+        (289, "on", 29.44, 0.16),
+    ];
+
+    /// Window-relative times; the window starts at 24 s.
+    const SECOND: &[Row] = &[
+        (7863, "▁", 0.08, 0.08),
+        (235, "1", 0.16, 0.16),
+        (237, "3", 0.32, 0.24),
+        (7877, ",", 0.8, 0.24),
+        (7863, "▁", 1.04, 0.16),
+        (235, "1", 1.2, 0.24),
+        (240, "6", 1.44, 0.32),
+        (7877, ",", 2.16, 0.24),
+        (7863, "▁", 2.4, 0.16),
+        (235, "1", 2.56, 0.24),
+        (241, "7", 2.8, 0.24),
+        (7877, ",", 3.68, 0.32),
+        (7863, "▁", 4.0, 0.16),
+        (235, "1", 4.16, 0.16),
+        (242, "8", 4.32, 0.32),
+        (7877, ",", 5.12, 0.24),
+        (7863, "▁", 5.36, 0.16),
+        (235, "1", 5.52, 0.24),
+        (243, "9", 5.76, 0.24),
+        (7877, ",", 6.4, 0.24),
+        (7863, "▁", 6.64, 0.16),
+        (236, "2", 6.8, 0.24),
+        (234, "0", 7.04, 0.32),
+        (7877, ",", 7.68, 0.24),
+        (7863, "▁", 7.92, 0.08),
+        (236, "2", 8.0, 0.24),
+    ];
+
+    fn tokens(rows: &[Row], offset: f64) -> Vec<AlignedToken> {
+        rows.iter()
+            .map(|(id, text, start, duration)| {
+                AlignedToken::new(*id, text.replace('▁', " "), start + offset, *duration)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn nothing_is_repeated_or_out_of_order() {
+        let merged = merge_window(&tokens(FIRST, 0.0), &tokens(SECOND, 24.0), 6.0);
+
+        let starts: Vec<f64> = merged.iter().map(|t| t.start).collect();
+        assert!(
+            starts.windows(2).all(|pair| pair[0] <= pair[1]),
+            "tokens are in time order: {starts:?}"
+        );
+        let words = tokens_to_words(&merged);
+        assert!(
+            words.iter().all(|word| word.start <= word.end),
+            "no word ends before it starts: {words:?}"
+        );
+        let text: Vec<&str> = words
+            .iter()
+            .map(|word| word.word.trim_end_matches(','))
+            .collect();
+        // Each spoken number is there once, in order: from the first window up to
+        // the cut, from the second after it (15 and 16 are in the first window).
+        assert!(
+            text.contains(&"femton") && text.contains(&"sexton"),
+            "{text:?}"
+        );
+        let seventeen = text
+            .iter()
+            .filter(|w| **w == "sjutton" || **w == "17")
+            .count();
+        assert_eq!(seventeen, 1, "17 once: {text:?}");
+        let at = |w: &str| text.iter().position(|x| *x == w);
+        assert!(at("sexton") < at("sjutton"), "{text:?}");
+        assert!(at("sjutton") < at("18"), "{text:?}");
+        assert!(at("18") < at("19") && at("19") < at("20"), "{text:?}");
+    }
+
+    #[test]
+    fn a_word_whose_first_piece_straddles_the_cut_is_kept() {
+        // Cut at the midpoint 26.0 falls inside " sex" (25.5-26.5).
+        let a = vec![
+            AlignedToken::new(1, " fem".to_string(), 24.0, 0.5),
+            AlignedToken::new(2, "ton".to_string(), 24.5, 0.5),
+            AlignedToken::new(3, ",".to_string(), 25.0, 0.2),
+            AlignedToken::new(4, " sex".to_string(), 25.5, 1.0),
+            AlignedToken::new(5, "ton".to_string(), 26.5, 0.5),
+            AlignedToken::new(6, ",".to_string(), 27.0, 0.1),
+        ];
+        let b = vec![
+            AlignedToken::new(7, " 1".to_string(), 25.0, 0.2),
+            AlignedToken::new(8, "7".to_string(), 25.2, 0.2),
+            AlignedToken::new(9, " 18".to_string(), 30.0, 0.5),
+        ];
+        let merged = word_cutoff_merge(&a, &b);
+        let text = tokens_to_text(&merged);
+        assert!(text.contains("sexton"), "{text}");
+        assert!(text.contains("18") && !text.contains("17"), "{text}");
+    }
+
+    #[test]
+    fn a_hyphenated_word_is_not_cut_at_the_hyphen() {
+        // Cut falls on the hyphen of " e-post".
+        let a = vec![
+            AlignedToken::new(1, " fem".to_string(), 24.0, 0.5),
+            AlignedToken::new(2, " e".to_string(), 25.0, 0.5),
+            AlignedToken::new(3, "-".to_string(), 25.5, 1.0),
+            AlignedToken::new(4, "post".to_string(), 26.5, 0.5),
+        ];
+        let b = vec![
+            AlignedToken::new(5, " mejl".to_string(), 25.2, 0.5),
+            AlignedToken::new(6, " tack".to_string(), 30.0, 0.5),
+        ];
+        let text = tokens_to_text(&word_cutoff_merge(&a, &b));
+        assert!(text.contains("e-post") && text.contains("tack"), "{text}");
+        assert!(!text.contains("mejl"), "{text}");
+    }
+
+    #[test]
+    fn spaceless_windows_sharing_only_punctuation_lose_nothing() {
+        let mk = |rows: &[(&str, f64)]| -> Vec<AlignedToken> {
+            rows.iter()
+                .enumerate()
+                .map(|(i, (t, s))| AlignedToken::new(i as u32, t.to_string(), *s, 1.0))
+                .collect()
+        };
+        let a = mk(&[
+            ("私", 24.0),
+            ("は", 25.0),
+            ("、", 26.0),
+            ("学", 27.0),
+            ("生", 28.0),
+            ("、", 29.0),
+        ]);
+        let b = mk(&[
+            ("わ", 24.0),
+            ("た", 25.0),
+            ("、", 26.0),
+            ("が", 27.0),
+            ("く", 28.0),
+            ("、", 29.0),
+            ("で", 30.0),
+            ("す", 31.0),
+            ("。", 32.0),
+        ]);
+        let text = tokens_to_text(&word_cutoff_merge(&a, &b));
+        assert!(text.contains("です"), "{text}");
     }
 }
