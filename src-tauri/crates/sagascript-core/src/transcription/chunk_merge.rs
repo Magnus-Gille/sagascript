@@ -343,12 +343,18 @@ fn word_cutoff_merge(a: &[AlignedToken], b: &[AlignedToken]) -> Vec<AlignedToken
     keep = extended;
     let a_end = a[..keep].last().map_or(f64::MIN, |t| t.end);
     let from = cutoff.max(a_end);
+    let resume: Vec<AlignedToken> = b
+        .iter()
+        .skip_while(|t| t.start < from || !starts_word(t))
+        .cloned()
+        .collect();
+    // No word boundary left in `b` to resume at (a script without spaces):
+    // cutting it all away would drop speech, so cut plainly instead.
+    if resume.is_empty() && b.iter().any(|t| t.start >= from) {
+        return cutoff_merge(a, b);
+    }
     let mut out = a[..keep].to_vec();
-    out.extend(
-        b.iter()
-            .skip_while(|t| t.start < from || !starts_word(t))
-            .cloned(),
-    );
+    out.extend(resume);
     out
 }
 
@@ -1190,5 +1196,36 @@ mod windows_that_disagree_on_spelling {
         let text = tokens_to_text(&word_cutoff_merge(&a, &b));
         assert!(text.contains("e-post") && text.contains("tack"), "{text}");
         assert!(!text.contains("mejl"), "{text}");
+    }
+
+    #[test]
+    fn spaceless_windows_sharing_only_punctuation_lose_nothing() {
+        let mk = |rows: &[(&str, f64)]| -> Vec<AlignedToken> {
+            rows.iter()
+                .enumerate()
+                .map(|(i, (t, s))| AlignedToken::new(i as u32, t.to_string(), *s, 1.0))
+                .collect()
+        };
+        let a = mk(&[
+            ("私", 24.0),
+            ("は", 25.0),
+            ("、", 26.0),
+            ("学", 27.0),
+            ("生", 28.0),
+            ("、", 29.0),
+        ]);
+        let b = mk(&[
+            ("わ", 24.0),
+            ("た", 25.0),
+            ("、", 26.0),
+            ("が", 27.0),
+            ("く", 28.0),
+            ("、", 29.0),
+            ("で", 30.0),
+            ("す", 31.0),
+            ("。", 32.0),
+        ]);
+        let text = tokens_to_text(&word_cutoff_merge(&a, &b));
+        assert!(text.contains("です"), "{text}");
     }
 }
