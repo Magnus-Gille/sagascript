@@ -8,8 +8,10 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::SampleFormat;
 use tracing::{error, info, warn};
 
-use super::resample::{resample_to_16khz, TARGET_SAMPLE_RATE};
+use super::follow::{self, Segment, StreamHealth};
+use super::resample::TARGET_SAMPLE_RATE;
 use crate::error::DictationError;
+use crate::recording::capture::mic::{describe, CpalProbe, DeviceSnapshot, DeviceWatch};
 use crate::sync::lock_or_recover;
 
 /// Maximum recording length: 15 minutes. Capped in device-rate samples while
@@ -32,6 +34,7 @@ const STARTUP_WAIT: Duration = Duration::from_millis(50);
 const BUFFER_LOCK: &str = "audio_capture.buffer";
 const STOP_SIGNAL_LOCK: &str = "audio_capture.stop_signal";
 const WORKER_ERROR_LOCK: &str = "audio_capture.worker_error";
+const SEGMENTS_LOCK: &str = "audio_capture.segments";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioCaptureMetrics {
@@ -52,6 +55,8 @@ pub struct AudioCaptureMetrics {
 pub struct AudioCaptureService {
     /// Raw mono samples at the device sample rate (resampled to 16 kHz on stop).
     buffer: Arc<Mutex<Vec<f32>>>,
+    /// Closed streams of this capture; `buffer` belongs to the running one.
+    segments: Arc<Mutex<Vec<Segment>>>,
     stop_signal: Arc<Mutex<bool>>,
     /// Device sample rate published by the capture thread once the input opens
     /// (0 until known). Read by `stop_capture` to resample the whole buffer.
@@ -88,6 +93,7 @@ impl AudioCaptureService {
     pub fn new() -> Self {
         Self {
             buffer: Arc::new(Mutex::new(Vec::new())),
+            segments: Arc::new(Mutex::new(Vec::new())),
             stop_signal: Arc::new(Mutex::new(false)),
             device_sample_rate: Arc::new(AtomicU32::new(0)),
             stream_play_return_ms: Arc::new(AtomicU64::new(STREAM_NOT_READY)),
@@ -130,12 +136,14 @@ impl AudioCaptureService {
             let mut buf = lock_or_recover(&self.buffer, BUFFER_LOCK);
             buf.clear();
         }
+        lock_or_recover(&self.segments, SEGMENTS_LOCK).clear();
         {
             let mut stop = lock_or_recover(&self.stop_signal, STOP_SIGNAL_LOCK);
             *stop = false;
         }
 
         let buffer = Arc::clone(&self.buffer);
+        let segments = Arc::clone(&self.segments);
         let stop_signal = Arc::clone(&self.stop_signal);
         let device_sample_rate = Arc::clone(&self.device_sample_rate);
         let stream_play_return_ms = Arc::clone(&self.stream_play_return_ms);
@@ -156,11 +164,11 @@ impl AudioCaptureService {
         let handle = thread::spawn(move || {
             if let Err(e) = run_capture(
                 buffer,
+                segments,
                 stop_signal,
                 device_sample_rate,
                 stream_play_return_ms,
                 first_callback_ms,
-                worker_error.clone(),
                 capture_requested_at,
                 &startup_tx,
                 &input_device,
@@ -225,26 +233,26 @@ impl AudioCaptureService {
             return Err(error);
         }
 
-        let raw = {
-            let mut buf = lock_or_recover(&self.buffer, BUFFER_LOCK);
-            std::mem::take(&mut *buf)
-        };
+        let mut segments = std::mem::take(&mut *lock_or_recover(&self.segments, SEGMENTS_LOCK));
+        let device_rate = self.device_sample_rate.load(Ordering::SeqCst);
+        let rest = std::mem::take(&mut *lock_or_recover(&self.buffer, BUFFER_LOCK));
+        if !rest.is_empty() {
+            segments.push(Segment {
+                samples: rest,
+                rate: device_rate,
+            });
+        }
 
-        // Resample the entire recording to 16 kHz in a single pass. Doing it
+        // Resample each stream's recording to 16 kHz in a single pass. Doing it
         // here (rather than per-callback) keeps the realtime audio thread cheap
         // and avoids the filter-restart transient that a per-callback resampler
         // injects at every chunk boundary. An empty buffer or unknown device
         // rate is genuine silence — Ok(empty); a resample failure is a real
         // error and is propagated.
-        let device_rate = self.device_sample_rate.load(Ordering::SeqCst);
-        let samples = if raw.is_empty() || device_rate == 0 {
-            raw
-        } else {
-            resample_to_16khz(raw, device_rate).map_err(|e| {
-                error!("Resample failed: {e}");
-                DictationError::AudioCaptureError(format!("Resample failed: {e}"))
-            })?
-        };
+        let samples = follow::assemble(segments, MAX_BUFFER_SECONDS).map_err(|e| {
+            error!("Resample failed: {e}");
+            DictationError::AudioCaptureError(format!("Resample failed: {e}"))
+        })?;
 
         let duration = samples.len() as f64 / TARGET_SAMPLE_RATE as f64;
         info!(
@@ -281,121 +289,166 @@ impl AudioCaptureService {
 #[allow(clippy::too_many_arguments)] // one shared handle per published value
 fn run_capture(
     buffer: Arc<Mutex<Vec<f32>>>,
+    segments: Arc<Mutex<Vec<Segment>>>,
     stop_signal: Arc<Mutex<bool>>,
     device_sample_rate_out: Arc<AtomicU32>,
     stream_play_return_ms_out: Arc<AtomicU64>,
     first_callback_ms_out: Arc<AtomicU64>,
-    worker_error: Arc<Mutex<Option<DictationError>>>,
     capture_requested_at: Instant,
     startup_done: &mpsc::Sender<()>,
     input_device: &str,
 ) -> Result<(), DictationError> {
-    let (device, choice) = super::devices::resolve_input_device(input_device);
-    if let super::devices::InputChoice::FallbackToDefault { .. } = choice {
-        warn!("Configured input device is not connected; using the system default input");
+    let mut input = CpalInput {
+        buffer: Arc::clone(&buffer),
+        device_sample_rate_out,
+        first_callback_ms_out,
+        capture_requested_at,
+        input_device,
+    };
+    follow::record(
+        &mut input,
+        &buffer,
+        &segments,
+        follow::INPUT_POLL,
+        Duration::from_secs(MAX_BUFFER_SECONDS as u64),
+        || {
+            let stream_play_return_ms = elapsed_ms(capture_requested_at);
+            stream_play_return_ms_out.store(stream_play_return_ms, Ordering::SeqCst);
+            info!("Audio input stream play returned after {stream_play_return_ms}ms");
+            // The receiver may already have stopped waiting; that is fine.
+            let _ = startup_done.send(());
+        },
+        // Wait for the stop signal (the stream callback fills the buffer)
+        || {
+            thread::park_timeout(Duration::from_millis(10));
+            *lock_or_recover(&stop_signal, STOP_SIGNAL_LOCK)
+        },
+    )
+}
+
+/// `cpal`'s disconnect listener keeps a handle to its stream, so dropping ours
+/// alone may leave it running.
+struct PauseOnDrop(cpal::Stream);
+
+impl Drop for PauseOnDrop {
+    fn drop(&mut self) {
+        // A removed device cannot be paused, and needs no pausing.
+        let _ = self.0.pause();
     }
-    let device = device.ok_or(DictationError::MicrophonePermissionDenied)?;
+}
 
-    let config = device.default_input_config().map_err(|e| {
-        DictationError::AudioCaptureError(format!("Failed to get input config: {e}"))
-    })?;
+/// The `cpal` input the capture records from.
+struct CpalInput<'a> {
+    buffer: Arc<Mutex<Vec<f32>>>,
+    /// The rate of the first stream of the capture.
+    device_sample_rate_out: Arc<AtomicU32>,
+    first_callback_ms_out: Arc<AtomicU64>,
+    capture_requested_at: Instant,
+    input_device: &'a str,
+}
 
-    let device_sample_rate = config.sample_rate().0;
-    let device_channels = config.channels();
+impl follow::Input for CpalInput<'_> {
+    fn open(&mut self, room: Duration) -> Result<follow::Opened, DictationError> {
+        let (device, choice) = super::devices::resolve_input_device(self.input_device);
+        if let super::devices::InputChoice::FallbackToDefault { .. } = choice {
+            warn!("Configured input device is not connected; using the system default input");
+        }
+        let device = device.ok_or(DictationError::MicrophonePermissionDenied)?;
 
-    // Publish the rate so stop_capture can resample the buffer.
-    device_sample_rate_out.store(device_sample_rate, Ordering::SeqCst);
+        // One read of the configuration: the stream is built with it and the
+        // watch compares against it.
+        let opened = describe(&device).ok_or_else(|| {
+            let why = device
+                .default_input_config()
+                .err()
+                .map(|e| format!(": {e}"))
+                .unwrap_or_default();
+            DictationError::AudioCaptureError(format!("Failed to get input config{why}"))
+        })?;
+        let snapshot: DeviceSnapshot = opened.snapshot;
+        let sample_format = opened.sample_format;
+        let config: cpal::StreamConfig = opened.config.into();
 
-    info!(
-        "Audio input: {} Hz, {} ch, {:?}",
-        device_sample_rate,
-        device_channels,
-        config.sample_format()
-    );
+        let device_sample_rate = config.sample_rate.0;
+        let device_channels = config.channels;
+        let max_samples = (f64::from(device_sample_rate) * room.as_secs_f64()) as usize;
 
-    let worker_error_for_callback = Arc::clone(&worker_error);
-    let stop_signal_for_callback = Arc::clone(&stop_signal);
-    let err_fn = move |err: cpal::StreamError| {
-        record_first_worker_error(
-            &worker_error_for_callback,
-            DictationError::AudioCaptureError(format!("Audio stream error: {err}")),
+        // Publish the rate so stop_capture can report it.
+        let _ = self.device_sample_rate_out.compare_exchange(
+            0,
+            device_sample_rate,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
         );
-        error!("Audio stream error: {err}");
-        if let Ok(mut stop) = stop_signal_for_callback.lock() {
-            *stop = true;
-        }
-    };
 
-    let buf_clone = Arc::clone(&buffer);
-    let first_callback_ms_clone = Arc::clone(&first_callback_ms_out);
+        info!(
+            "Audio input: {} Hz, {} ch, {:?}",
+            device_sample_rate, device_channels, sample_format
+        );
 
-    let stream = match config.sample_format() {
-        SampleFormat::F32 => {
-            let config = config.into();
-            device
-                .build_input_stream(
-                    &config,
-                    move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                        publish_first_callback_ms(
-                            &first_callback_ms_clone,
-                            elapsed_ms(capture_requested_at),
-                        );
-                        process_samples(data, device_channels, device_sample_rate, &buf_clone);
-                    },
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| {
-                    DictationError::AudioCaptureError(format!("Failed to build stream: {e}"))
-                })?
-        }
-        SampleFormat::I16 => {
-            let config = config.into();
-            let first_callback_ms_clone = Arc::clone(&first_callback_ms_out);
-            device
-                .build_input_stream(
-                    &config,
-                    move |data: &[i16], _: &cpal::InputCallbackInfo| {
-                        publish_first_callback_ms(
-                            &first_callback_ms_clone,
-                            elapsed_ms(capture_requested_at),
-                        );
-                        process_samples_i16(data, device_channels, device_sample_rate, &buf_clone);
-                    },
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| {
-                    DictationError::AudioCaptureError(format!("Failed to build stream: {e}"))
-                })?
-        }
-        format => {
-            return Err(DictationError::AudioCaptureError(format!(
-                "Unsupported sample format: {format:?}"
-            )));
-        }
-    };
+        let health = Arc::new(StreamHealth::new());
+        let health_for_error = Arc::clone(&health);
+        let err_fn = move |err: cpal::StreamError| {
+            error!("Audio stream error: {err}");
+            health_for_error.fail(err.to_string());
+        };
 
-    stream
-        .play()
-        .map_err(|e| DictationError::AudioCaptureError(format!("Failed to start stream: {e}")))?;
-    let stream_play_return_ms = elapsed_ms(capture_requested_at);
-    stream_play_return_ms_out.store(stream_play_return_ms, Ordering::SeqCst);
-    info!("Audio input stream play returned after {stream_play_return_ms}ms");
-    // The receiver may already have stopped waiting; that is fine.
-    let _ = startup_done.send(());
+        let buffer = Arc::clone(&self.buffer);
+        let first_callback_ms = Arc::clone(&self.first_callback_ms_out);
+        let health_for_data = Arc::clone(&health);
+        let capture_requested_at = self.capture_requested_at;
+        let heard = move || {
+            publish_first_callback_ms(&first_callback_ms, elapsed_ms(capture_requested_at));
+            health_for_data.heard();
+        };
 
-    // Spin until stop signal (the stream callback fills the buffer)
-    loop {
-        thread::park_timeout(std::time::Duration::from_millis(10));
-        let stop = lock_or_recover(&stop_signal, STOP_SIGNAL_LOCK);
-        if *stop {
-            break;
+        let stream = match sample_format {
+            SampleFormat::F32 => device.build_input_stream(
+                &config,
+                move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                    heard();
+                    process_samples(data, device_channels, max_samples, &buffer);
+                },
+                err_fn,
+                None,
+            ),
+            SampleFormat::I16 => device.build_input_stream(
+                &config,
+                move |data: &[i16], _: &cpal::InputCallbackInfo| {
+                    heard();
+                    process_samples_i16(data, device_channels, max_samples, &buffer);
+                },
+                err_fn,
+                None,
+            ),
+            format => {
+                return Err(DictationError::AudioCaptureError(format!(
+                    "Unsupported sample format: {format:?}"
+                )));
+            }
         }
+        .map_err(|e| DictationError::AudioCaptureError(format!("Failed to build stream: {e}")))?;
+
+        stream.play().map_err(|e| {
+            DictationError::AudioCaptureError(format!("Failed to start stream: {e}"))
+        })?;
+
+        // A device chosen by name reports its own removal; the default does not.
+        let watch = (!matches!(choice, super::devices::InputChoice::Named(_)))
+            .then(|| DeviceWatch::new(Box::new(CpalProbe), snapshot, (1, 2)));
+
+        Ok(follow::Opened {
+            stream: Box::new(PauseOnDrop(stream)),
+            rate: device_sample_rate,
+            health,
+            watch,
+        })
     }
 
-    // Stream is dropped here, stopping capture
-    Ok(())
+    fn current_rate(&mut self) -> Option<u32> {
+        let (device, _) = super::devices::resolve_input_device(self.input_device);
+        describe(&device?).map(|opened| opened.snapshot.format.sample_rate)
+    }
 }
 
 /// Blocks until the capture thread reports that the input plays, drops its end
@@ -435,11 +488,10 @@ fn publish_first_callback_ms(output: &AtomicU64, elapsed_ms: u64) {
     );
 }
 
-fn process_samples(data: &[f32], channels: u16, device_rate: u32, buffer: &Arc<Mutex<Vec<f32>>>) {
+fn process_samples(data: &[f32], channels: u16, max_samples: usize, buffer: &Arc<Mutex<Vec<f32>>>) {
     // Realtime-safe hot path: downmix to mono and append raw device-rate samples
     // with a length cap. No resampling and no per-callback allocation here —
     // resampling to 16 kHz happens once on stop (see stop_capture).
-    let max_samples = (device_rate as usize).saturating_mul(MAX_BUFFER_SECONDS);
     let channels = channels.max(1) as usize;
 
     let mut buf = lock_or_recover(buffer, BUFFER_LOCK);
@@ -467,10 +519,9 @@ fn process_samples(data: &[f32], channels: u16, device_rate: u32, buffer: &Arc<M
 fn process_samples_i16(
     data: &[i16],
     channels: u16,
-    device_rate: u32,
+    max_samples: usize,
     buffer: &Arc<Mutex<Vec<f32>>>,
 ) {
-    let max_samples = (device_rate as usize).saturating_mul(MAX_BUFFER_SECONDS);
     let channels = channels.max(1) as usize;
 
     let mut buf = lock_or_recover(buffer, BUFFER_LOCK);
@@ -573,16 +624,16 @@ mod tests {
     #[test]
     fn cap_enforced_f32() {
         let b = buf();
-        let cap = MAX_BUFFER_SECONDS; // rate = 1 → cap = MAX_BUFFER_SECONDS samples
-        process_samples(&vec![0.0f32; cap + 100], 1, 1, &b);
+        let cap = 1_000;
+        process_samples(&vec![0.0f32; cap + 100], 1, cap, &b);
         assert_eq!(b.lock().unwrap().len(), cap);
     }
 
     #[test]
     fn cap_enforced_i16() {
         let b = buf();
-        let cap = MAX_BUFFER_SECONDS;
-        process_samples_i16(&vec![0i16; cap + 100], 1, 1, &b);
+        let cap = 1_000;
+        process_samples_i16(&vec![0i16; cap + 100], 1, cap, &b);
         assert_eq!(b.lock().unwrap().len(), cap);
     }
 
