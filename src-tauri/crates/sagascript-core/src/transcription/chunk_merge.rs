@@ -330,6 +330,11 @@ fn word_cutoff_merge(a: &[AlignedToken], b: &[AlignedToken]) -> Vec<AlignedToken
     // A few pieces make a word; a long run of them is a script without spaces,
     // where there is no word boundary to cut at.
     let mut extended = keep;
+    // The cut may fall inside the first piece of a word; that word started
+    // before the cut, so it stays with `a` rather than being skipped by both.
+    if extended < a.len() && a[extended].start < cutoff && starts_word(&a[extended]) {
+        extended += 1;
+    }
     while extended < a.len() && continues_word(&a[extended]) {
         extended += 1;
     }
@@ -1146,5 +1151,27 @@ mod windows_that_disagree_on_spelling {
         assert!(at("sexton") < at("sjutton"), "{text:?}");
         assert!(at("sjutton") < at("18"), "{text:?}");
         assert!(at("18") < at("19") && at("19") < at("20"), "{text:?}");
+    }
+
+    #[test]
+    fn a_word_whose_first_piece_straddles_the_cut_is_kept() {
+        // Cut at the midpoint 26.0 falls inside " sex" (25.5-26.5).
+        let a = vec![
+            AlignedToken::new(1, " fem".to_string(), 24.0, 0.5),
+            AlignedToken::new(2, "ton".to_string(), 24.5, 0.5),
+            AlignedToken::new(3, ",".to_string(), 25.0, 0.2),
+            AlignedToken::new(4, " sex".to_string(), 25.5, 1.0),
+            AlignedToken::new(5, "ton".to_string(), 26.5, 0.5),
+            AlignedToken::new(6, ",".to_string(), 27.0, 0.1),
+        ];
+        let b = vec![
+            AlignedToken::new(7, " 1".to_string(), 25.0, 0.2),
+            AlignedToken::new(8, "7".to_string(), 25.2, 0.2),
+            AlignedToken::new(9, " 18".to_string(), 30.0, 0.5),
+        ];
+        let merged = word_cutoff_merge(&a, &b);
+        let text = tokens_to_text(&merged);
+        assert!(text.contains("sexton"), "{text}");
+        assert!(text.contains("18") && !text.contains("17"), "{text}");
     }
 }
