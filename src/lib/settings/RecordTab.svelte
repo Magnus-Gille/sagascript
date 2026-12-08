@@ -1,0 +1,22 @@
+<script lang="ts">
+  // The Record tab (SAGA-607). The recorder lives in the main window beside
+  // Dictate and Transcribe; the session itself is in the backend, so a
+  // recording keeps running when this window is closed.
+  import Record from "../Record.svelte";
+  import type { SettingsPanelProps } from "./tabs";
+
+  let { active }: SettingsPanelProps = $props();
+
+  // Created when the tab is first opened (so the window does not query the
+  // recorder at startup), then kept so its view survives a tab change.
+  let opened = $state(false);
+  $effect(() => {
+    if (active) opened = true;
+  });
+</script>
+
+<div hidden={!active}>
+  {#if opened}
+    <Record />
+  {/if}
+</div>

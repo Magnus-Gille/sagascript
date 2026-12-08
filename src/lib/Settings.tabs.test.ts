@@ -26,7 +26,7 @@ const showing = () => ({ dictate: dictate() !== null, transcribe: transcribe() !
 describe("the tab strip", () => {
   test("has the three tabs, in order", async () => {
     await renderSettings();
-    expect(stripLabels()).toEqual(["Dictate", "Transcribe", "Settings"]);
+    expect(stripLabels()).toEqual(["Dictate", "Transcribe", "Record", "Settings"]);
   });
 });
 
@@ -91,7 +91,7 @@ describe("a panel added to the tab list", () => {
 
   test("is a fourth button at the end of the strip, shown while its tab is the active one", async () => {
     await renderWithExtra();
-    expect(stripLabels()).toEqual(["Dictate", "Transcribe", "Settings", "Extra"]);
+    expect(stripLabels()).toEqual(["Dictate", "Transcribe", "Record", "Settings", "Extra"]);
     expect(extraText()).toBeNull();
 
     const user = userEvent.setup();

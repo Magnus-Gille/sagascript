@@ -107,7 +107,7 @@ pub(crate) fn setup_app(
 }
 
 /// Recover the interrupted recordings of the configured recordings folder in
-/// the background, and tell the Record window about what was kept. Never
+/// the background, and tell the Record tab about what was kept. Never
 /// creates the folder and never touches a recording another process holds
 /// (core's recovery takes the lock first). Silent when there is nothing to say.
 fn recover_recordings_at_startup(app: &tauri::App) {

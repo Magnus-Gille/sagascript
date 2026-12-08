@@ -309,7 +309,7 @@ crosses IPC as `{ code, message, retryable }` (ADR 0006); new codes and rows in
 **Settings (per `add-setting.md`, ADR 0007):** `recording_source`, `recording_quality`,
 `recording_directory` (default: a visible folder the user confirms on first use; never a hidden archive).
 
-**UI:** a "Record" window opened from the tray, in line with the live-meeting view of #521: large start
+**UI:** a "Record" tab in the main window (Dictate, Transcribe, Record, Settings), opened by the tray's "Record…" entry (SAGA-607; it began as a separate window, modelled on the live-meeting view of #521). The recording session lives in the backend, so a recording keeps running, and stays visible in the tray and the indicator, when the main window is closed; the tab shows it again when the window reopens. The tab holds: large start
 and stop button, elapsed time, a meter per source, a source choice (microphone / microphone + computer
 audio), the quality toggle, the folder, and after stopping: reveal in Finder, transcribe, delete. The
 existing recording indicator is extended so that a system-audio source is visibly marked. The first
@@ -344,7 +344,7 @@ macOS tap or permission calls that need the main thread go through `run_on_main_
 |---|---|---|---|
 | **1a** | Portable core: manifest and journal, `FlacEncoder` with the §4.4 rules, store with the §4.5 write order and lock, recovery. No hardware. | - | Round trip bit-exact on the §7 corpus (short final block, edge signals, 16 kHz compact config) with `flac -t` free of warnings; kill and truncation tests recover exactly the valid frames |
 | **1b** | Mic capture path with pooled blocks and bounded queue, `RecordingSession`, gap handling, watchdog, format-change, sleep and disk-full handling | 1a | A 2 h `FakeSource` soak keeps memory flat; overrun produces a gap marker; each ending reason of §4.3 is asserted in a test |
-| **1c** | CLI (`record` flags, `recordings`), Tauri commands and events, settings, Record window, indicator | 1b | App and CLI both record mic, lossless and compact; recording can be sent to transcription; CLI parity checked; FLAC plays and seeks in the installed app on macOS and Windows, or the §4.6 fallback is in |
+| **1c** | CLI (`record` flags, `recordings`), Tauri commands and events, settings, Record tab, indicator | 1b | App and CLI both record mic, lossless and compact; recording can be sent to transcription; CLI parity checked; FLAC plays and seeks in the installed app on macOS and Windows, or the §4.6 fallback is in |
 | **2** | `CaptureSource` for system audio (chosen implementation), two tracks, permissions flow, `decode_tracks`, review playback of two tracks | Owner decision D3; hardware OK from the owner for capture tests | Two aligned tracks, drift and device-change behaviour per SAGA-303, 30 min owner-run test |
 | **3** | Optional: AAC tier with a crash-safe container; device-change auto-resume; AEC (SAGA-309) | Demand and licence review | - |
 | **4** | Adopt desktop recordings into the SAGA-533/534 catalog and sync | SAGA-533 schema | A desktop recording appears on the phone |

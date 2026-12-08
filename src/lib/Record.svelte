@@ -388,7 +388,7 @@
 {/snippet}
 
 <div class="record">
-  <h1>Record</h1>
+  <h2 class="title">Record</h2>
 
   {#if active}
     <div class="indicator" role="status" aria-label="Recording state">
@@ -587,7 +587,7 @@
     margin: 0 auto;
   }
 
-  h1 {
+  .title {
     font-size: 18px;
   }
 
