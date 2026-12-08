@@ -312,12 +312,11 @@ fn cutoff_merge(a: &[AlignedToken], b: &[AlignedToken]) -> Vec<AlignedToken> {
         .collect()
 }
 
-/// Whether `token` continues the word before it (not the start of a word, and
-/// not punctuation).
+/// Whether `token` continues the word before it: `tokens_to_words` joins every
+/// piece without a leading space to the word, punctuation inside it included
+/// ("e-post").
 fn continues_word(token: &AlignedToken) -> bool {
-    !token.text.starts_with(' ')
-        && !token.text.starts_with('▁')
-        && token.text.chars().any(char::is_alphanumeric)
+    !starts_word(token)
 }
 
 /// Like [`cutoff_merge`], for windows that share no word piece: `a` runs to the
@@ -1173,5 +1172,23 @@ mod windows_that_disagree_on_spelling {
         let text = tokens_to_text(&merged);
         assert!(text.contains("sexton"), "{text}");
         assert!(text.contains("18") && !text.contains("17"), "{text}");
+    }
+
+    #[test]
+    fn a_hyphenated_word_is_not_cut_at_the_hyphen() {
+        // Cut falls on the hyphen of " e-post".
+        let a = vec![
+            AlignedToken::new(1, " fem".to_string(), 24.0, 0.5),
+            AlignedToken::new(2, " e".to_string(), 25.0, 0.5),
+            AlignedToken::new(3, "-".to_string(), 25.5, 1.0),
+            AlignedToken::new(4, "post".to_string(), 26.5, 0.5),
+        ];
+        let b = vec![
+            AlignedToken::new(5, " mejl".to_string(), 25.2, 0.5),
+            AlignedToken::new(6, " tack".to_string(), 30.0, 0.5),
+        ];
+        let text = tokens_to_text(&word_cutoff_merge(&a, &b));
+        assert!(text.contains("e-post") && text.contains("tack"), "{text}");
+        assert!(!text.contains("mejl"), "{text}");
     }
 }
