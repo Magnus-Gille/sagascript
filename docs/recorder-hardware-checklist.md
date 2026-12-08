@@ -79,10 +79,11 @@ Tick each line per OS (macOS / Windows); note the build identity (tray menu) nex
       report it: the registry layout or the estimate is wrong for that setup. If the flag alone
       fails closed in every case above, `FOF_WANTNUKEWARNING` in `src/trash.rs` can go (it stays
       until then: answering Yes to its prompt would delete for good).
-- [ ] Windows: moving a recording to the Recycle Bin while the lock is held works. The app holds
-      `recording.lock` open during the move; if the shell refuses to move a folder with an open
-      file, the delete fails with an error and the folder stays: report it, the lock handling
-      then has to change for Windows.
+- [ ] Windows: moving a recording to the Recycle Bin works. The app releases `recording.lock` just
+      before the shell move (an open file in a folder makes Windows refuse to rename it, SAGA-600),
+      so a clip is moved, restorable with its manifest and audio intact, also with å/ä/ö in the name.
+- [ ] Windows: open a track of a recording in another program, then Move to Recycle Bin: expected a
+      refusal with every file of the recording still present (the shell aborts as a whole).
 - [ ] A recording another process is writing is not deleted: start `sagascript record` in the
       folder, then "Move to Trash" in the app, and `sagascript recordings delete --yes`: both
       are refused with "in use by another process".
