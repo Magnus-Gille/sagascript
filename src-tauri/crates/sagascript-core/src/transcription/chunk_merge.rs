@@ -13,6 +13,10 @@
 //! reference quirks: strict `<`/`>` comparisons, first-best tie-breaking in the
 //! contiguous search, LCS back-tracking that prefers moving `j` on ties, and
 //! gap resolution that only takes window B's gap when it is strictly longer.
+//!
+//! One deliberate deviation (SAGA-608): windows that share only punctuation
+//! (the engine spelled the same speech differently in each) are cut at the
+//! middle, at a word boundary, instead of stitched on the punctuation.
 
 use serde::{Deserialize, Serialize};
 
@@ -323,18 +327,38 @@ fn continues_word(token: &AlignedToken) -> bool {
 fn word_cutoff_merge(a: &[AlignedToken], b: &[AlignedToken]) -> Vec<AlignedToken> {
     let cutoff = (a[a.len() - 1].end + b[0].start) / 2.0;
     let mut keep = a.iter().take_while(|t| t.end <= cutoff).count();
-    while keep < a.len() && continues_word(&a[keep]) {
-        keep += 1;
+    // A few pieces make a word; a long run of them is a script without spaces,
+    // where there is no word boundary to cut at.
+    let mut extended = keep;
+    while extended < a.len() && continues_word(&a[extended]) {
+        extended += 1;
     }
+    if extended - keep > MAX_WORD_PIECES {
+        return cutoff_merge(a, b);
+    }
+    keep = extended;
     let a_end = a[..keep].last().map_or(f64::MIN, |t| t.end);
     let from = cutoff.max(a_end);
     let mut out = a[..keep].to_vec();
     out.extend(
         b.iter()
-            .skip_while(|t| t.start < from || continues_word(t))
+            .skip_while(|t| t.start < from || !starts_word(t))
             .cloned(),
     );
     out
+}
+
+fn starts_word(token: &AlignedToken) -> bool {
+    token.text.starts_with(' ') || token.text.starts_with('▁')
+}
+
+/// The most SentencePiece pieces one word is taken to have.
+const MAX_WORD_PIECES: usize = 6;
+
+/// Whether the matched pieces say anything about where two windows line up: at
+/// least one is more than punctuation.
+fn has_word_anchor<'a>(mut matched: impl Iterator<Item = &'a AlignedToken>) -> bool {
+    matched.any(|t| t.text.chars().any(char::is_alphanumeric))
 }
 
 fn matches(x: &AlignedToken, y: &AlignedToken, overlap: f64) -> bool {
@@ -402,7 +426,8 @@ pub fn merge_longest_contiguous(
         }
     }
 
-    if best.len() >= enough_pairs {
+    // A run of punctuation alone is not a match (see the LCS merge).
+    if best.len() >= enough_pairs && has_word_anchor(best.iter().map(|&(k, _)| oa[k])) {
         // Every reference caller has enough_pairs >= 1 here, so `best` is non-empty.
         let a_start = a.len() - oa.len();
         let idx_a: Vec<usize> = best.iter().map(|p| a_start + p.0).collect();
@@ -462,10 +487,7 @@ pub fn merge_longest_common_subsequence(
     // windows spell the same speech differently ("femton" against "15"), the
     // commas still match, and stitching on them puts words out of order and
     // repeats them (SAGA-608). With no word piece in common, cut at the middle.
-    let anchored = pairs
-        .iter()
-        .any(|&(i, _)| oa[i].text.chars().any(char::is_alphanumeric));
-    if !anchored {
+    if !has_word_anchor(pairs.iter().map(|&(i, _)| oa[i])) {
         return word_cutoff_merge(a, b);
     }
     let a_start = a.len() - oa.len();
