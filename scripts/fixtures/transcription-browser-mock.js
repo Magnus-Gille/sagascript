@@ -99,7 +99,7 @@ function reprocessingResult(task) {
     },
   };
 }
-// Recorder (SAGA-564): the Record window opens at /?window=record. window.qa.recordingSessionChanged(...)
+// Recorder (SAGA-564): the Record tab opens at /?tab=record. window.qa.recordingSessionChanged(...)
 // emits recording-session-changed; window.qa.recorder holds the fixture state.
 const recorderSettings = { recording_quality: "lossless", recording_source: "mic", recording_directory: "", recording_channel_pair: [1, 2],
   recording_folder_confirmed: true, recording_consent_acknowledged: true };

@@ -224,7 +224,7 @@ pub(crate) fn ensure_transcribable(
 /// Hand a saved recording to the file transcription: its microphone track,
 /// 16 kHz mono through `decode_tracks`, with the model, the progress events
 /// (`plain-transcription-progress`)
-/// and the errors of a file run. The text is returned for the Record window; it
+/// and the errors of a file run. The text is returned for the Record tab; it
 /// is not pasted anywhere and is not held as an unsaved result for the updater.
 #[tauri::command]
 pub async fn transcribe_recording(

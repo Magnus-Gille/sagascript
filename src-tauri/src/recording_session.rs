@@ -1121,7 +1121,7 @@ pub fn recover_pending(root: &Path, skip: Option<&str>) -> Result<Vec<RecoveryNo
 /// The recovery at app start: recover the interrupted recordings of `root`
 /// (the configured recordings folder) and describe what was done. A folder that
 /// does not exist is nothing to recover and is not created. A failure is
-/// logged (no path) and gives no notes: the Record window's own recovery
+/// logged (no path) and gives no notes: the Record tab's own recovery
 /// reports it when the user asks. Blocking.
 pub fn recover_at_startup(root: &Path) -> Vec<RecoveryNote> {
     match recover_pending(root, None) {

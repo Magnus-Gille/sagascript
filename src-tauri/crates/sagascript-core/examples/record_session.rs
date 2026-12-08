@@ -14,7 +14,7 @@
 //!
 //! A terminal gets its own microphone permission; the permission prompt of the
 //! app itself is checked with `cargo tauri build --debug` once phase 1c has a
-//! Record window.
+//! Record tab.
 use std::time::{Duration, Instant};
 
 use sagascript_core::recording::capture::{CaptureSource, MicConfig, MicSource};

@@ -2,11 +2,11 @@
 import { expect, test } from "vitest";
 import { SETTINGS_TABS } from "./tabs";
 
-test("the tabs are Dictate, Transcribe and Settings, in that order, with unique ids", () => {
+test("the tabs are Dictate, Transcribe, Record and Settings, in that order, with unique ids", () => {
   const ids = SETTINGS_TABS.map((tab) => tab.id);
-  expect(ids).toEqual(["dictate", "transcribe", "settings"]);
+  expect(ids).toEqual(["dictate", "transcribe", "record", "settings"]);
   expect(new Set(ids).size).toBe(ids.length);
-  expect(SETTINGS_TABS.map((tab) => tab.label)).toEqual(["Dictate", "Transcribe", "Settings"]);
+  expect(SETTINGS_TABS.map((tab) => tab.label)).toEqual(["Dictate", "Transcribe", "Record", "Settings"]);
 });
 
 test("only Dictate is created when its tab opens; the others stay mounted", () => {

@@ -1,4 +1,4 @@
-// SAGA-564: the Record window in Chromium against the mocked IPC (fixture data,
+// SAGA-564: the Record tab in Chromium against the mocked IPC (fixture data,
 // no microphone, no installed app): start/stop, the recording indicator, the
 // notices, the failed-session error box, the recent list and the recovery note.
 // Screenshots of each state go to QA_OUTPUT_DIR (default: the temp dir).
@@ -49,7 +49,7 @@ try {
     url = `http://127.0.0.1:${address.port}/`;
   }
   const recordUrl = new URL(url);
-  recordUrl.search = "?window=record";
+  recordUrl.search = "?tab=record";
 
   browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 560, height: 900 } });

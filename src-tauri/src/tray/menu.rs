@@ -16,7 +16,7 @@ pub(super) enum MenuAction {
         tab: Option<&'static str>,
         site: &'static str,
     },
-    /// Open (or focus) the Record window.
+    /// Open the main window on the Record tab.
     Record,
     CheckForUpdates,
 }

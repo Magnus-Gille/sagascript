@@ -4,6 +4,7 @@
 // entry here.
 import type { Component } from "svelte";
 import DictateTab from "./DictateTab.svelte";
+import RecordTab from "./RecordTab.svelte";
 import SettingsTab from "./SettingsTab.svelte";
 import TranscribeTab from "./TranscribeTab.svelte";
 import type { SettingsWindow } from "./settingsWindow.svelte";
@@ -33,5 +34,6 @@ export interface SettingsTabDefinition {
 export const SETTINGS_TABS: readonly SettingsTabDefinition[] = [
   { id: "dictate", label: "Dictate", panel: DictateTab },
   { id: "transcribe", label: "Transcribe", panel: TranscribeTab, keepMounted: true },
+  { id: "record", label: "Record", panel: RecordTab, keepMounted: true },
   { id: "settings", label: "Settings", panel: SettingsTab, keepMounted: true },
 ];

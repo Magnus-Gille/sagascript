@@ -33,7 +33,7 @@ Tick each line per OS (macOS / Windows); note the build identity (tray menu) nex
 
 ## Playback
 
-- [ ] FLAC playback and seeking of the mic track in the Record window on macOS (WKWebView) and on
+- [ ] FLAC playback and seeking of the mic track in the Record tab on macOS (WKWebView) and on
       Windows (WebView2), with the fallback in place (`RECORDING_PLAYBACK_FALLBACK = true` in
       `src/lib/record-playback.ts`).
 - [ ] If playback and seeking work through a `meeting-audio:`-style protocol: flip
@@ -102,8 +102,8 @@ Tick each line per OS (macOS / Windows); note the build identity (tray menu) nex
       refuses to start while dictating.
 - [ ] First use: the folder confirmation and the consent reminder ("ask before recording other
       people") appear once each and read correctly; they do not return after being answered.
-- [ ] The Record window opens from the tray ("Record…") at about 460 x 680, reopens to the same
-      window, and fits a small screen.
+- [ ] The tray's "Record…" opens the main window on the Record tab (also when it is already open on
+      another tab), and the tab fits a small screen.
 
 ## Left over from phases 1a and 1b (platform code that could not run here)
 

@@ -22,7 +22,7 @@ use tauri::{
 use tracing::info;
 
 use crate::commands::{lock_controller, SharedController};
-use crate::launch::{open_record_window, open_settings_window};
+use crate::launch::open_settings_window;
 use crate::updater::{
     handle_check_for_updates_menu_action, register_update_menu_items, UPDATE_CHECK_ACTION,
 };
@@ -164,7 +164,9 @@ pub(crate) fn create_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Er
                 app.exit(0);
             }
             Some(MenuAction::Settings { tab, site }) => open_settings_window(app, tab, site),
-            Some(MenuAction::Record) => open_record_window(app, "tray_menu_record"),
+            Some(MenuAction::Record) => {
+                open_settings_window(app, Some("record"), "tray_menu_record")
+            }
             Some(MenuAction::CheckForUpdates) => handle_check_for_updates_menu_action(app),
             None => {}
         })
