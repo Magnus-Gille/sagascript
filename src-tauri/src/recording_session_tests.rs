@@ -948,8 +948,8 @@ fn a_trash_that_cannot_move_open_files_gets_the_folder_unlocked() {
 fn windows_renames_a_recording_folder_only_after_its_lock_is_dropped() {
     let root = TempDir::new();
     make_recording(root.path(), "one");
-    let held = sagascript_core::recording::lock_recording_for_removal(root.path(), "one")
-        .expect("lock");
+    let held =
+        sagascript_core::recording::lock_recording_for_removal(root.path(), "one").expect("lock");
     let from = root.path().join("one");
     let to = root.path().join("two");
     assert!(std::fs::rename(&from, &to).is_err(), "open lock blocks it");
