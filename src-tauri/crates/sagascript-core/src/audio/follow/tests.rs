@@ -29,6 +29,9 @@ struct Fake {
     /// `Some((rate, samples))` opens, `None` fails.
     script: VecDeque<Option<(u32, usize)>>,
     healths: Vec<Arc<StreamHealth>>,
+    /// The room each successful open was given.
+    rooms: Vec<Duration>,
+    max: Duration,
 }
 
 impl Fake {
@@ -38,17 +41,20 @@ impl Fake {
             default: Arc::new(Mutex::new(1)),
             script: script.iter().copied().collect(),
             healths: Vec::new(),
+            rooms: Vec::new(),
+            max: Duration::from_secs(900),
         }
     }
 }
 
 impl Input for Fake {
-    fn open(&mut self) -> Result<Opened, DictationError> {
+    fn open(&mut self, room: Duration) -> Result<Opened, DictationError> {
         let (rate, samples) = self
             .script
             .pop_front()
             .flatten()
             .ok_or_else(|| DictationError::AudioCaptureError("no input".into()))?;
+        self.rooms.push(room);
         self.buffer.lock().unwrap().extend(vec![0.0; samples]);
         let health = Arc::new(StreamHealth::new());
         self.healths.push(Arc::clone(&health));
@@ -82,8 +88,8 @@ fn run(
     let latest = Arc::new(Mutex::new(None));
     struct Seen<'a>(&'a mut Fake, Arc<Mutex<Option<Arc<StreamHealth>>>>);
     impl Input for Seen<'_> {
-        fn open(&mut self) -> Result<Opened, DictationError> {
-            let opened = self.0.open()?;
+        fn open(&mut self, room: Duration) -> Result<Opened, DictationError> {
+            let opened = self.0.open(room)?;
             *self.1.lock().unwrap() = Some(Arc::clone(&opened.health));
             Ok(opened)
         }
@@ -92,11 +98,13 @@ fn run(
         }
     }
     let mut step = 0;
+    let max = fake.max;
     let result = record(
         &mut Seen(fake, Arc::clone(&latest)),
         &buffer,
         &closed,
         Duration::ZERO,
+        max,
         || {},
         || {
             let health = latest.lock().unwrap().clone();
@@ -154,6 +162,23 @@ fn audio_is_kept_when_no_other_input_can_be_opened() {
     });
     result.unwrap();
     assert_eq!(shape(&segments), [(24_000, 100)]);
+}
+
+#[test]
+fn all_streams_share_one_length_limit() {
+    let mut fake = Fake::new(&[
+        Some((24_000, 24_000)),
+        Some((48_000, 48_000)),
+        Some((48_000, 1)),
+    ]);
+    fake.max = Duration::from_secs(2);
+    let (result, segments) = run(&mut fake, 12, |step, default, _| {
+        *default.lock().unwrap() = 1 + (step / 4) as u64;
+    });
+    result.unwrap();
+    // The second stream got what the first left; nothing is left for a third.
+    assert_eq!(fake.rooms, [Duration::from_secs(2), Duration::from_secs(1)]);
+    assert_eq!(shape(&segments), [(24_000, 24_000), (48_000, 48_000)]);
 }
 
 #[test]

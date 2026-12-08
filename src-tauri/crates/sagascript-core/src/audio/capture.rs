@@ -310,6 +310,7 @@ fn run_capture(
         &buffer,
         &segments,
         follow::INPUT_POLL,
+        Duration::from_secs(MAX_BUFFER_SECONDS as u64),
         || {
             let stream_play_return_ms = elapsed_ms(capture_requested_at);
             stream_play_return_ms_out.store(stream_play_return_ms, Ordering::SeqCst);
@@ -347,7 +348,7 @@ struct CpalInput<'a> {
 }
 
 impl follow::Input for CpalInput<'_> {
-    fn open(&mut self) -> Result<follow::Opened, DictationError> {
+    fn open(&mut self, room: Duration) -> Result<follow::Opened, DictationError> {
         let (device, choice) = super::devices::resolve_input_device(self.input_device);
         if let super::devices::InputChoice::FallbackToDefault { .. } = choice {
             warn!("Configured input device is not connected; using the system default input");
@@ -370,6 +371,7 @@ impl follow::Input for CpalInput<'_> {
 
         let device_sample_rate = config.sample_rate.0;
         let device_channels = config.channels;
+        let max_samples = (f64::from(device_sample_rate) * room.as_secs_f64()) as usize;
 
         // Publish the rate so stop_capture can report it.
         let _ = self.device_sample_rate_out.compare_exchange(
@@ -405,7 +407,7 @@ impl follow::Input for CpalInput<'_> {
                 &config,
                 move |data: &[f32], _: &cpal::InputCallbackInfo| {
                     heard();
-                    process_samples(data, device_channels, device_sample_rate, &buffer);
+                    process_samples(data, device_channels, max_samples, &buffer);
                 },
                 err_fn,
                 None,
@@ -414,7 +416,7 @@ impl follow::Input for CpalInput<'_> {
                 &config,
                 move |data: &[i16], _: &cpal::InputCallbackInfo| {
                     heard();
-                    process_samples_i16(data, device_channels, device_sample_rate, &buffer);
+                    process_samples_i16(data, device_channels, max_samples, &buffer);
                 },
                 err_fn,
                 None,
@@ -486,11 +488,10 @@ fn publish_first_callback_ms(output: &AtomicU64, elapsed_ms: u64) {
     );
 }
 
-fn process_samples(data: &[f32], channels: u16, device_rate: u32, buffer: &Arc<Mutex<Vec<f32>>>) {
+fn process_samples(data: &[f32], channels: u16, max_samples: usize, buffer: &Arc<Mutex<Vec<f32>>>) {
     // Realtime-safe hot path: downmix to mono and append raw device-rate samples
     // with a length cap. No resampling and no per-callback allocation here —
     // resampling to 16 kHz happens once on stop (see stop_capture).
-    let max_samples = (device_rate as usize).saturating_mul(MAX_BUFFER_SECONDS);
     let channels = channels.max(1) as usize;
 
     let mut buf = lock_or_recover(buffer, BUFFER_LOCK);
@@ -518,10 +519,9 @@ fn process_samples(data: &[f32], channels: u16, device_rate: u32, buffer: &Arc<M
 fn process_samples_i16(
     data: &[i16],
     channels: u16,
-    device_rate: u32,
+    max_samples: usize,
     buffer: &Arc<Mutex<Vec<f32>>>,
 ) {
-    let max_samples = (device_rate as usize).saturating_mul(MAX_BUFFER_SECONDS);
     let channels = channels.max(1) as usize;
 
     let mut buf = lock_or_recover(buffer, BUFFER_LOCK);
@@ -624,16 +624,16 @@ mod tests {
     #[test]
     fn cap_enforced_f32() {
         let b = buf();
-        let cap = MAX_BUFFER_SECONDS; // rate = 1 → cap = MAX_BUFFER_SECONDS samples
-        process_samples(&vec![0.0f32; cap + 100], 1, 1, &b);
+        let cap = 1_000;
+        process_samples(&vec![0.0f32; cap + 100], 1, cap, &b);
         assert_eq!(b.lock().unwrap().len(), cap);
     }
 
     #[test]
     fn cap_enforced_i16() {
         let b = buf();
-        let cap = MAX_BUFFER_SECONDS;
-        process_samples_i16(&vec![0i16; cap + 100], 1, 1, &b);
+        let cap = 1_000;
+        process_samples_i16(&vec![0i16; cap + 100], 1, cap, &b);
         assert_eq!(b.lock().unwrap().len(), cap);
     }
 

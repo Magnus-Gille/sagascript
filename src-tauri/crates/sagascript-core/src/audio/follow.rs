@@ -101,7 +101,8 @@ pub(crate) struct Opened {
 
 /// Where the capture thread gets its streams from.
 pub(crate) trait Input {
-    fn open(&mut self) -> Result<Opened, DictationError>;
+    /// The stream must keep no more than `room` of audio.
+    fn open(&mut self, room: Duration) -> Result<Opened, DictationError>;
     /// The rate of the input that would be opened now.
     fn current_rate(&mut self) -> Option<u32>;
 }
@@ -166,18 +167,30 @@ fn close(
     }
 }
 
+/// How much audio the closed segments hold.
+fn recorded(closed: &Mutex<Vec<Segment>>) -> Duration {
+    let seconds = lock_or_recover(closed, SAMPLES_LOCK)
+        .iter()
+        .filter(|segment| segment.rate > 0)
+        .map(|segment| segment.samples.len() as f64 / f64::from(segment.rate))
+        .sum();
+    Duration::from_secs_f64(seconds)
+}
+
 /// Records from `input` until `stopped` says so, reopening it when it changes
 /// or fails. `started` is called once the first stream plays. An error is
-/// returned only when there is no audio to give back.
+/// returned only when there is no audio to give back. All streams together
+/// keep at most `max` of audio.
 pub(crate) fn record(
     input: &mut dyn Input,
     buffer: &Mutex<Vec<f32>>,
     closed: &Mutex<Vec<Segment>>,
     poll: Duration,
+    max: Duration,
     started: impl FnOnce(),
     mut stopped: impl FnMut() -> bool,
 ) -> Result<(), DictationError> {
-    let mut current = Some(input.open()?);
+    let mut current = Some(input.open(max)?);
     started();
     let mut failure = None;
     let mut reopens = 0;
@@ -216,7 +229,11 @@ pub(crate) fn record(
             if stopped() {
                 break;
             }
-            match input.open() {
+            let room = max.saturating_sub(recorded(closed));
+            if room.is_zero() {
+                continue;
+            }
+            match input.open(room) {
                 Ok(opened) => {
                     reopens += 1;
                     failed_opens = 0;
