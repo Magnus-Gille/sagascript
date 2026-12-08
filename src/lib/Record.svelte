@@ -173,8 +173,15 @@
       ]);
     };
     void initial();
+    // The window is only hidden when closed, and a recording can change under it
+    // (restored from the Recycle Bin, removed in Explorer): list again on focus.
+    const onFocus = () => {
+      if (!isSessionActive(recorder.phase)) void refreshRecordings();
+    };
+    window.addEventListener("focus", onFocus);
     return () => {
       disposed = true;
+      window.removeEventListener("focus", onFocus);
     };
   });
 

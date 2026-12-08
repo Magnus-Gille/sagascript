@@ -173,6 +173,18 @@ describe("recording", () => {
   });
 });
 
+describe("the list", () => {
+  test("is read again when the window gets focus (a recording restored from the bin shows up)", async () => {
+    const backend = recorderBackend();
+    await renderRecord(backend);
+    const before = backend.callsTo("list_recordings").length;
+
+    window.dispatchEvent(new Event("focus"));
+
+    await waitFor(() => expect(backend.callsTo("list_recordings").length).toBe(before + 1));
+  });
+});
+
 describe("failures", () => {
   test.each([
     ["recording_permission_denied", "Sagascript is not allowed to use the microphone."],
