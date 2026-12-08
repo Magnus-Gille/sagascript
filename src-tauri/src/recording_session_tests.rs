@@ -904,6 +904,72 @@ fn the_lock_is_held_for_the_whole_move_and_released_after_it() {
     .expect("released after the move");
 }
 
+/// A trash that, like the Windows shell, cannot move a folder with an open
+/// file in it: it refuses when the recording lock is still held.
+#[derive(Default)]
+struct OpenFileIntolerantTrash {
+    moved: Mutex<Vec<String>>,
+}
+
+impl RecordingTrash for OpenFileIntolerantTrash {
+    fn needs_folder_unlocked(&self) -> bool {
+        true
+    }
+
+    fn move_to_trash(&self, folder: &Path) -> Result<(), CommandError> {
+        let root = folder.parent().expect("root");
+        let name = folder.file_name().expect("name").to_string_lossy();
+        // `Locked` means our own lock handle is still open inside the folder.
+        if sagascript_core::recording::lock_recording_for_removal(root, &name).is_err() {
+            return Err(CommandError::Unavailable(
+                "an open file blocks the move".into(),
+            ));
+        }
+        self.moved.lock().expect("lock").push(name.into_owned());
+        Ok(())
+    }
+}
+
+#[test]
+fn a_trash_that_cannot_move_open_files_gets_the_folder_unlocked() {
+    // Regression for SAGA-600: the Windows shell could not move the folder
+    // while the app's own `recording.lock` handle was open in it.
+    let root = TempDir::new();
+    make_recording(root.path(), "one");
+    let trash = OpenFileIntolerantTrash::default();
+    delete_recording_in(root.path(), "one", None, &trash).expect("moved");
+    assert_eq!(*trash.moved.lock().expect("lock"), ["one"]);
+}
+
+/// The premise of SAGA-600, on the OS that has it: Windows refuses to rename a
+/// folder while the removal lock's handle is open in it, and allows it after.
+#[cfg(windows)]
+#[test]
+fn windows_renames_a_recording_folder_only_after_its_lock_is_dropped() {
+    let root = TempDir::new();
+    make_recording(root.path(), "one");
+    let held =
+        sagascript_core::recording::lock_recording_for_removal(root.path(), "one").expect("lock");
+    let from = root.path().join("one");
+    let to = root.path().join("two");
+    assert!(std::fs::rename(&from, &to).is_err(), "open lock blocks it");
+    drop(held);
+    std::fs::rename(&from, &to).expect("renames once the lock is dropped");
+}
+
+#[test]
+fn a_recording_another_process_holds_is_not_trashed_when_unlocking_for_the_move() {
+    let root = TempDir::new();
+    make_recording(root.path(), "one");
+    let held = sagascript_core::recording::lock_recording_for_removal(root.path(), "one")
+        .expect("the other writer's lock");
+    let trash = OpenFileIntolerantTrash::default();
+    let error = delete_recording_in(root.path(), "one", None, &trash).expect_err("locked");
+    assert_eq!(error.code(), "recording_locked");
+    assert!(trash.moved.lock().expect("lock").is_empty());
+    drop(held);
+}
+
 #[tokio::test]
 async fn the_recording_being_made_is_not_deleted() {
     let h = Harness::new();

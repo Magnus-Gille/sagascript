@@ -1094,8 +1094,20 @@ pub fn delete_recording_in(
     // second app instance may be writing the recording. It is held for the
     // whole move, which keeps recovery and a second remover out, and any
     // failure to establish ownership refuses the move.
-    let _removal = lock_recording_for_removal(root, folder_name)?;
-    trash.move_to_trash(&folder)
+    //
+    // Windows cannot rename a folder that has an open file in it, so there the
+    // lock is let go once ownership is established, just before the move
+    // (SAGA-600). What it protected still holds: a writer or recovery that
+    // takes the lock afterwards has an open file in the folder, which makes
+    // the shell refuse the move; the recording stays where it is.
+    let removal = lock_recording_for_removal(root, folder_name)?;
+    if trash.needs_folder_unlocked() {
+        drop(removal);
+        return trash.move_to_trash(&folder);
+    }
+    let result = trash.move_to_trash(&folder);
+    drop(removal);
+    result
 }
 
 /// Recover every interrupted recording in `root` and describe what was done

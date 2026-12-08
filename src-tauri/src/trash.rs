@@ -26,6 +26,14 @@ use crate::command_error::CommandError;
 pub trait RecordingTrash: Send + Sync {
     /// Move `folder` (already checked by [`recording_folder`]) to the trash.
     fn move_to_trash(&self, folder: &Path) -> Result<(), CommandError>;
+
+    /// Whether an open file inside the folder makes the move fail, so the
+    /// caller must close its `recording.lock` handle first. Windows refuses to
+    /// rename a folder that has an open file in it (`Access denied`, SAGA-600);
+    /// the macOS Trash does not mind.
+    fn needs_folder_unlocked(&self) -> bool {
+        false
+    }
 }
 
 /// The operating system's trash: [`move_to_trash`].
@@ -34,6 +42,10 @@ pub struct SystemTrash;
 impl RecordingTrash for SystemTrash {
     fn move_to_trash(&self, folder: &Path) -> Result<(), CommandError> {
         move_to_trash(folder)
+    }
+
+    fn needs_folder_unlocked(&self) -> bool {
+        cfg!(windows)
     }
 }
 
@@ -412,7 +424,7 @@ mod platform {
         match recycle(plain) {
             Ok(false) => Ok(()),
             Ok(true) => Err(CommandError::Unavailable(
-                "The recording was not moved: Windows could not send it to the Recycle Bin.".into(),
+                "The recording was not moved: Windows could not send it to the Recycle Bin. A file of it may be open in another program (a player or an export); close that and try again.".into(),
             )),
             Err(error) => Err(CommandError::Io(
                 "Could not move the recording to the Recycle Bin.".into(),
