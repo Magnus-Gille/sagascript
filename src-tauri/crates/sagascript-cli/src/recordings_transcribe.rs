@@ -5,7 +5,7 @@
 //! `sagascript_core::recording::by_source`.
 
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use clap::Args;
 use indicatif::{ProgressBar, ProgressStyle};
@@ -20,6 +20,7 @@ use sagascript_core::recording::{
     RecordingError, Source, SourceSegment, TimedWord, Turn,
 };
 use sagascript_core::settings::Settings;
+use sagascript_core::transcription::pianissimo_backend::PianissimoBackend;
 use sagascript_core::transcription::{TranscribeOptions, TranscribeRequest, WhisperBackend};
 
 use crate::output::{errln, outln, Out};
@@ -29,6 +30,9 @@ use crate::transcribe::model_id_string;
 
 /// The longest track decoded: a day of 16 kHz samples. A manifest that places
 /// audio beyond it is corrupt, and must not allocate for it.
+/// A Whisper segment whose own no-speech estimate is above this is dropped.
+const MAX_NO_SPEECH_PROB: f32 = 0.8;
+
 const MAX_TRACK_SAMPLES: u64 = 24 * 3600 * 16_000;
 
 /// Flags of `recordings transcribe`.
@@ -116,6 +120,7 @@ pub(crate) fn run(
     stored: &Settings,
     out: &Out,
 ) -> Result<(), DictationError> {
+    crate::cancel::install();
     let (folder, manifest) = read_recording(root, name)?;
     let roles = transcribable_roles(&manifest);
     if roles.is_empty() {
@@ -145,9 +150,10 @@ pub(crate) fn run(
     let mut mic: Vec<SourceSegment> = Vec::new();
     let mut system: Vec<SourceSegment> = Vec::new();
     for (role, source) in &roles {
+        crate::cancel::check()?;
         errln!(out, "Reading the {role} track...");
         let samples = track_samples(&folder, role)?;
-        let segments = if has_signal(&samples) {
+        let segments = if has_signal(&samples)? {
             engine.segments(&samples, role, out)?
         } else {
             errln!(out, "The {role} track is silent; skipped.");
@@ -220,8 +226,9 @@ pub(crate) fn run(
 
 /// Whether `samples` hold any sound at all; a silent track would only make
 /// the engine invent text.
-fn has_signal(samples: &[f32]) -> bool {
-    sagascript_core::audio::has_audio_signal(samples).unwrap_or(false)
+fn has_signal(samples: &[f32]) -> Result<bool, DictationError> {
+    sagascript_core::audio::has_audio_signal(samples)
+        .map_err(|reason| RecordingError::CorruptTrack { reason }.into())
 }
 
 /// The samples of the `role` track on the recording's timeline: 16 kHz mono,
@@ -258,13 +265,15 @@ fn place(samples: &mut Vec<f32>, start: u64, chunk: &[f32]) -> Result<(), Dictat
 /// The engine the run chose, loaded once for both tracks.
 enum Engine {
     Whisper {
-        backend: WhisperBackend,
+        backend: Arc<WhisperBackend>,
+        _abort: crate::cancel::AborterGuard<'static>,
         language: Language,
         options: TranscribeOptions,
         model_id: &'static str,
     },
     Pianissimo {
-        backend: sagascript_core::transcription::pianissimo_backend::PianissimoBackend,
+        backend: Arc<PianissimoBackend>,
+        _abort: crate::cancel::AborterGuard<'static>,
         model_id: &'static str,
     },
 }
@@ -279,10 +288,15 @@ impl Engine {
         match model {
             RecordModel::Whisper(model) => {
                 errln!(out, "Loading model: {}...", model.display_name());
-                let backend = WhisperBackend::new();
+                let backend = Arc::new(WhisperBackend::new());
                 backend.load_model(model)?;
+                let abort = {
+                    let backend = backend.clone();
+                    crate::cancel::register(move || backend.request_cancel())
+                };
                 Ok(Self::Whisper {
                     backend,
+                    _abort: abort,
                     language,
                     options: TranscribeOptions {
                         prompt: glossary.decoder_prompt(),
@@ -293,15 +307,18 @@ impl Engine {
             }
             RecordModel::Pianissimo(model) => {
                 errln!(out, "Loading model: Pianissimo...");
-                let never = AtomicBool::new(false);
-                let backend =
-                    sagascript_core::transcription::pianissimo_backend::PianissimoBackend::start_with_cancel(
-                        &never,
-                        &sagascript_core::machine::load(),
-                        model,
-                    )?;
+                let backend = Arc::new(PianissimoBackend::start_with_cancel(
+                    crate::cancel::GLOBAL.flag(),
+                    &sagascript_core::machine::load(),
+                    model,
+                )?);
+                let abort = {
+                    let backend = backend.clone();
+                    crate::cancel::register(move || backend.request_abort())
+                };
                 Ok(Self::Pianissimo {
                     backend,
+                    _abort: abort,
                     model_id: pianissimo_id(model),
                 })
             }
@@ -349,6 +366,8 @@ impl Engine {
                 backend.transcribe_segments(request).map(|segments| {
                     segments
                         .into_iter()
+                        // Whisper invents text over silence; its own estimate says so.
+                        .filter(|segment| segment.no_speech_prob <= MAX_NO_SPEECH_PROB)
                         .map(|segment| SourceSegment {
                             start: segment.start,
                             end: segment.end,
@@ -358,7 +377,6 @@ impl Engine {
                 })
             }
             Self::Pianissimo { backend, .. } => {
-                let never = AtomicBool::new(false);
                 backend
                     .transcribe_with_cancel(
                         samples,
@@ -367,9 +385,9 @@ impl Engine {
                                 crate::set_transcription_progress(pb, i32::from(pct));
                             }
                         },
-                        &never,
+                        crate::cancel::GLOBAL.flag(),
                     )
-                    .map(|result| {
+                    .and_then(|result| {
                         let words: Vec<TimedWord> = result
                             .words
                             .iter()
@@ -380,14 +398,12 @@ impl Engine {
                             })
                             .collect();
                         if words.is_empty() && !result.text.trim().is_empty() {
-                            vec![SourceSegment {
-                                start: 0.0,
-                                end: seconds,
-                                text: result.text,
-                            }]
-                        } else {
-                            segments_from_words(&words)
+                            // Without word times the turns cannot be ordered.
+                            return Err(DictationError::TranscriptionFailed(
+                                "Pianissimo returned no word times for this track; use a Whisper model with --model".into(),
+                            ));
                         }
+                        Ok(segments_from_words(&words))
                     })
             }
         };
@@ -439,8 +455,9 @@ mod tests {
 
     #[test]
     fn silence_is_not_transcribed() {
-        assert!(!has_signal(&[]));
-        assert!(!has_signal(&[0.0; 16_000]));
-        assert!(has_signal(&[0.0, 0.2, -0.3]));
+        assert!(!has_signal(&[]).unwrap());
+        assert!(!has_signal(&[0.0; 16_000]).unwrap());
+        assert!(has_signal(&[0.0, 0.2, -0.3]).unwrap());
+        assert!(has_signal(&[f32::NAN]).is_err());
     }
 }

@@ -16,8 +16,6 @@
 //! its words are in that system segment. A wrong drop deletes the user's own
 //! words, so the rule is conservative and the number of drops is reported.
 
-use std::collections::HashSet;
-
 /// Where a stretch of speech came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -67,12 +65,12 @@ pub struct Merged {
 /// still count as overlapping it: the room's delay plus Whisper's coarse
 /// segment times.
 const ECHO_WINDOW_SECONDS: f64 = 1.0;
-/// The share of a microphone segment's words that must also be in the system
-/// segment for it to be echo.
+/// The share of a microphone segment's words that must be a verbatim, unbroken
+/// run in the system segment for it to be echo.
 const ECHO_WORD_SHARE: f64 = 0.8;
-/// Fewer words than this are never dropped: "yes" at the same moment as a
-/// "yes" from the call is far likelier two people than an echo.
-const ECHO_MIN_WORDS: usize = 3;
+/// Fewer words than this are never dropped: a short reply at the same moment
+/// as the call is far likelier two people talking than an echo.
+const ECHO_MIN_WORDS: usize = 5;
 /// Same-source turns closer than this are joined into one turn.
 const JOIN_GAP_SECONDS: f64 = 1.5;
 
@@ -95,10 +93,26 @@ fn is_echo(mic: &SourceSegment, system: &[SourceSegment]) -> bool {
         return false;
     }
     system.iter().filter(|seg| overlaps(mic, seg)).any(|seg| {
-        let heard: HashSet<String> = words(&seg.text).into_iter().collect();
-        let shared = mic_words.iter().filter(|w| heard.contains(*w)).count();
-        shared as f64 / mic_words.len() as f64 >= ECHO_WORD_SHARE
+        let run = longest_common_run(&mic_words, &words(&seg.text));
+        run as f64 / mic_words.len() as f64 >= ECHO_WORD_SHARE
     })
+}
+
+/// The length of the longest run of consecutive words that `a` and `b` share.
+fn longest_common_run(a: &[String], b: &[String]) -> usize {
+    let mut best = 0;
+    let mut previous = vec![0_usize; b.len() + 1];
+    for word in a {
+        let mut current = vec![0_usize; b.len() + 1];
+        for (j, other) in b.iter().enumerate() {
+            if word == other {
+                current[j + 1] = previous[j] + 1;
+                best = best.max(current[j + 1]);
+            }
+        }
+        previous = current;
+    }
+    best
 }
 
 /// One recognised word with its time.
@@ -307,6 +321,20 @@ mod tests {
         let merged = merge_by_source(&mic, &system);
         assert_eq!(merged.turns.len(), 2);
         assert_eq!(merged.echo_dropped, 0);
+    }
+
+    #[test]
+    fn words_scattered_through_a_long_system_segment_are_not_an_echo() {
+        let system = [seg(
+            10.0,
+            40.0,
+            "yes that is what we decided and it is right for the plan we made last week",
+        )];
+        // Every word is in the system segment, but not as a run.
+        let mic = [seg(20.0, 22.0, "yes that is right we decided plan")];
+        let merged = merge_by_source(&mic, &system);
+        assert_eq!(merged.echo_dropped, 0);
+        assert_eq!(merged.turns.len(), 2);
     }
 
     #[test]

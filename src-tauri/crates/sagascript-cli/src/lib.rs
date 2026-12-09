@@ -1333,8 +1333,9 @@ mod tests {
         let help = get_long_help(sub);
         assert!(help.contains("EXAMPLES:"));
         let mut actions = vec!["list", "show", "export", "recover", "delete"];
-        #[cfg(feature = "record")]
-        actions.push("transcribe");
+        if cfg!(feature = "record") {
+            actions.push("transcribe");
+        }
         for action in actions {
             let action_cmd = sub
                 .find_subcommand(action)
