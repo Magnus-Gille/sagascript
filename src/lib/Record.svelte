@@ -68,8 +68,9 @@
   interface Props {
     /** See RECORDING_PLAYBACK_FALLBACK; a prop so a test can exercise both. */
     playbackFallback?: boolean;
+    updatePreparing?: boolean;
   }
-  let { playbackFallback = RECORDING_PLAYBACK_FALLBACK }: Props = $props();
+  let { playbackFallback = RECORDING_PLAYBACK_FALLBACK, updatePreparing = false }: Props = $props();
 
   const QUALITIES: { id: RecordingQuality; label: string }[] = [
     { id: "lossless", label: "Lossless" },
@@ -117,6 +118,7 @@
   let reviewProgress: Subscription | undefined;
   let reviewCancelling = $state(false);
   let meetingReview = $state.raw<{ id: string; name: string; state: MeetingReviewState; launcher: HTMLButtonElement } | null>(null);
+  let reviewPanel = $state<{ checkUpdatePreparation(): void }>();
   let playing = $state<string | null>(null);
   let playbackFailed = $state<Record<string, boolean>>({});
 
@@ -368,8 +370,15 @@
       transcripts[recording.folder_name] = typeof text === "string" ? text : "";
     });
 
+  export function prepareUpdateRecovery(): void {
+    if (reviewRun || (meetingReview && !reviewPanel)) {
+      throw new Error("A recorded meeting review is still opening. Retry the update once it finishes.");
+    }
+    reviewPanel?.checkUpdatePreparation();
+  }
+
   function reviewIt(recording: RecordingSummary, launcher: HTMLButtonElement) {
-    if (reviewRun || meetingReview) return;
+    if (updatePreparing || reviewRun || meetingReview) return;
     return run(recording, "review", async () => {
       statusMessage = "";
       const id = crypto.randomUUID();
@@ -381,7 +390,7 @@
       reviewProgress = progress;
       try {
         await progress.ready.catch(() => undefined);
-        if (reviewProgress !== progress || reviewRun?.id !== id || reviewCancelling) return;
+        if (reviewProgress !== progress || reviewRun?.id !== id || reviewCancelling || updatePreparing) return;
         reviewRun.submitted = true;
         const state = await transcribeRecordingMeeting(recording.folder_name, id);
         if (reviewProgress !== progress) return;
@@ -478,7 +487,7 @@
           type="button"
           class="secondary"
           aria-label="Review meeting: {name}"
-          disabled={Boolean(working || reviewRun || meetingReview)}
+          disabled={updatePreparing || Boolean(working || reviewRun || meetingReview)}
           onclick={(event) => void reviewIt(recording, event.currentTarget)}
         >
           Review meeting
@@ -700,6 +709,8 @@
   {#if meetingReview}
     {#key meetingReview.id}
       <RecordedMeetingReview
+        bind:this={reviewPanel}
+        {updatePreparing}
         id={meetingReview.id}
         name={meetingReview.name}
         initial={meetingReview.state}

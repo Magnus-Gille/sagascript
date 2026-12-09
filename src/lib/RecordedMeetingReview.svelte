@@ -8,13 +8,16 @@
     id: string;
     name: string;
     initial: MeetingReviewState;
+    updatePreparing: boolean;
     onClose: () => void;
   }
 
-  let { id, name, initial, onClose }: Props = $props();
+  let { id, name, initial, updatePreparing, onClose }: Props = $props();
   let current = $state.raw(untrack(() => initial));
-  let savedRevision = $state<string | null>(null);
-  let draftsDirty = $state(false);
+  // The initial machine transcript can be regenerated from the recording.
+  let savedRevision = $state(untrack(() => initial.review.revision));
+  const unsaved = $derived(current.review.revision !== savedRevision);
+  let editor = $state<{ hasPendingReviewChanges(): boolean }>();
   let heading: HTMLHeadingElement;
 
   onMount(() => heading.focus());
@@ -49,9 +52,17 @@
     return saveMeetingReview(current.review, format);
   }
 
+  export function checkUpdatePreparation(): void {
+    if (!editor) throw new Error("A recorded meeting review is still opening. Retry the update once it finishes.");
+    if (unsaved || editor.hasPendingReviewChanges()) {
+      throw new Error("Save or close the recorded meeting review in Record before installing the update.");
+    }
+  }
+
   function close() {
-    const unsaved = current.review.batches.length > 0 && current.review.revision !== savedRevision;
-    if ((unsaved || draftsDirty) && !window.confirm("Close this meeting review and discard its unsaved edits?")) return;
+    if (updatePreparing) return;
+    if ((unsaved || editor?.hasPendingReviewChanges()) && !window.confirm("Close this meeting review and discard its unsaved edits?"))
+      return;
     onClose();
   }
 </script>
@@ -59,9 +70,11 @@
 <section aria-label="Recorded meeting review: {name}">
   <header>
     <h3 bind:this={heading} tabindex="-1">{name}</h3>
-    <button type="button" class="secondary" onclick={close}>Close review</button>
+    <button type="button" class="secondary" disabled={updatePreparing} onclick={close}>Close review</button>
   </header>
   <MeetingReview
+    bind:this={editor}
+    busy={updatePreparing}
     idPrefix={id + "-"}
     review={current.review}
     transcript={current.transcript}
@@ -71,7 +84,6 @@
     onSave={save}
     onExport={exportReview}
     onDetachAudio={detachMeetingAudio}
-    onDraftDirtyChange={(dirty) => (draftsDirty = dirty)}
   />
 </section>
 

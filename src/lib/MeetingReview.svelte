@@ -354,6 +354,10 @@
     );
   });
 
+  export function hasPendingReviewChanges(): boolean {
+    return pendingAction !== null || hasUnsavedDrafts;
+  }
+
   $effect(() => {
     onDraftDirtyChange(hasUnsavedDrafts);
   });

@@ -5,7 +5,7 @@ import { recorderBackend } from "../../test/record";
 import RecordTab from "./RecordTab.svelte";
 import type { SettingsWindow } from "./settingsWindow.svelte";
 
-const win = {} as SettingsWindow;
+const win = { recovery: { preparing: false, recordPanel: () => undefined, setRecordPanel: () => undefined } } as unknown as SettingsWindow;
 
 test("the Record tab shows the recorder while it is the active tab", async () => {
   recorderBackend();

@@ -5,7 +5,7 @@
   import Record from "../Record.svelte";
   import type { SettingsPanelProps } from "./tabs";
 
-  let { active }: SettingsPanelProps = $props();
+  let { active, win }: SettingsPanelProps = $props();
 
   // Created when the tab is first opened (so the window does not query the
   // recorder at startup), then kept so its view survives a tab change.
@@ -23,6 +23,9 @@
 
 <div bind:this={container} hidden={!active}>
   {#if opened}
-    <Record />
+    <Record
+      updatePreparing={win.recovery.preparing}
+      bind:this={() => win.recovery.recordPanel(), (panel) => win.recovery.setRecordPanel(panel)}
+    />
   {/if}
 </div>

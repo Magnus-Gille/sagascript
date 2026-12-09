@@ -56,9 +56,9 @@ export interface FileQueuePort {
   selectedId: string | null;
 }
 
-/** A result panel with work of its own to finish before its recovery entry is final. */
+/** A result panel that checks or completes its work before update preparation can succeed. */
 export interface UpdateRecoveryParticipant {
-  prepareUpdateRecovery(): Promise<void>;
+  prepareUpdateRecovery(): void | Promise<void>;
 }
 
 export interface UpdateRecoveryOptions {
@@ -117,6 +117,7 @@ export class UpdateRecoveryController {
   #liveDictationRevision = 0;
   #observedNativeDictation: string | null = null;
   #nativeEditorOrigin: { text: string; lineage: number } | null = null;
+  #recordPanel: UpdateRecoveryParticipant | undefined;
   readonly #resultPanels: Record<string, UpdateRecoveryParticipant | undefined> = {};
 
   #recoveredFileIds: string[] = [];
@@ -173,6 +174,14 @@ export class UpdateRecoveryController {
 
   setResultPanel(jobId: string, panel: UpdateRecoveryParticipant | null | undefined): void {
     this.#resultPanels[jobId] = panel ?? undefined;
+  }
+
+  recordPanel(): UpdateRecoveryParticipant | undefined {
+    return this.#recordPanel;
+  }
+
+  setRecordPanel(panel: UpdateRecoveryParticipant | null | undefined): void {
+    this.#recordPanel = panel ?? undefined;
   }
 
   /** `update-preparing`: snapshot what is open for the update `nonce` names, then acknowledge it. */
@@ -528,13 +537,14 @@ export class UpdateRecoveryController {
       // Every job's panel has to be registered before it is asked: see `setResultPanel`.
       await this.#settle();
       if (!this.#isActive(nonce)) return;
-      await Promise.all(
-        this.#files.jobs.map(async (job) => {
+      await Promise.all([
+        this.#recordPanel?.prepareUpdateRecovery(),
+        ...this.#files.jobs.map(async (job) => {
           const panel = this.#resultPanels[job.id];
           if (!panel) throw new Error("A transcription result is still opening. Retry the update.");
           await panel.prepareUpdateRecovery();
         }),
-      );
+      ]);
       if (!this.#isActive(nonce)) return;
       // The updater holds the native exclusive lease here. Capture the stable
       // native snapshot before draining any result event that is still in
