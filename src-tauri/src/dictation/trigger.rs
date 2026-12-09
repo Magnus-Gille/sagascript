@@ -34,12 +34,36 @@ fn should_use_safe_fallback(
         && operational_hotkey.matches(&[SAFE_FALLBACK_HOTKEY.to_string()])
 }
 
+/// Record every hotkey press and release in `sagascript.log`: a press the app
+/// never saw leaves no trace, and the console log is invisible in a windowed
+/// Windows build. On a press, Alt is still down, so also keep Windows from
+/// reading its release as a lone Alt tap (see `hotkey::alt_mask`).
+fn log_hotkey_event(shortcut: &str, state: hotkey::BareHotkeyState) {
+    crate::logging::log_global(
+        "info",
+        "Hotkey",
+        crate::logging::log_events::hotkey::EVENT,
+        serde_json::json!({
+            "shortcut": shortcut,
+            "state": match state {
+                hotkey::BareHotkeyState::Pressed => "pressed",
+                hotkey::BareHotkeyState::Released => "released",
+            },
+        }),
+    );
+    if matches!(state, hotkey::BareHotkeyState::Pressed) {
+        hotkey::mask_alt_menu_activation(shortcut);
+    }
+}
+
 pub(crate) fn handle_hotkey_event(
     app: &tauri::AppHandle,
     shortcut: &str,
     state: hotkey::BareHotkeyState,
 ) {
     let ctrl: tauri::State<'_, SharedController> = app.state();
+
+    log_hotkey_event(shortcut, state);
 
     match state {
         hotkey::BareHotkeyState::Pressed => {

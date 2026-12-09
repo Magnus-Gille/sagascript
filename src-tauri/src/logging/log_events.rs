@@ -17,6 +17,10 @@ pub mod transcription {
     pub const PHASE_TIMINGS: &str = "dictation_phase_timings";
 }
 
+pub mod hotkey {
+    pub const EVENT: &str = "hotkey_event";
+}
+
 pub mod session {
     pub const DICTATION_STARTED: &str = "dictation_session_started";
 }

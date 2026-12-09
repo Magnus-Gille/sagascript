@@ -176,6 +176,11 @@ Engine events (category `Engine`): `engine_unloaded` with `reason`
 with the `level` and what was `unloaded`. An unload by the idle timer happens
 inside the engine host and is not logged. Use these to explain a cold load.
 
+Hotkey events (category `Hotkey`): `hotkey_event` with the `shortcut` and a `state`
+(`pressed` or `released`), one per key event the app receives. A press that is
+missing here never reached the app, which tells a lost keystroke from a dictation
+that started and failed.
+
 Focus and paste-target diagnostics (hotkey, overlay, activation steps, allowed
 paste checks, startup events) are logged at debug level. They appear in
 `~/Library/Logs/Sagascript/sagascript.log` only when `RUST_LOG` contains
