@@ -294,11 +294,7 @@ sagascript manpages --dir /usr/local/share/man/man1
 Run `sagascript --help` for the full list of commands.
 
 **Recorder mode.** `sagascript record` with `--quality lossless|compact`, `--dir DIR`,
-`--name TITLE`, `--source mic|system|both` or `--transcribe` keeps the microphone (and, with
-`--source system|both`, the computer's own audio as a separate `system` track, planned for macOS
-14.4+ on Apple Silicon and for Windows; this version has no system-audio backend yet, so `both`
-records the microphone only and `system` is refused)
-as a recording folder (one FLAC
+`--name TITLE`, `--source mic|system|both` or `--transcribe` saves audio to a recording folder (one FLAC
 file per track and a `recording.json` manifest) instead of transcribing in memory;
 the flags cannot be combined with `-o` or `--clipboard`, and `record` and
 `record -o file.wav` work as before. Lossless stores what the device delivers
@@ -319,6 +315,17 @@ every complete frame and moves a torn tail aside instead of deleting it.
 `delete` needs `--yes` and removes the folder for good (the app moves it to the
 Trash). `sagascript permissions status` includes the microphone permission for
 recording.
+System audio captures everything played on the default computer output on macOS 14.4+ with
+Apple Silicon and on Windows. On macOS, allow System Audio Recording in System Settings if
+prompted. On macOS 13–14.3 and other microphone-only platforms, select **Microphone** or import
+a recording exported from the meeting app. On those systems, `both` uses the microphone and
+reports why. Choosing `system` on those platforms returns an error. For a saved recording,
+`sagascript recordings transcribe ID --diarize --json` keeps source, speaker and timestamps
+separate. Choose **Review meeting** in the Record tab to rename speakers, correct text,
+and export the result. In the CLI, `sagascript recordings transcribe ID --diarize --meeting-json`
+creates a document for `sagascript meeting` commands. Both paths use the locally installed
+diarization models.
+
 
 Default CLI diagnostics retain Sagascript warnings and errors while suppressing
 routine native Whisper/GGML chatter, so machine-readable stdout (including

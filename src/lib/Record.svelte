@@ -1,7 +1,12 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { loadPlatform } from "./platform";
+  import { cancelFileTranscription } from "./api";
+  import type { PlainTranscriptionPhase } from "./events";
+  import { subscribeTauriEvent, type Subscription } from "./tauri-events.svelte";
+  import type { MeetingReviewState } from "./meeting-types";
+  import RecordedMeetingReview from "./RecordedMeetingReview.svelte";
   import { useRecorderEvent } from "./record-events";
   import {
     acknowledgeRecordingConsent,
@@ -9,16 +14,20 @@
     deleteRecording,
     getRecordingFolderInfo,
     getRecordingSession,
+    getSystemAudioUnavailable,
     listRecordings,
     readRecorderSettings,
     recoverRecordings,
     revealRecording,
     setRecordingDirectory,
     setRecordingQuality,
+    setRecordingSource,
     startRecordingSession,
     stopRecordingSession,
     transcribeRecording,
+    transcribeRecordingMeeting,
   } from "./record-api";
+  import RecordSourcePicker from "./RecordSourcePicker.svelte";
   import { RECORDING_PLAYBACK_FALLBACK, recordingAudioUrl } from "./record-playback";
   import {
     canStart,
@@ -47,7 +56,14 @@
     type RecorderAction,
     type RecorderError,
   } from "./record-state";
-  import type { RecordingFolderInfo, RecordingQuality, RecordingSessionInfo, RecordingSummary, RecoveryNote } from "./record-types";
+  import type {
+    RecordingFolderInfo,
+    RecordingQuality,
+    RecordSource,
+    RecordingSessionInfo,
+    RecordingSummary,
+    RecoveryNote,
+  } from "./record-types";
 
   interface Props {
     /** See RECORDING_PLAYBACK_FALLBACK; a prop so a test can exercise both. */
@@ -62,6 +78,21 @@
 
   let recorder = $state(initialRecorderState);
   let quality = $state<RecordingQuality>("lossless");
+  let source = $state<RecordSource>("mic");
+  /** Why system audio is off here; null when on, undefined until checked (then it cannot be chosen). */
+  let systemUnavailable = $state<string | null | undefined>(undefined);
+  let sourceSave = 0;
+  // Saves of the source still in flight: Start waits for them, so a recording
+  // always sees the source the picker shows.
+  let sourceSaving = $state(0);
+  /** The saved source is known; until then the picker is off, so a choice cannot be overwritten by the late answer. */
+  let sourceLoaded = $state(false);
+  // Saves run one after another, and a failed one goes back to the source the
+  // settings really hold (the last that was written), not to another pending choice.
+  let sourceQueue: Promise<unknown> = Promise.resolve();
+  let savedSource: RecordSource = "mic";
+  /** Saved as `system` where nothing can be recorded from it: starting would fail, so it is blocked. */
+  const sourceBlocked = $derived((source === "system" && systemUnavailable !== null) || sourceSaving > 0);
   let folder = $state<RecordingFolderInfo | null>(null);
   let recordings = $state<RecordingSummary[]>([]);
   let recovery = $state<RecoveryNote[]>([]);
@@ -73,6 +104,19 @@
   let busy = $state<Record<string, string>>({});
   /** Transcribed text per recording folder; "" when the backend returned none. */
   let transcripts = $state<Record<string, string>>({});
+  const reviewPhaseLabels: Record<PlainTranscriptionPhase, string> = {
+    decoding: "Reading audio",
+    resampling: "Reading audio",
+    loading: "Loading speech model",
+    preparing: "Separating speakers",
+    encoding: "Preparing speech analysis",
+    transcribing: "Transcribing speech",
+    finalizing: "Finishing meeting review",
+  };
+  let reviewRun = $state<{ id: string; name: string; phase: PlainTranscriptionPhase | null; submitted: boolean } | null>(null);
+  let reviewProgress: Subscription | undefined;
+  let reviewCancelling = $state(false);
+  let meetingReview = $state.raw<{ id: string; name: string; state: MeetingReviewState; launcher: HTMLButtonElement } | null>(null);
   let playing = $state<string | null>(null);
   let playbackFailed = $state<Record<string, boolean>>({});
 
@@ -87,7 +131,7 @@
   const shownRecordings = $derived(
     recordings.filter((recording) => recording.folder_name !== (phase === "finished" ? finished?.summary.folder_name : null)),
   );
-  const startError = $derived(recorder.error ? describeRecordingError(recorder.error) : null);
+  const startError = $derived(recorder.error ? describeRecordingError(recorder.error, source) : null);
   const actionErrorText = $derived(actionError ? describeRecordingError(actionError) : null);
   const recoveryNotes = $derived(noteworthyRecoveries(recovery));
   const recoveryTitle = $derived(recoveryHeading(recovery));
@@ -146,6 +190,9 @@
         readRecorderSettings().then(
           (settings) => {
             quality = settings.recording_quality;
+            source = settings.recording_source;
+            savedSource = settings.recording_source;
+            sourceLoaded = true;
             dispatch({
               type: "first-use-loaded",
               folderConfirmed: settings.recording_folder_confirmed,
@@ -153,6 +200,10 @@
             });
           },
           (error) => fail(error),
+        ),
+        getSystemAudioUnavailable().then(
+          (reason) => (systemUnavailable = reason),
+          () => (systemUnavailable = "this computer could not be checked"),
         ),
         refreshFolder(),
         refreshRecordings(),
@@ -181,12 +232,14 @@
     window.addEventListener("focus", onFocus);
     return () => {
       disposed = true;
+      reviewProgress?.dispose();
+      reviewProgress = undefined;
       window.removeEventListener("focus", onFocus);
     };
   });
 
   async function start() {
-    if (!canStart(recorder)) return;
+    if (!canStart(recorder) || sourceBlocked) return;
     actionError = null;
     statusMessage = "";
     transcripts = {};
@@ -224,6 +277,26 @@
     } catch (error) {
       quality = previous;
       fail(error);
+    }
+  }
+
+  async function chooseSource(next: RecordSource) {
+    if (active || !sourceLoaded || next === source) return;
+    const save = ++sourceSave;
+    source = next;
+    actionError = null;
+    sourceSaving += 1;
+    const write = sourceQueue.catch(() => undefined).then(() => setRecordingSource(next));
+    sourceQueue = write;
+    try {
+      await write;
+      savedSource = next;
+    } catch (error) {
+      // A newer choice already replaced this one: its outcome decides.
+      if (save === sourceSave) source = savedSource;
+      fail(error);
+    } finally {
+      sourceSaving -= 1;
     }
   }
 
@@ -295,6 +368,59 @@
       transcripts[recording.folder_name] = typeof text === "string" ? text : "";
     });
 
+  function reviewIt(recording: RecordingSummary, launcher: HTMLButtonElement) {
+    if (reviewRun || meetingReview) return;
+    return run(recording, "review", async () => {
+      statusMessage = "";
+      const id = crypto.randomUUID();
+      const name = nameOf(recording);
+      reviewRun = { id, name, phase: null, submitted: false };
+      const progress = subscribeTauriEvent("plain-transcription-progress", (event) => {
+        if (event.runId === id && reviewRun?.id === id) reviewRun.phase = event.phase;
+      });
+      reviewProgress = progress;
+      try {
+        await progress.ready.catch(() => undefined);
+        if (reviewProgress !== progress || reviewRun?.id !== id || reviewCancelling) return;
+        reviewRun.submitted = true;
+        const state = await transcribeRecordingMeeting(recording.folder_name, id);
+        if (reviewProgress !== progress) return;
+        meetingReview = { id, name, state, launcher };
+        if (reviewCancelling) statusMessage = "The review finished before cancellation took effect.";
+      } catch (error) {
+        if (toRecorderError(error).code !== "cancelled") throw error;
+      } finally {
+        progress.dispose();
+        reviewProgress = undefined;
+        reviewRun = null;
+        reviewCancelling = false;
+      }
+    });
+  }
+
+  async function cancelReview() {
+    if (!reviewRun || reviewCancelling) return;
+    const { id, submitted } = reviewRun;
+    reviewCancelling = true;
+    if (!submitted) return;
+    try {
+      // A stop can be queued before the backend registers the run.
+      await cancelFileTranscription(id);
+    } catch (error) {
+      if (reviewRun?.id === id) {
+        reviewCancelling = false;
+        fail(error);
+      }
+    }
+  }
+
+  async function closeReview() {
+    const launcher = meetingReview?.launcher;
+    meetingReview = null;
+    await tick();
+    launcher?.focus();
+  }
+
   const trashIt = (recording: RecordingSummary) =>
     run(recording, "trash", async () => {
       await deleteRecording(recording.folder_name);
@@ -342,19 +468,24 @@
         type="button"
         class="secondary"
         aria-label="Transcribe {name}"
-        disabled={working === "transcribe"}
+        disabled={Boolean(working) || Boolean(reviewRun)}
         onclick={() => void transcribeIt(recording)}
       >
         {working === "transcribe" ? "Transcribing…" : "Transcribe"}
       </button>
+      {#if recording.playable}
+        <button
+          type="button"
+          class="secondary"
+          aria-label="Review meeting: {name}"
+          disabled={Boolean(working || reviewRun || meetingReview)}
+          onclick={(event) => void reviewIt(recording, event.currentTarget)}
+        >
+          Review meeting
+        </button>
+      {/if}
     {/if}
-    <button
-      type="button"
-      class="danger"
-      aria-label="{trash}: {name}"
-      disabled={working === "trash"}
-      onclick={() => void trashIt(recording)}
-    >
+    <button type="button" class="danger" aria-label="{trash}: {name}" disabled={Boolean(working)} onclick={() => void trashIt(recording)}>
       {trash}
     </button>
   </div>
@@ -401,7 +532,8 @@
     <div class="indicator" role="status" aria-label="Recording state">
       <span class="dot" aria-hidden="true"></span>
       <span class="indicator-text">
-        {#if phase === "starting"}Starting…{:else if phase === "stopping"}Saving the recording…{:else}Recording{/if}
+        {#if phase === "starting"}Starting…{:else if phase === "stopping"}Saving the recording…{:else if live?.captures_system_audio}Recording
+          system audio{:else}Recording{/if}
       </span>
     </div>
   {/if}
@@ -439,7 +571,7 @@
     <button
       type="button"
       class="primary big"
-      disabled={!canStart(recorder)}
+      disabled={!canStart(recorder) || sourceBlocked}
       aria-describedby={step === "done" ? undefined : "first-use"}
       onclick={() => void start()}
     >
@@ -491,6 +623,13 @@
       <button type="button" class="primary" onclick={() => void acknowledgeConsent()}>I understand</button>
     </section>
   {/if}
+
+  <RecordSourcePicker
+    {source}
+    unavailableReason={systemUnavailable}
+    disabled={active || !sourceLoaded}
+    onchoose={(next) => void chooseSource(next)}
+  />
 
   <fieldset class="quality" disabled={active}>
     <legend>Quality</legend>
@@ -546,6 +685,28 @@
   {/if}
 
   <div class="status" role="status" aria-label="Last action" aria-live="polite">{statusMessage}</div>
+
+  {#if reviewRun}
+    <div class="actions">
+      <p role="status">
+        {reviewCancelling
+          ? "Cancelling review…"
+          : `${reviewRun.phase ? reviewPhaseLabels[reviewRun.phase] : "Preparing meeting review"} for ${reviewRun.name}…`}
+      </p>
+      <button type="button" class="secondary" disabled={reviewCancelling} onclick={() => void cancelReview()}> Cancel review </button>
+    </div>
+  {/if}
+
+  {#if meetingReview}
+    {#key meetingReview.id}
+      <RecordedMeetingReview
+        id={meetingReview.id}
+        name={meetingReview.name}
+        initial={meetingReview.state}
+        onClose={() => void closeReview()}
+      />
+    {/key}
+  {/if}
 
   {#if recoveryTitle}
     <section class="recovery" aria-label="Recovered recordings">

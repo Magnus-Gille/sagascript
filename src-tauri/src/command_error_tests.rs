@@ -176,6 +176,7 @@ fn recording_errors() -> Vec<RecordingError> {
         RecordingError::CorruptTrack {
             reason: "not a FLAC file",
         },
+        RecordingError::SystemAudioPermissionDenied,
         RecordingError::SourceUnavailable {
             reason: "no input device",
         },
@@ -213,6 +214,7 @@ fn recording_errors() -> Vec<RecordingError> {
             | RecordingError::TrackFinished
             | RecordingError::CorruptTrack { .. }
             | RecordingError::SourceUnavailable { .. }
+            | RecordingError::SystemAudioPermissionDenied
             | RecordingError::SessionFailed { .. }
             | RecordingError::DeviceChanged { .. }
             | RecordingError::RecoveryNeeded
@@ -298,6 +300,7 @@ fn every_recording_code_has_a_row_in_the_shared_fixture() {
     for code in [
         "recording_permission_denied",
         "recording_source_unavailable",
+        "recording_system_audio_permission_denied",
         "recording_disk_full",
         "recording_device_changed",
         "recording_recovery_needed",

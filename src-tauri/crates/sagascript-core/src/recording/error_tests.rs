@@ -17,6 +17,7 @@ fn every_variant() -> Vec<RecordingError> {
             "write a track",
             &io::Error::from(io::ErrorKind::PermissionDenied),
         ),
+        RecordingError::SystemAudioPermissionDenied,
         RecordingError::NameUnavailable,
         RecordingError::Locked,
         RecordingError::NotRecording,

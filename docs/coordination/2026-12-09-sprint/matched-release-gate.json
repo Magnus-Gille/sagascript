@@ -1,0 +1,97 @@
+{
+  "input_sha256": "f0365ca6cc8ced19130b363b895913903cb3a8c34dc6764aa1cb2c574411f90c",
+  "model_sha256": {
+    "ggml-tiny.bin": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+    "ggml-base.bin": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+    "pyannote-segmentation-3.0.onnx": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+    "wespeaker-resnet34-lm.onnx": "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068"
+  },
+  "runs": {
+    "release-1.24.2": {
+      "sha256": "2bf413eb6695186d349bd5992be4360cfc7858a356644c34f898a33eeed9bd6d",
+      "speaker_count": 2,
+      "segment_count": 14,
+      "duration_seconds": 58.86375,
+      "wall_seconds": 1.881640834006248,
+      "observed_peak_physical_footprint": 1296222104,
+      "segments_speakers_sha256": "77b28430f3f5c6f17ec28d5d7304692b9d1fbafce45ee108e6cf50a15ac26239",
+      "passes_gate": true
+    },
+    "release-1.28.0": {
+      "sha256": "a7433cb30c631af6f532bedbee4511f275d74bacca3e58da247f0613f3409be4",
+      "speaker_count": 2,
+      "segment_count": 14,
+      "duration_seconds": 58.86375,
+      "wall_seconds": 1.2455388750095153,
+      "observed_peak_physical_footprint": 763446760,
+      "segments_speakers_sha256": "77b28430f3f5c6f17ec28d5d7304692b9d1fbafce45ee108e6cf50a15ac26239",
+      "passes_gate": true
+    },
+    "sprint-debug-1.28.0": {
+      "sha256": "e505fb274f0e2021abacae3109159da7ad47de62f2baee207a45614f5fdecae2",
+      "speaker_count": 2,
+      "segment_count": 14,
+      "duration_seconds": 58.86375,
+      "wall_seconds": 2.1884175000013784,
+      "observed_peak_physical_footprint": 761611752,
+      "segments_speakers_sha256": "77b28430f3f5c6f17ec28d5d7304692b9d1fbafce45ee108e6cf50a15ac26239",
+      "passes_gate": true
+    }
+  },
+  "quality": {
+    "release-1.24.2": {
+      "acoustic_activity_sha256": "7cbc48384cca04e84d9e74516b4d1a7d973e387510c0e9f65fa4c6895102c46f",
+      "measurements": [
+        {
+          "collar_seconds": 0.0,
+          "der": 0.20725954280785,
+          "confusion": 0.04740403277981468,
+          "jer": 0.2238372608622568
+        },
+        {
+          "collar_seconds": 0.25,
+          "der": 0.06742575671045127,
+          "confusion": 0.026556253569388916,
+          "jer": 0.2238372608622568
+        }
+      ]
+    },
+    "release-1.28.0": {
+      "acoustic_activity_sha256": "7cbc48384cca04e84d9e74516b4d1a7d973e387510c0e9f65fa4c6895102c46f",
+      "measurements": [
+        {
+          "collar_seconds": 0.0,
+          "der": 0.20725954280785,
+          "confusion": 0.04740403277981468,
+          "jer": 0.2238372608622568
+        },
+        {
+          "collar_seconds": 0.25,
+          "der": 0.06742575671045127,
+          "confusion": 0.026556253569388916,
+          "jer": 0.2238372608622568
+        }
+      ]
+    },
+    "sprint-debug-1.28.0": {
+      "acoustic_activity_sha256": "7cbc48384cca04e84d9e74516b4d1a7d973e387510c0e9f65fa4c6895102c46f",
+      "measurements": [
+        {
+          "collar_seconds": 0.0,
+          "der": 0.20725954280785,
+          "confusion": 0.04740403277981468,
+          "jer": 0.2238372608622568
+        },
+        {
+          "collar_seconds": 0.25,
+          "der": 0.06742575671045127,
+          "confusion": 0.026556253569388916,
+          "jer": 0.2238372608622568
+        }
+      ]
+    }
+  },
+  "reference_sha256": "6248d269d70bd698816d0226c2ef83e94e56fbf9917516d076f181346082fef4",
+  "uem_sha256": "6b873a1da77ca4663fa87ee1a69903cc66025fc72eeb96de2ec6a98fba053fe2",
+  "score_scope": "public simulated French two-speaker call, full decoded audio"
+}

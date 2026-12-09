@@ -103,6 +103,12 @@ export interface MeetingTranscript {
   speaker_hint?: SpeakerCountHint | null;
   speaker_hint_satisfied?: boolean | null;
   speaker_hint_delivered?: number | null;
+  /** Source provenance for a saved recording, independent of edited speaker names. */
+  recording?: {
+    recording_id: string;
+    segment_tracks: Record<string, "mic" | "system">;
+    echo_dropped: number;
+  } | null;
   /** Original acoustic activity and provenance; edits never duplicate its text. */
   diarization?: DiarizationReport | null;
 }

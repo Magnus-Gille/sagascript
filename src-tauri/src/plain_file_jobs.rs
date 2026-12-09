@@ -5,6 +5,7 @@ use crate::command_error::CommandError;
 use crate::commands::FileTranscriptionContext;
 use crate::events::{EmitEvent, PlainPhase, PlainTranscriptionProgress};
 use sagascript_core::glossary::Glossary;
+use sagascript_core::meeting::MeetingTranscript;
 use sagascript_core::recording::{decode_tracks, Manifest, RecordingError, TrackChunk};
 use sagascript_core::sync::lock_or_recover;
 use sagascript_core::transcription::diagnostics::without_prompt_echo;
@@ -89,9 +90,12 @@ impl PlainFileJobs {
         pending.retain(|(_, time)| time.elapsed() < Duration::from_secs(30));
         let cancelled = pending.iter().any(|(pending_id, _)| pending_id == &id);
         pending.retain(|(pending_id, _)| pending_id != &id);
+        if cancelled {
+            return Err(CommandError::Cancelled);
+        }
         let control = Arc::new(RunControl {
             id,
-            cancelled: AtomicBool::new(cancelled),
+            cancelled: AtomicBool::new(false),
             deadline: Mutex::new(None),
         });
         *active = Some(control.clone());
@@ -127,11 +131,7 @@ impl PlainFileJobs {
         }
         true
     }
-    fn finish(
-        &self,
-        lease: &Lease,
-        result: Result<String, CommandError>,
-    ) -> Result<String, CommandError> {
+    fn finish<T>(&self, lease: &Lease, result: Result<T, CommandError>) -> Result<T, CommandError> {
         let mut active = lock_or_recover(&self.active, ACTIVE_LOCK);
         let result = if lease.control.cancelled.load(Ordering::SeqCst) {
             Err(CommandError::Cancelled)
@@ -148,6 +148,11 @@ impl PlainFileJobs {
     }
 }
 
+pub enum PlainOutput {
+    Text(String),
+    Meeting(Box<MeetingTranscript>),
+}
+
 pub async fn transcribe_pianissimo(
     app: tauri::AppHandle,
     jobs: SharedPlainFileJobs,
@@ -155,10 +160,10 @@ pub async fn transcribe_pianissimo(
     input: PlainInput,
     model: sagascript_core::models::PianissimoModel,
     glossary: Glossary,
-) -> Result<String, CommandError> {
+) -> Result<PlainOutput, CommandError> {
     let lease = jobs.begin(run_id)?;
     let worker_lease = lease.clone();
-    let mut worker = tokio::task::spawn_blocking(move || -> Result<String, CommandError> {
+    let mut worker = tokio::task::spawn_blocking(move || -> Result<PlainOutput, CommandError> {
         let run = &worker_lease.control;
         let progress = |phase: PlainPhase, percent| {
             let _ = app.emit_event(
@@ -170,12 +175,15 @@ pub async fn transcribe_pianissimo(
                 },
             );
         };
-        let work = || -> Result<String, DictationError> {
+        let work = || -> Result<PlainOutput, DictationError> {
+            run.check()?;
             // A file is decoded while the engine transcribes it, so there is
             // no decode or resample stage of its own: `Decoding` at 0 opens the
             // run, `Loading` covers the engine, then `Transcribing` carries the
             // percentages. A recording is assembled from its tracks first.
             let prepared = match &input {
+                PlainInput::RecordingBySource(folder) => PreparedInput::Sources(folder, false),
+                PlainInput::RecordingMeeting(folder) => PreparedInput::Sources(folder, true),
                 PlainInput::File(file_path) => {
                     let path = std::path::Path::new(file_path);
                     announce_file(run, path, &progress)?;
@@ -201,6 +209,27 @@ pub async fn transcribe_pianissimo(
             backend.warm_up_with_cancel(&run.cancelled)?;
             run.check()?;
             let result = match prepared {
+                PreparedInput::Sources(folder, review) => {
+                    return transcribe_recording_sources(
+                        folder,
+                        run,
+                        &progress,
+                        &glossary,
+                        review.then(|| (model.language().id(), model.id())),
+                        |audio| {
+                            run.with_inference_deadline(pianissimo_timeout(audio.len()), || {
+                                let result = backend.transcribe_with_cancel(
+                                    audio,
+                                    |pct| progress(PlainPhase::Transcribing, Some(pct)),
+                                    &run.cancelled,
+                                )?;
+                                sagascript_core::recording::transcribe::pianissimo_word_times(
+                                    &result,
+                                )
+                            })
+                        },
+                    );
+                }
                 PreparedInput::Stream(path) => {
                     // The decode runs alongside inference and the length is known
                     // only when it ends: the limit is set then (see `StreamDeadline`).
@@ -227,7 +256,10 @@ pub async fn transcribe_pianissimo(
             };
             run.check()?;
             progress(PlainPhase::Finalizing, None);
-            Ok(crate::commands::apply_glossary(result.text, &glossary))
+            Ok(PlainOutput::Text(crate::commands::apply_glossary(
+                result.text,
+                &glossary,
+            )))
         };
         let result = work().map_err(CommandError::from);
         *lock_or_recover(
@@ -274,6 +306,10 @@ pub enum PlainInput {
     /// A finished recording folder (SAGA-564): the samples of its `mic` track,
     /// placed on the recording's timeline by `decode_tracks`.
     Recording(PathBuf),
+    /// A finished recording with system audio. Keep source and speaker labels.
+    RecordingBySource(PathBuf),
+    /// A finished recording to open as a source-attributed meeting review.
+    RecordingMeeting(PathBuf),
 }
 
 /// A Pianissimo run's input once it is opened: a file is streamed into the
@@ -281,6 +317,7 @@ pub enum PlainInput {
 enum PreparedInput<'a> {
     Stream(&'a std::path::Path),
     Samples(Vec<f32>),
+    Sources(&'a std::path::Path, bool),
 }
 
 /// Decodes a run's input; see [`PlainInput`].
@@ -290,6 +327,9 @@ fn decode_input_for_run(
     progress: &dyn Fn(PlainPhase, Option<u8>),
 ) -> Result<Vec<f32>, DictationError> {
     match input {
+        PlainInput::RecordingBySource(_) | PlainInput::RecordingMeeting(_) => {
+            unreachable!("source-attributed recordings are handled separately")
+        }
         PlainInput::File(path) => decode_for_run(run, std::path::Path::new(path), progress),
         PlainInput::Recording(folder) => {
             run.check()?;
@@ -300,6 +340,85 @@ fn decode_input_for_run(
             run.check()?;
             Ok(audio)
         }
+    }
+}
+
+/// Run the same speaker attribution and echo handling as the recordings CLI.
+fn transcribe_recording_sources(
+    folder: &std::path::Path,
+    run: &RunControl,
+    progress: &dyn Fn(PlainPhase, Option<u8>),
+    glossary: &Glossary,
+    model_identity: Option<(&str, &str)>,
+    mut words: impl FnMut(&[f32]) -> Result<Vec<(f64, f64, String)>, DictationError>,
+) -> Result<PlainOutput, DictationError> {
+    #[cfg(not(feature = "diarization"))]
+    {
+        let _ = (folder, run, progress, glossary, model_identity, &mut words);
+        Err(DictationError::DiarizationError(
+            "This build has no speaker diarization support.".into(),
+        ))
+    }
+    #[cfg(feature = "diarization")]
+    {
+        use sagascript_core::recording::meeting::RecordingMeetingInput;
+        use sagascript_core::recording::render_labelled;
+        use sagascript_core::recording::transcribe::{
+            diarize_track, has_signal, transcribable_roles, transcribe_sources,
+        };
+
+        if !sagascript_core::diarization::model::all_models_downloaded() {
+            return Err(DictationError::DiarizationError(
+                "Download the speaker diarization models before transcribing this recording."
+                    .into(),
+            ));
+        }
+        let decoder = decode_tracks(folder)?;
+        let roles = transcribable_roles(decoder.manifest());
+        let check = || run.check();
+        let mut meeting_input = model_identity.map(|_| RecordingMeetingInput::default());
+        let mut result = transcribe_sources(
+            folder,
+            &roles,
+            &check,
+            |_| progress(PlainPhase::Decoding, None),
+            |source, samples| {
+                if let Some(input) = &mut meeting_input {
+                    input.add_track(source, samples, &check)?;
+                }
+                if !has_signal(samples)? {
+                    return Ok(Vec::new());
+                }
+                progress(PlainPhase::Preparing, None);
+                diarize_track(samples, &check, || {
+                    progress(PlainPhase::Transcribing, None);
+                    words(samples)
+                })
+            },
+        )?;
+        if result.turns.is_empty() {
+            return Err(DictationError::NoAudioCaptured);
+        }
+        progress(PlainPhase::Finalizing, None);
+        for turn in &mut result.turns {
+            turn.text = glossary.correct_text(&turn.text).0;
+        }
+        let labels = ("Microphone", "System audio");
+        if let (Some(input), Some((language, model))) = (meeting_input, model_identity) {
+            let transcript = input.into_transcript(
+                decoder.manifest().recording_id.clone(),
+                language,
+                model,
+                result,
+                labels,
+            )?;
+            return Ok(PlainOutput::Meeting(Box::new(transcript)));
+        }
+        Ok(PlainOutput::Text(render_labelled(
+            &result.turns,
+            labels.0,
+            labels.1,
+        )))
     }
 }
 
@@ -474,6 +593,23 @@ impl<'a> StreamDeadline<'a> {
 }
 
 impl RunControl {
+    fn with_inference_deadline<T>(
+        &self,
+        timeout: Duration,
+        work: impl FnOnce() -> Result<T, DictationError>,
+    ) -> Result<T, DictationError> {
+        let end = Instant::now() + timeout;
+        *lock_or_recover(&self.deadline, DEADLINE_LOCK) = Some(end);
+        let result = work();
+        *lock_or_recover(&self.deadline, DEADLINE_LOCK) = None;
+        if Instant::now() >= end {
+            return Err(DictationError::TranscriptionTimedOut(
+                "Transcription timed out and has stopped.".into(),
+            ));
+        }
+        result
+    }
+
     fn check(&self) -> Result<(), DictationError> {
         if self.cancelled.load(Ordering::SeqCst) {
             return Err(DictationError::Cancelled);
@@ -488,10 +624,10 @@ pub async fn transcribe(
     run_id: String,
     input: PlainInput,
     context: FileTranscriptionContext,
-) -> Result<String, CommandError> {
+) -> Result<PlainOutput, CommandError> {
     let lease = jobs.begin(run_id)?;
     let worker_lease = lease.clone();
-    let mut worker = tokio::task::spawn_blocking(move || -> Result<String, CommandError> {
+    let mut worker = tokio::task::spawn_blocking(move || -> Result<PlainOutput, CommandError> {
         let run = &worker_lease.control;
         let backend = &worker_lease.jobs.backend;
         let progress = |phase: PlainPhase, percent| {
@@ -504,7 +640,44 @@ pub async fn transcribe(
                 },
             );
         };
-        let work = || -> Result<String, DictationError> {
+        let work = || -> Result<PlainOutput, DictationError> {
+            run.check()?;
+            if let PlainInput::RecordingBySource(folder) | PlainInput::RecordingMeeting(folder) =
+                &input
+            {
+                let identity = matches!(input, PlainInput::RecordingMeeting(_))
+                    .then(|| (context.language.id(), context.model.id()));
+                progress(PlainPhase::Loading, None);
+                return backend.with_model(
+                    context.model,
+                    ContextProfile::for_diarization(true),
+                    |backend| {
+                        run.check()?;
+                        transcribe_recording_sources(
+                            folder,
+                            run,
+                            &progress,
+                            &context.glossary,
+                            identity,
+                            |audio| {
+                                let timeout = Duration::from_secs(
+                                    ((audio.len() / 16_000) as u64 * 6).max(60),
+                                );
+                                run.with_inference_deadline(timeout, || {
+                                    backend
+                                        .transcribe_sync_for_diarization_profiled_with_options(
+                                            audio,
+                                            context.language,
+                                            context.options.prompt.as_deref(),
+                                            &context.options,
+                                        )
+                                        .map(|result| result.segments)
+                                })
+                            },
+                        )
+                    },
+                );
+            }
             let audio = decode_input_for_run(run, &input, &progress)?;
             let timeout = Duration::from_secs(((audio.len() / 16_000) as u64 * 6).max(60));
             *lock_or_recover(&run.deadline, DEADLINE_LOCK) = Some(Instant::now() + timeout);
@@ -553,7 +726,10 @@ pub async fn transcribe(
                 })?;
             run.check()?;
             progress(PlainPhase::Finalizing, None);
-            Ok(crate::commands::apply_glossary(text, &context.glossary))
+            Ok(PlainOutput::Text(crate::commands::apply_glossary(
+                text,
+                &context.glossary,
+            )))
         };
         work().map_err(CommandError::from)
     });
@@ -611,12 +787,13 @@ mod tests {
     fn cancel_before_begin_is_sticky_and_pending_storage_is_bounded() {
         let jobs = Arc::new(PlainFileJobs::default());
         assert!(!jobs.cancel("early"));
-        let run = jobs.begin("early".into()).unwrap();
         assert!(matches!(
-            run.control.check(),
-            Err(DictationError::Cancelled)
+            jobs.begin("early".into()),
+            Err(CommandError::Cancelled)
         ));
-        drop(run);
+        let next = jobs.begin("next".into()).unwrap();
+        assert!(next.control.check().is_ok());
+        drop(next);
         for i in 0..100 {
             jobs.cancel(&format!("pending-{i}"));
         }
@@ -730,6 +907,26 @@ mod tests {
         assert!(pianissimo_timeout(usize::MAX) >= Duration::from_secs(180));
     }
 
+    #[test]
+    fn each_source_inference_releases_its_deadline_on_success_or_failure() {
+        let jobs = std::sync::Arc::new(PlainFileJobs::default());
+        let lease = jobs.begin("two-source".into()).unwrap();
+        let run = &lease.control;
+        let check_deadline = || assert!(lock_or_recover(&run.deadline, DEADLINE_LOCK).is_some());
+        run.with_inference_deadline(Duration::from_secs(60), || {
+            check_deadline();
+            Ok(())
+        })
+        .unwrap();
+        assert!(lock_or_recover(&run.deadline, DEADLINE_LOCK).is_none());
+        let result: Result<(), _> = run.with_inference_deadline(Duration::from_secs(60), || {
+            check_deadline();
+            Err(DictationError::NoAudioCaptured)
+        });
+        assert!(matches!(result, Err(DictationError::NoAudioCaptured)));
+        assert!(lock_or_recover(&run.deadline, DEADLINE_LOCK).is_none());
+    }
+
     fn deadline_after(slot: &Mutex<Option<Instant>>, from: Instant) -> Duration {
         slot.lock().unwrap().expect("a deadline is set") - from
     }
@@ -810,7 +1007,7 @@ mod tests {
         assert!(first.control.check().is_ok());
         assert!(jobs.cancel("first"));
         assert!(first.control.check().is_err());
-        let finished = jobs.finish(&first, Ok("partial".into()));
+        let finished = jobs.finish(&first, Ok(String::from("partial")));
         assert!(
             matches!(finished, Err(CommandError::Cancelled)),
             "a cancelled run never returns its partial text: {finished:?}"

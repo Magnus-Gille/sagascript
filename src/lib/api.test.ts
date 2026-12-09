@@ -225,12 +225,17 @@ const contracts: Contract[] = [
   contract(record.deleteRecording, ["2026-11-06 10.00 Interview"], "delete_recording", { folderName: "2026-11-06 10.00 Interview" }),
   contract(record.revealRecording, ["2026-11-06 10.00 Interview"], "reveal_recording", { folderName: "2026-11-06 10.00 Interview" }),
   contract(record.recoverRecordings, [], "recover_recordings", {}),
+  contract(record.transcribeRecordingMeeting, ["2026-11-06 10.00 Interview", "run-id"], "transcribe_recording_meeting", {
+    folderName: "2026-11-06 10.00 Interview",
+    runId: "run-id",
+  }),
   contract(record.transcribeRecording, ["2026-11-06 10.00 Interview"], "transcribe_recording", {
     folderName: "2026-11-06 10.00 Interview",
   }),
   contract(record.getRecordingFolderInfo, [], "get_recording_folder_info", { path: null }),
   contract(record.getRecordingFolderInfo, ["/Volumes/Archive"], "get_recording_folder_info", { path: "/Volumes/Archive" }),
   contract(record.setRecordingQuality, ["compact"], "set_recording_quality", { quality: "compact" }),
+  contract(record.getSystemAudioUnavailable, [], "get_system_audio_unavailable", {}),
   contract(record.setRecordingSource, ["both"], "set_recording_source", { source: "both" }),
   contract(record.setRecordingDirectory, ["/Volumes/Archive"], "set_recording_directory", { path: "/Volumes/Archive" }),
   contract(record.setRecordingChannelPair, [3, 4], "set_recording_channel_pair", { first: 3, second: 4 }),

@@ -32,6 +32,9 @@ pub enum RecordingError {
     /// The operating system refused access.
     #[error("permission was denied; could not {action}")]
     PermissionDenied { action: &'static str },
+    /// Core Audio did not allow access to the system audio recording tap.
+    #[error("System Audio Recording access is unavailable")]
+    SystemAudioPermissionDenied,
     /// No free folder name was found after several new ids.
     #[error("no free name for a new recording folder")]
     NameUnavailable,
@@ -165,6 +168,7 @@ impl RecordingError {
             Self::DeviceChanged { .. } => "recording_device_changed",
             Self::RecoveryNeeded => "recording_recovery_needed",
             Self::SourceUnavailable { .. } => "recording_source_unavailable",
+            Self::SystemAudioPermissionDenied => "recording_system_audio_permission_denied",
             Self::SessionFailed { .. } => "recording_session_failed",
         }
     }

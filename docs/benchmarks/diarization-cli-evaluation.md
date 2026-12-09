@@ -89,6 +89,33 @@ and `--collar` value in seconds. A zero-reference-speaker evaluation cannot pass
 Metric results remain measurement output; `quality_adoption_ready` stays false pending the frozen
 public regression suite and held-out decision gate.
 
+## Compare baseline and candidate receipts
+
+Use the same evaluating CLI, reference, scoring regions, source audio, layer and
+collar on both sides of each pair. The comparison tool checks those identities
+before comparing metrics. For qualified eval, it also checks the frozen
+reference, policy and split hashes.
+
+```sh
+python3 scripts/diarization_sv/compare_quality_receipts.py \
+  --public public-baseline.json public-candidate.json \
+  --held-out eval-025-baseline.json eval-025-candidate.json \
+  --held-out eval-0-baseline.json eval-0-candidate.json
+```
+
+Supply one `--public` pair for every recording in the frozen public suite. A
+DER or confusion increase greater than one percentage point fails that pair.
+For `--held-out`, score the same baseline and candidate hypothesis files
+with both collars. At 0.25 seconds the candidate targets are DER at most 10%
+and confusion at most 5%. The zero-collar scores and JER are reported
+separately. The JSON expresses rates and deltas as fractions.
+
+The exit code is 0 when the supplied checks pass, 1 for a measured failure,
+and 2 for missing or incomparable evidence. Keep the original scorer receipts
+for missed speech, false alarms, overlap, and per-window detail. The paired
+summary covers the supplied cases. Quality adoption still requires the
+complete frozen public suite, qualified human review, and a recorded decision.
+
 ## Diagnostics cost and decoder cache observations (2026-10-09)
 
 The accepted `8265b2e222286dc6f69338e7a389d631afa3ec03` CLI was measured locally on the

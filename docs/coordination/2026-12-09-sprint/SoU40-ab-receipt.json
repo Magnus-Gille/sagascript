@@ -1,0 +1,110 @@
+{
+  "source_revision": "d18d281aa07cddd2407ed69112d8c1c836c3a9b1",
+  "observed_platform": "arm64 macOS 27.2.1 using Metal",
+  "language_validation_model_sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+  "full_recording_runs": {
+    "1.24.2": {
+      "status": "physical_footprint_cutoff",
+      "exit_code": -9,
+      "wall_seconds": 19.394261624998762,
+      "observed_darwin_peak_physical_footprint_bytes": 4324724960,
+      "observed_peak_rss_bytes": 3724132352,
+      "monitor_samples": 186,
+      "limit_bytes": 4294967296,
+      "input_sha256": "2cba7817151c53038413bfd8eb502374720685b6d2f0deb3a0c0ab93b0c5ace6",
+      "binary_sha256": "2bf413eb6695186d349bd5992be4360cfc7858a356644c34f898a33eeed9bd6d",
+      "model_sha256": {
+        "kb-whisper-base-q5_0.bin": "aead29b356bca8840e72a8dc2286e2d69e6702639751a1e60cb3c8eacefec546",
+        "pyannote-segmentation-3.0.onnx": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+        "wespeaker-resnet34-lm.onnx": "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068"
+      },
+      "nice": true,
+      "onnx_runtime": "1.24.2"
+    },
+    "1.28.0": {
+      "status": "completed",
+      "exit_code": 0,
+      "wall_seconds": 112.12924612499774,
+      "observed_darwin_peak_physical_footprint_bytes": 2817117064,
+      "observed_peak_rss_bytes": 2800566272,
+      "monitor_samples": 1076,
+      "limit_bytes": 4294967296,
+      "input_sha256": "2cba7817151c53038413bfd8eb502374720685b6d2f0deb3a0c0ab93b0c5ace6",
+      "binary_sha256": "a7433cb30c631af6f532bedbee4511f275d74bacca3e58da247f0613f3409be4",
+      "model_sha256": {
+        "kb-whisper-base-q5_0.bin": "aead29b356bca8840e72a8dc2286e2d69e6702639751a1e60cb3c8eacefec546",
+        "pyannote-segmentation-3.0.onnx": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+        "wespeaker-resnet34-lm.onnx": "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068"
+      },
+      "nice": true,
+      "onnx_runtime": "1.28.0",
+      "duration_seconds": 4438.098625,
+      "speaker_count": 9,
+      "segments_speakers_sha256": "3e34fb16ff5c920ef917b628d38082cc9e60fe3e68467a602df9cfd8f909360c",
+      "decoder": {
+        "beam_size": 0,
+        "strategy": "greedy",
+        "temperature_fallback": true,
+        "timestamp_method": "dtw_words_with_segment_fallback",
+        "vad_enabled": false,
+        "vad_min_silence_duration_ms": 200,
+        "vad_samples_overlap": 0.10000000149011612,
+        "vad_speech_pad_ms": 50,
+        "vad_threshold": 0.5
+      },
+      "stage_times": {
+        "acceleration_backend": "metal",
+        "cache_hit": false,
+        "cache_lookup_seconds": 4.2e-08,
+        "cache_write_seconds": 0.0,
+        "coreml_status": "unsupported_for_fine_tune",
+        "decode_resample_seconds": 4.874133625,
+        "diarization_clustering_seconds": 0.025306625,
+        "diarization_embeddings_seconds": 44.384802791,
+        "diarization_model_load_seconds": 0.14120262400000003,
+        "diarization_segment_extraction_seconds": 0.0006188330000000001,
+        "diarization_segmentation_seconds": 62.10154333300001,
+        "effective_beam_size": 0,
+        "effective_temperature_fallback": true,
+        "effective_vad": false,
+        "json_assembly_seconds": 8.75e-05,
+        "language_detection_seconds": 0.278365625,
+        "merge_diagnostics_seconds": 0.063445875,
+        "model_load_seconds": 0.08012125,
+        "parallel_analysis_span_seconds": 106.636054709,
+        "total_seconds": 112.024962667,
+        "whisper_inference_seconds": 80.503741875,
+        "word_timestamp_attribution_seconds": 0.007079459
+      }
+    }
+  },
+  "measurement_only_quality": {
+    "1.28.0": [
+      {
+        "hypothesis_file_sha256": "b96dbcc5450429fa290bdf35bf6cfcc34a524ef6ea8633b57cb2931f2ecd75bf",
+        "reference_file_sha256": "cd82b9781d33b390ba3bfed5503ae3529aa0d24c2dc04f6cfb86bb219e527370",
+        "uem_file_sha256": "67561dc720fe79f5863a507a5d5c6947046a28460131a1cb97c177ff0eeff0d3",
+        "observed_der": 0.12383173984891503,
+        "observed_confusion": 0.011969871340887502,
+        "layer": "acoustic",
+        "collar_seconds": 0.0,
+        "measurement_only": true,
+        "jer": 0.13624144810035338
+      },
+      {
+        "hypothesis_file_sha256": "b96dbcc5450429fa290bdf35bf6cfcc34a524ef6ea8633b57cb2931f2ecd75bf",
+        "reference_file_sha256": "cd82b9781d33b390ba3bfed5503ae3529aa0d24c2dc04f6cfb86bb219e527370",
+        "uem_file_sha256": "67561dc720fe79f5863a507a5d5c6947046a28460131a1cb97c177ff0eeff0d3",
+        "observed_der": 0.12176044255117828,
+        "observed_confusion": 0.01061442432848174,
+        "layer": "acoustic",
+        "collar_seconds": 0.25,
+        "measurement_only": true,
+        "jer": 0.13624144810035338
+      }
+    ]
+  },
+  "full_recording_footprint_reduction_lower_bound": 0.34860202901781756,
+  "short_smoke_digests_match": true,
+  "old_runtime_quality_and_completion_time": "unobserved after physical-footprint cutoff"
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "status": "frozen_public_meeting_fixture",
+  "corpus": "ICSI Meeting Corpus",
+  "recording_id": "Bmr013",
+  "split": {
+    "name": "eval",
+    "source": "https://lhotse.readthedocs.io/en/v1.28.0/_modules/lhotse/recipes/icsi.html",
+    "selection": "First recording by identifier in the published three-recording Kaldi evaluation split, selected before running Sagascript."
+  },
+  "language": "en",
+  "audio": {
+    "url": "https://groups.inf.ed.ac.uk/ami/ICSIsignals/NXT/Bmr013.interaction.wav",
+    "sha256": "2aa0b9f72620a96a3f7099383f0f8c5c8dae681fbb814d70d0101f7f0e00f89c",
+    "duration_seconds": 2907.44,
+    "sample_rate_hz": 16000,
+    "samples": 46519040,
+    "channels": 1,
+    "format": "PCM WAV, 16-bit, official headset mix"
+  },
+  "reference": {
+    "source_url": "https://groups.inf.ed.ac.uk/ami/ICSICorpusAnnotations/ICSI_original_transcripts.zip",
+    "archive_sha256": "9db98ebdd61a085b4f45f24f46e9c9f6c6f26c3c9cd41643a3b9e74362c85de7",
+    "member": "transcripts/Bmr013.mrt",
+    "member_sha256": "d8fb2f7e6d0094663319b56a8b0090fa081e5e2b29e4b099dee7c3f641aee42b",
+    "active_speakers": 7,
+    "interval_count": 1271,
+    "speaker_seconds": 2691.137,
+    "rttm_file": "icsi-Bmr013.rttm",
+    "rttm_sha256": "7cc70bb8ab39ec69e7289c91470255e81b5c8b47379618c66835daad9237c8f6",
+    "uem_file": "icsi-Bmr013.uem",
+    "uem_sha256": "e89e058fe1f628d26c346be62882908e0b7c234db169f2a3f374521e7ea895ab",
+    "annotation_policy": "Use positive-length MRT Segment intervals with a Participant and nonblank XML text. Union touching or overlapping intervals within each speaker; keep overlap across speakers. Label participants speaker_01 onward in sorted source-ID order. Export interval bounds to millisecond precision. Score the full decoded WAV timeline, including leading and trailing silence. This is a segment-level transcript-derived reference."
+  },
+  "license": {
+    "name": "CC BY 4.0",
+    "url": "https://groups.inf.ed.ac.uk/ami/icsi/license.shtml",
+    "attribution": "ICSI Meeting Corpus, International Computer Science Institute, distributed by the University of Edinburgh. The RTTM was derived from the released MRT annotations and remaps speaker IDs."
+  },
+  "model_training_overlap": "Unknown. The corpus evaluation split is frozen for this comparison."
+}

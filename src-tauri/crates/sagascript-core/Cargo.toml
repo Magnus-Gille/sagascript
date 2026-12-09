@@ -67,11 +67,15 @@ libc = "0.2"
 # Windows and Linux use the CPU backend (Vulkan is a separate, currently-broken opt-in).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSObject", "NSString", "NSUUID", "NSValue"], optional = true }
+coreaudio-sys = { version = "0.2", optional = true }
 block = "0.1"
 whisper-rs = { version = "0.15", features = ["coreml", "metal", "tracing_backend"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 whisper-rs = { version = "0.15", features = ["tracing_backend"] }
+windows = { version = "0.61", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"], optional = true }
 # Win32_System_WindowsProgramming: the interrupt-time pair that notices a
 # system sleep (recording/capture/win.rs). A feature of the crate already in
 # the graph, no new package.
@@ -82,7 +86,7 @@ whisper-rs = { version = "0.15", features = ["tracing_backend"] }
 
 [features]
 default = []
-record = ["dep:cpal"]
+record = ["dep:cpal", "dep:objc2", "dep:objc2-foundation", "dep:coreaudio-sys", "dep:windows"]
 diarization = ["dep:ort", "dep:rustfft", "dep:kodama", "dep:ndarray"]
 # Honor SAGASCRIPT_ENGINE_HOST / SAGASCRIPT_PIANISSIMO_MODEL_DIR in a release build.
 # Off by default: signed builds must not trust the environment for the sidecar or model.

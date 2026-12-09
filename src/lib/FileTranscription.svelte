@@ -355,6 +355,7 @@
                   onclick={() => void meeting.saveCurrentMeetingProposal().catch((error) => { meeting.meetingError = toErrorMessage(error, "Could not save the proposal."); })}>Save retained proposal</button>
               </div>
             {/if}
+            {#if !meeting.meetingTranscript.recording}
             <MeetingReprocessing
               idPrefix={job.id + "-"}
               currentReviewRevision={meeting.meetingReview.revision}
@@ -371,6 +372,7 @@
               onOpen={meeting.openCurrentMeetingProposal}
               onDiscard={() => { meeting.meetingProposal = null; meeting.meetingReprocessingResult = null; meeting.meetingReprocessingPlan = null; }}
             />
+            {/if}
             <MeetingReview
               {active} idPrefix={job.id + "-"}
               review={meeting.meetingReview}

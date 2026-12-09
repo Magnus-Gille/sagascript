@@ -11,9 +11,11 @@ Two metrics:
 ## Long-file performance benchmark (issue #157)
 
 `scripts/benchmark-diarized-transcription.py` requires a 15–30 minute input and records
-wall time, realtime factor, macOS peak RSS, and every phase from the CLI's structured
-`performance` object. Use a local mono ALAC/AAC `.m4a`; never commit private recordings,
-transcripts, benchmark output containing paths, or caches.
+wall time, realtime factor, macOS peak RSS and physical memory footprint, and every
+phase from the CLI's structured `performance` object. It records SHA-256 identities for
+the input, CLI binary and combined transcript segments and speakers. Use a local mono
+ALAC/AAC `.m4a`. Keep private recordings, transcripts, benchmark output containing paths,
+and caches outside Git.
 
 ```bash
 # Cold run without reusable analysis
@@ -33,6 +35,36 @@ python3 scripts/benchmark-diarized-transcription.py \
   --model kb-whisper-large --threshold 0.55 \
   --cache /private/path/recording.diarization-cache.json
 ```
+
+Apple Silicon CI, signed test, and release builds statically link the
+checksum-pinned ONNX Runtime 1.28.0 archive. To use the same archive for a
+local CLI build, run these commands from the repository root:
+
+```sh
+ort_path=$(/usr/bin/python3 scripts/ci/use-macos-onnxruntime.py) &&
+ORT_LIB_PATH="$ort_path" ORT_PREFER_DYNAMIC_LINK=0 \
+  cargo build --release --manifest-path src-tauri/Cargo.toml -p sagascript-cli
+```
+
+For the SAGA-602 comparison, use the same admitted public audio, model artifacts,
+effective decoder settings, host and cold-cache policy for both builds. Set
+`--expected-input-sha256` to the approved fixture digest and
+`--allow-outside-duration-range` for the 74-minute fixture. The approved runner applies
+its resource admission, deadline and memory cutoff. The benchmark helper records
+successful transcriptions. Darwin reports physical footprint and RSS in separate
+fields. A missing measurement is JSON `null`.
+
+Pass `--reference-rttm` and `--uem` together to score the acoustic activity from the
+same run with the native evaluator. Keep the RTTM and UEM hashes, acoustic layer,
+and `--collar` identical when comparing DER, speaker confusion and JER. This scoring
+runs outside the measured transcription time and uses a temporary acoustic report.
+Pass `--also-score-collar 0.25` to score the same hypothesis at both the
+default 0-second collar and 0.25 seconds, with a single timed transcription.
+`quality.reference_measurement` contains the primary measurement.
+`quality.reference_measurements` lists all measurements when an additional
+collar is requested. The human-reviewed reference qualification remains the
+quality-adoption gate. The approved runner receipt records the ONNX library
+and transcription model identities alongside this report.
 
 KB/NB fine-tunes do not have matching compiled Core ML encoders: substituting an
 upstream encoder would change their fine-tuned inference. On Apple Silicon the expected

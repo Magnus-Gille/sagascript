@@ -73,6 +73,16 @@ try {
   await page.getByText("Interview", { exact: true }).first().waitFor();
   await shoot("idle");
 
+  await page.getByRole("button", { name: "Review meeting: Lecture" }).click();
+  const review = page.getByRole("region", { name: "Recorded meeting review: Lecture" });
+  await review.waitFor();
+  const turns = review.getByRole("region", { name: "Transcript segments" });
+  assert.equal(await turns.getByText("Microphone", { exact: true }).count(), 1);
+  assert.equal(await turns.getByText("System audio", { exact: true }).count(), 2);
+  assert.equal(await turns.getByText("Remote speaker 2", { exact: true }).first().isVisible(), true);
+  await shoot("meeting-review");
+  await review.getByRole("button", { name: "Close review" }).click();
+
   // Start: the indicator and the stop button; the quality cannot change meanwhile.
   await start.click();
   const indicator = page.getByRole("status", { name: "Recording state" });

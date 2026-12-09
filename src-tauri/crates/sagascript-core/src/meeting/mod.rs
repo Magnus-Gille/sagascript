@@ -18,7 +18,7 @@ pub mod reprocess;
 pub mod review;
 pub mod source;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -28,6 +28,7 @@ use crate::diarization::speaker_hint::{SpeakerCountHint, SpeakerHintOutcome};
 
 const SCHEMA_VERSION: u32 = 1;
 const ACTIVITY_SCHEMA_VERSION: u32 = 2;
+const RECORDING_SCHEMA_VERSION: u32 = 3;
 const MAX_DURATION_SECONDS: f64 = 43_200.0;
 const MAX_SEGMENTS: usize = 100_000;
 const MAX_SPEAKERS: usize = 64;
@@ -97,11 +98,30 @@ impl From<MeetingSegmentInput> for MeetingSegment {
     }
 }
 
+/// Capture track that originally supplied a segment. Speaker edits do not change it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingTrack {
+    Mic,
+    System,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeetingRecording {
+    pub recording_id: String,
+    pub segment_tracks: BTreeMap<String, RecordingTrack>,
+    pub echo_dropped: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MeetingTranscript {
     pub schema_version: u32,
+    /// For recording-backed documents, identifies the aligned audio tracks as a bundle.
     pub source_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording: Option<MeetingRecording>,
     pub language: String,
     pub model: String,
     pub duration_seconds: f64,
@@ -126,6 +146,8 @@ pub struct MeetingTranscript {
 struct MeetingTranscriptWire {
     schema_version: u32,
     source_sha256: String,
+    #[serde(default)]
+    recording: Option<MeetingRecording>,
     language: String,
     model: String,
     duration_seconds: f64,
@@ -150,6 +172,7 @@ impl<'de> Deserialize<'de> for MeetingTranscript {
         let document = Self {
             schema_version: wire.schema_version,
             source_sha256: wire.source_sha256,
+            recording: wire.recording,
             language: wire.language,
             model: wire.model,
             duration_seconds: wire.duration_seconds,
@@ -207,6 +230,7 @@ impl MeetingTranscript {
         let document = Self {
             schema_version: SCHEMA_VERSION,
             source_sha256: source_sha256.into(),
+            recording: None,
             language: language.into(),
             model: model.into(),
             duration_seconds,
@@ -219,6 +243,16 @@ impl MeetingTranscript {
         };
         document.validate()?;
         Ok(document)
+    }
+
+    pub(crate) fn with_recording(
+        mut self,
+        recording: MeetingRecording,
+    ) -> Result<Self, MeetingError> {
+        self.schema_version = RECORDING_SCHEMA_VERSION;
+        self.recording = Some(recording);
+        self.validate()?;
+        Ok(self)
     }
 
     /// Record the speaker-count hint the diarization used.
@@ -255,11 +289,20 @@ impl MeetingTranscript {
     }
 
     pub fn validate(&self) -> Result<(), MeetingError> {
-        if ![SCHEMA_VERSION, ACTIVITY_SCHEMA_VERSION].contains(&self.schema_version) {
+        if ![
+            SCHEMA_VERSION,
+            ACTIVITY_SCHEMA_VERSION,
+            RECORDING_SCHEMA_VERSION,
+        ]
+        .contains(&self.schema_version)
+        {
             return Err(MeetingError::UnsupportedSchema(self.schema_version));
         }
         if (self.schema_version == ACTIVITY_SCHEMA_VERSION) != self.diarization.is_some() {
             return Err(MeetingError::InvalidField("diarization schema"));
+        }
+        if (self.schema_version == RECORDING_SCHEMA_VERSION) != self.recording.is_some() {
+            return Err(MeetingError::InvalidField("recording schema"));
         }
         if let Some(report) = &self.diarization {
             report
@@ -357,6 +400,16 @@ impl MeetingTranscript {
                 return Err(MeetingError::InvalidField("text"));
             }
         }
+        if let Some(recording) = &self.recording {
+            validate_id(&recording.recording_id, "recording id")?;
+            if recording.segment_tracks.len() != segment_ids.len()
+                || !segment_ids
+                    .iter()
+                    .all(|id| recording.segment_tracks.contains_key(*id))
+            {
+                return Err(MeetingError::InvalidField("recording segment tracks"));
+            }
+        }
         Ok(())
     }
 
@@ -424,7 +477,7 @@ impl MeetingTranscript {
                     "{} --> {} [{}] {}",
                     format_timestamp(segment.start, false),
                     format_timestamp(segment.end, false),
-                    self.label_for(&segment.speaker),
+                    self.export_label(segment),
                     segment.text
                 )
             })
@@ -444,7 +497,7 @@ impl MeetingTranscript {
                     "- **{} --> {} — {}:** {}",
                     format_timestamp(segment.start, false),
                     format_timestamp(segment.end, false),
-                    escape_markdown(&self.label_for(&segment.speaker)),
+                    escape_markdown(&self.export_label(segment)),
                     escape_markdown(&segment.text)
                 )
             })
@@ -464,12 +517,21 @@ impl MeetingTranscript {
         self.export(MeetingExportFormat::Vtt)
     }
 
-    fn label_for(&self, id: &str) -> String {
-        self.speakers
+    fn export_label(&self, segment: &MeetingSegment) -> String {
+        let label = self
+            .speakers
             .iter()
-            .find(|speaker| speaker.id == id)
-            .map(|speaker| speaker.label.clone())
-            .unwrap_or_else(|| id.to_string())
+            .find(|speaker| speaker.id == segment.speaker)
+            .map_or(segment.speaker.as_str(), |speaker| speaker.label.as_str());
+        let track = self
+            .recording
+            .as_ref()
+            .and_then(|recording| recording.segment_tracks.get(&segment.id));
+        match track {
+            Some(RecordingTrack::Mic) => format!("{label} · Microphone"),
+            Some(RecordingTrack::System) => format!("{label} · System audio"),
+            None => label.to_owned(),
+        }
     }
 
     fn to_subtitles(&self, vtt: bool) -> String {
@@ -486,7 +548,7 @@ impl MeetingTranscript {
             output.push_str(&format_timestamp(segment.end, !vtt));
             output.push('\n');
             output.push('[');
-            output.push_str(&escape_subtitle(&self.label_for(&segment.speaker)));
+            output.push_str(&escape_subtitle(&self.export_label(segment)));
             output.push_str("] ");
             output.push_str(&escape_subtitle(&segment.text));
             output.push_str("\n\n");

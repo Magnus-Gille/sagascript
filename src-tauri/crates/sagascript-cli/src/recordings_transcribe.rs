@@ -15,26 +15,25 @@ use sagascript_core::audio::resample::TARGET_SAMPLE_RATE;
 use sagascript_core::error::DictationError;
 use sagascript_core::glossary::Glossary;
 use sagascript_core::models::{Language, PianissimoModel};
+use sagascript_core::recording::transcribe::{has_signal, track_samples, transcribable_roles};
 use sagascript_core::recording::{
-    decode_tracks, merge_by_source, read_recording, render_labelled, segments_from_words, Manifest,
-    RecordingError, Source, SourceSegment, TimedWord, Turn,
+    merge_by_source, read_recording, render_labelled, segments_from_words, Source, SourceSegment,
+    TimedWord, Turn,
 };
 use sagascript_core::settings::Settings;
 use sagascript_core::transcription::diagnostics::without_prompt_echo;
 use sagascript_core::transcription::pianissimo_backend::PianissimoBackend;
-use sagascript_core::transcription::{TranscribeOptions, TranscribeRequest, WhisperBackend};
+use sagascript_core::transcription::{
+    ContextProfile, TranscribeOptions, TranscribeRequest, WhisperBackend,
+};
 
 use crate::output::{errln, outln, Out};
 use crate::record::{prepare_with, RecordModel};
 use crate::run_request::RunRequest;
 use crate::transcribe::model_id_string;
 
-/// The longest track decoded: a day of 16 kHz samples. A manifest that places
-/// audio beyond it is corrupt, and must not allocate for it.
 /// A Whisper segment whose own no-speech estimate is above this is dropped.
 const MAX_NO_SPEECH_PROB: f32 = 0.8;
-
-const MAX_TRACK_SAMPLES: u64 = 24 * 3600 * 16_000;
 
 /// Flags of `recordings transcribe`.
 #[derive(Args, Clone, Debug, Default)]
@@ -64,6 +63,25 @@ pub struct TranscribeArgs {
     )]
     pub prompt_file: Option<std::path::PathBuf>,
 
+    /// Distinguish individual speakers within each recording track
+    #[cfg_attr(
+        feature = "diarization",
+        arg(
+            long,
+            long_help = "Distinguish individual speakers within each track. Text labels are numbered by source. JSON adds each turn's source ('mic' or 'system') and gives each speaker a source-qualified ID. Requires the diarization models."
+        )
+    )]
+    #[cfg_attr(not(feature = "diarization"), arg(skip))]
+    pub diarize: bool,
+
+    /// Export a source-attributed meeting JSON document that can be reviewed and exported
+    #[cfg_attr(
+        feature = "diarization",
+        arg(long, requires = "diarize", conflicts_with = "json")
+    )]
+    #[cfg_attr(not(feature = "diarization"), arg(skip))]
+    pub meeting_json: bool,
+
     /// Label for what the microphone heard (default: Me)
     #[arg(long, value_name = "NAME", default_value = "Me")]
     pub me_label: String,
@@ -75,7 +93,9 @@ pub struct TranscribeArgs {
 
 #[derive(Debug, Serialize)]
 struct TurnJson {
-    speaker: &'static str,
+    speaker: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<&'static str>,
     label: String,
     start: f64,
     end: f64,
@@ -93,24 +113,6 @@ struct TranscriptJson {
     echo_dropped: usize,
     text: String,
     turns: Vec<TurnJson>,
-}
-
-/// The track roles the transcription uses.
-const ROLES: [(&str, Source); 2] = [("mic", Source::Me), ("system", Source::Others)];
-
-/// The roles of `manifest` that can be transcribed, microphone first.
-pub(crate) fn transcribable_roles(manifest: &Manifest) -> Vec<(&'static str, Source)> {
-    roles_present(manifest.tracks.iter().map(|track| track.role.as_str()))
-}
-
-fn roles_present<'a>(
-    present: impl IntoIterator<Item = &'a str> + Clone,
-) -> Vec<(&'static str, Source)> {
-    ROLES
-        .iter()
-        .copied()
-        .filter(|(role, _)| present.clone().into_iter().any(|have| have == *role))
-        .collect()
 }
 
 pub(crate) fn run(
@@ -146,16 +148,33 @@ pub(crate) fn run(
         reason = "prepare without save_only always resolves the model"
     )]
     let model = prepared.model.expect("the transcription model is resolved");
-    let engine = Engine::open(model, prepared.language, &prepared.glossary, out)?;
+    if args.diarize && !sagascript_core::diarization::model::all_models_downloaded() {
+        return Err(DictationError::DiarizationError(
+            "Diarization models not found. Run: sagascript download-model diarization".into(),
+        ));
+    }
+    let engine = Engine::open(
+        model,
+        prepared.language,
+        &prepared.glossary,
+        args.diarize,
+        out,
+    )?;
 
+    let mut meeting_input = args
+        .meeting_json
+        .then(sagascript_core::recording::meeting::RecordingMeetingInput::default);
     let mut mic: Vec<SourceSegment> = Vec::new();
     let mut system: Vec<SourceSegment> = Vec::new();
     for (role, source) in &roles {
         crate::cancel::check()?;
         errln!(out, "Reading the {role} track...");
-        let samples = track_samples(&folder, role)?;
+        let samples = track_samples(&folder, role, &crate::cancel::check)?;
+        if let Some(meeting_input) = &mut meeting_input {
+            meeting_input.add_track(*source, &samples, &crate::cancel::check)?;
+        }
         let segments = if has_signal(&samples)? {
-            engine.segments(&samples, role, out)?
+            engine.track_segments(&samples, role, args.diarize, out)?
         } else {
             errln!(out, "The {role} track is silent; skipped.");
             Vec::new()
@@ -178,8 +197,22 @@ pub(crate) fn run(
     if turns.is_empty() {
         return Err(DictationError::NoAudioCaptured);
     }
-    // One source: the text is not labelled, as `record --transcribe` prints it.
-    let single = roles.len() == 1;
+    if let Some(meeting_input) = meeting_input {
+        let transcript = meeting_input.into_transcript(
+            manifest.recording_id,
+            prepared.language.id(),
+            engine.model_id(),
+            sagascript_core::recording::Merged {
+                turns,
+                echo_dropped: merged.echo_dropped,
+            },
+            (&args.me_label, &args.others_label),
+        )?;
+        out.json(&transcript)?;
+        return Ok(());
+    }
+    // Keep the one-source plain-text format unless speaker labels were requested.
+    let single = roles.len() == 1 && !args.diarize;
     let text = if single {
         turns
             .iter()
@@ -190,10 +223,6 @@ pub(crate) fn run(
         render_labelled(&turns, &args.me_label, &args.others_label)
     };
     if json {
-        let label = |source: Source| match source {
-            Source::Me => args.me_label.clone(),
-            Source::Others => args.others_label.clone(),
-        };
         out.json(&TranscriptJson {
             recording_id: manifest.recording_id.clone(),
             model: engine.model_id().to_string(),
@@ -201,16 +230,7 @@ pub(crate) fn run(
             tracks: roles.iter().map(|(role, _)| (*role).to_string()).collect(),
             echo_dropped: merged.echo_dropped,
             text,
-            turns: turns
-                .iter()
-                .map(|turn| TurnJson {
-                    speaker: turn.source.id(),
-                    label: label(turn.source),
-                    start: turn.start,
-                    end: turn.end,
-                    text: turn.text.clone(),
-                })
-                .collect(),
+            turns: turns.iter().map(|turn| turn_json(turn, args)).collect(),
         })?;
     } else {
         if merged.echo_dropped > 0 {
@@ -225,43 +245,23 @@ pub(crate) fn run(
     Ok(())
 }
 
-/// Whether `samples` hold any sound at all; a silent track would only make
-/// the engine invent text.
-fn has_signal(samples: &[f32]) -> Result<bool, DictationError> {
-    sagascript_core::audio::has_audio_signal(samples)
-        .map_err(|reason| RecordingError::CorruptTrack { reason }.into())
-}
-
-/// The samples of the `role` track on the recording's timeline: 16 kHz mono,
-/// chunks placed by their start sample (a hole before a chunk is silence).
-/// A recording that is still being written is refused with `RecoveryNeeded`.
-fn track_samples(folder: &Path, role: &str) -> Result<Vec<f32>, DictationError> {
-    let mut samples: Vec<f32> = Vec::new();
-    for chunk in decode_tracks(folder)? {
-        crate::cancel::check()?;
-        let chunk = chunk?;
-        if chunk.role != role {
-            continue;
-        }
-        place(&mut samples, chunk.start_sample, &chunk.samples)?;
+fn turn_json(turn: &Turn, args: &TranscribeArgs) -> TurnJson {
+    let source = turn.source.id();
+    let speaker = match turn.speaker {
+        Some(speaker) => format!("{source}-{speaker}"),
+        None => source.into(),
+    };
+    TurnJson {
+        speaker,
+        source: args.diarize.then_some(match turn.source {
+            Source::Me => "mic",
+            Source::Others => "system",
+        }),
+        label: turn.label(&args.me_label, &args.others_label),
+        start: turn.start,
+        end: turn.end,
+        text: turn.text.clone(),
     }
-    Ok(samples)
-}
-
-fn place(samples: &mut Vec<f32>, start: u64, chunk: &[f32]) -> Result<(), DictationError> {
-    let end = start.saturating_add(chunk.len() as u64);
-    if end > MAX_TRACK_SAMPLES {
-        return Err(RecordingError::CorruptTrack {
-            reason: "a track places audio beyond any plausible length",
-        }
-        .into());
-    }
-    let (start, end) = (start as usize, end as usize);
-    if samples.len() < end {
-        samples.resize(end, 0.0);
-    }
-    samples[start..end].copy_from_slice(chunk);
-    Ok(())
 }
 
 /// The engine the run chose, loaded once for both tracks.
@@ -276,7 +276,7 @@ enum Engine {
     Pianissimo {
         backend: Arc<PianissimoBackend>,
         _abort: crate::cancel::AborterGuard<'static>,
-        model_id: &'static str,
+        model: PianissimoModel,
     },
 }
 
@@ -285,13 +285,14 @@ impl Engine {
         model: RecordModel,
         language: Language,
         glossary: &Glossary,
+        diarize: bool,
         out: &Out,
     ) -> Result<Self, DictationError> {
         match model {
             RecordModel::Whisper(model) => {
                 errln!(out, "Loading model: {}...", model.display_name());
                 let backend = Arc::new(WhisperBackend::new());
-                backend.load_model(model)?;
+                backend.load_model_with_profile(model, ContextProfile::for_diarization(diarize))?;
                 let abort = {
                     let backend = backend.clone();
                     crate::cancel::register(move || backend.request_cancel())
@@ -321,7 +322,7 @@ impl Engine {
                 Ok(Self::Pianissimo {
                     backend,
                     _abort: abort,
-                    model_id: pianissimo_id(model),
+                    model,
                 })
             }
         }
@@ -329,8 +330,54 @@ impl Engine {
 
     fn model_id(&self) -> &'static str {
         match self {
-            Self::Whisper { model_id, .. } | Self::Pianissimo { model_id, .. } => model_id,
+            Self::Whisper { model_id, .. } => model_id,
+            Self::Pianissimo { model, .. } => model.id(),
         }
+    }
+
+    fn track_segments(
+        &self,
+        samples: &[f32],
+        role: &str,
+        diarize: bool,
+        out: &Out,
+    ) -> Result<Vec<SourceSegment>, DictationError> {
+        #[cfg(feature = "diarization")]
+        if diarize {
+            errln!(
+                out,
+                "Transcribing and separating speakers in the {role} track..."
+            );
+            return self.diarized_segments(samples);
+        }
+        #[cfg(not(feature = "diarization"))]
+        debug_assert!(!diarize);
+        self.segments(samples, role, out)
+    }
+
+    #[cfg(feature = "diarization")]
+    fn diarized_segments(&self, samples: &[f32]) -> Result<Vec<SourceSegment>, DictationError> {
+        use sagascript_core::meeting::pipeline::inference::InferenceBackend;
+        use sagascript_core::recording::transcribe::{diarize_track, pianissimo_word_times};
+
+        diarize_track(samples, &crate::cancel::check, || match self {
+            Self::Whisper {
+                backend,
+                language,
+                options,
+                ..
+            } => backend
+                .transcribe_for_diarization(samples, *language, options.prompt.as_deref(), options)
+                .map(|result| result.segments),
+            Self::Pianissimo { backend, .. } => {
+                let result = backend.transcribe_with_cancel(
+                    samples,
+                    |_| {},
+                    crate::cancel::GLOBAL.flag(),
+                )?;
+                pianissimo_word_times(&result)
+            }
+        })
     }
 
     /// The timed segments of one track's samples.
@@ -378,6 +425,7 @@ impl Engine {
                             start: segment.start,
                             end: segment.end,
                             text: segment.text,
+                            speaker: None,
                         })
                         .collect::<Vec<_>>()
                 })
@@ -420,50 +468,50 @@ impl Engine {
     }
 }
 
-fn pianissimo_id(model: PianissimoModel) -> &'static str {
-    model.id()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn place_puts_a_chunk_at_its_start_and_pads_the_hole() {
-        let mut samples = Vec::new();
-        place(&mut samples, 3, &[1.0, 2.0]).unwrap();
-        assert_eq!(samples, [0.0, 0.0, 0.0, 1.0, 2.0]);
-        place(&mut samples, 0, &[9.0]).unwrap();
-        assert_eq!(samples[0], 9.0);
+    fn source_only_json_keeps_legacy_speaker_id_and_omits_track_field() {
+        let turn = Turn {
+            source: Source::Others,
+            start: 0.0,
+            end: 1.0,
+            text: "hello".into(),
+            speaker: None,
+        };
+        let args = TranscribeArgs {
+            others_label: "Remote".into(),
+            ..TranscribeArgs::default()
+        };
+        let value = serde_json::to_value(turn_json(&turn, &args)).unwrap();
+        assert_eq!(value["speaker"], "others");
+        assert_eq!(value["label"], "Remote");
+        assert!(value.get("source").is_none());
     }
 
+    #[cfg(feature = "diarization")]
     #[test]
-    fn place_refuses_a_track_beyond_any_plausible_length() {
-        let mut samples = Vec::new();
-        assert!(place(&mut samples, MAX_TRACK_SAMPLES, &[0.0]).is_err());
-        assert!(samples.is_empty());
-    }
-
-    #[test]
-    fn roles_come_microphone_first_and_ignore_other_roles() {
-        let roles: Vec<&str> = roles_present(["system", "mic", "other"])
-            .into_iter()
-            .map(|(role, _)| role)
+    fn attributed_turns_keep_both_source_and_distinct_speaker_keys() {
+        let system =
+            SourceSegment::group_words([(0.25, 0.8, "one", Some(0)), (1.25, 1.8, "two", Some(1))]);
+        let merged = merge_by_source(&[], &system);
+        let args = TranscribeArgs {
+            diarize: true,
+            others_label: "Remote".into(),
+            ..TranscribeArgs::default()
+        };
+        let turns: Vec<_> = merged
+            .turns
+            .iter()
+            .map(|turn| turn_json(turn, &args))
             .collect();
-        assert_eq!(roles, ["mic", "system"]);
-        assert!(roles_present(["other"]).is_empty());
-    }
-
-    #[test]
-    fn a_system_only_recording_is_transcribable() {
-        assert_eq!(roles_present(["system"]), [("system", Source::Others)]);
-    }
-
-    #[test]
-    fn silence_is_not_transcribed() {
-        assert!(!has_signal(&[]).unwrap());
-        assert!(!has_signal(&[0.0; 16_000]).unwrap());
-        assert!(has_signal(&[0.0, 0.2, -0.3]).unwrap());
-        assert!(has_signal(&[f32::NAN]).is_err());
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns[0].source, Some("system"));
+        assert_eq!(turns[1].source, Some("system"));
+        assert_ne!(turns[0].speaker, turns[1].speaker);
+        assert_eq!(turns[0].label, "Remote 1");
+        assert_eq!(turns[1].label, "Remote 2");
     }
 }

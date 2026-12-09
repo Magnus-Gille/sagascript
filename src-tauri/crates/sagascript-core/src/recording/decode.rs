@@ -21,7 +21,6 @@
 //! [`NativeTrackReader`] is the pull-based FLAC reader both this module and
 //! the WAV export use.
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use symphonia::core::audio::{AudioBufferRef, Signal};
@@ -34,6 +33,7 @@ use symphonia::core::probe::Hint;
 
 use super::align::{alignments, TrackAlignment};
 use super::error::RecordingError;
+use super::io::{open_member, Open};
 use super::manifest::{Manifest, RecordingState, Track};
 use super::store::load_manifest;
 use crate::audio::resample::{StreamResampleError, StreamingResampler, TARGET_SAMPLE_RATE};
@@ -66,8 +66,7 @@ pub(crate) struct NativeTrackReader {
 
 impl NativeTrackReader {
     pub(crate) fn open(path: &Path) -> Result<Self, RecordingError> {
-        let file =
-            File::open(path).map_err(|error| RecordingError::io("open a track file", &error))?;
+        let file = open_member(path, Open::Read, "open a track file")?;
         let stream = MediaSourceStream::new(Box::new(file), Default::default());
         let mut hint = Hint::new();
         hint.with_extension("flac");
@@ -205,13 +204,22 @@ pub struct TrackDecoder {
     leads: Vec<u64>,
     /// Per track: how its clock sits on the host timeline (SAGA-303).
     alignments: Vec<TrackAlignment>,
-    index: usize,
+    next_track: std::vec::IntoIter<usize>,
     current: Option<Cursor>,
     failed: bool,
 }
 
 /// Decode the tracks of the finished recording in `folder` to 16 kHz mono.
 pub fn decode_tracks(folder: &Path) -> Result<TrackDecoder, RecordingError> {
+    open_decoder(folder, None)
+}
+
+/// Decode one source role on the full recording timeline. Other audio files are never opened.
+pub(super) fn decode_track_role(folder: &Path, role: &str) -> Result<TrackDecoder, RecordingError> {
+    open_decoder(folder, Some(role))
+}
+
+fn open_decoder(folder: &Path, role: Option<&str>) -> Result<TrackDecoder, RecordingError> {
     let manifest = load_manifest(folder)?;
     if manifest.state != RecordingState::Complete {
         return Err(RecordingError::RecoveryNeeded);
@@ -225,12 +233,18 @@ pub fn decode_tracks(folder: &Path) -> Result<TrackDecoder, RecordingError> {
     }
     let leads = leading_silences(&manifest);
     let alignments = alignments(&manifest, folder);
+    let tracks: Vec<_> = manifest
+        .tracks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, track)| role.is_none_or(|role| track.role == role).then_some(index))
+        .collect();
     Ok(TrackDecoder {
         manifest,
         folder: folder.to_path_buf(),
         leads,
         alignments,
-        index: 0,
+        next_track: tracks.into_iter(),
         current: None,
         failed: false,
     })
@@ -298,24 +312,25 @@ impl TrackDecoder {
         })
     }
 
-    fn start_track(&mut self) -> Result<bool, RecordingError> {
-        let Some(track) = self.manifest.tracks.get(self.index) else {
-            return Ok(false);
+    fn start_track(&mut self) -> bool {
+        let Some(index) = self.next_track.next() else {
+            return false;
         };
+        let track = &self.manifest.tracks[index];
         self.current = Some(Cursor {
             path: self.folder.join(&track.file),
             track: track.clone(),
-            lead_remaining: self.leads[self.index],
+            lead_remaining: self.leads[index],
             next_sample: 0,
             audio: None,
             ready: Vec::new(),
         });
-        Ok(true)
+        true
     }
 
     fn advance(&mut self) -> Result<Option<TrackChunk>, RecordingError> {
         loop {
-            if self.current.is_none() && !self.start_track()? {
+            if self.current.is_none() && !self.start_track() {
                 return Ok(None);
             }
             #[expect(
@@ -340,8 +355,6 @@ impl TrackDecoder {
                 cursor.fill()?;
             }
             if cursor.ready.is_empty() {
-                // This track is done; the next one starts from its own lead.
-                self.index += 1;
                 continue;
             }
             let take = cursor.ready.len().min(CHUNK_SAMPLES);

@@ -42,6 +42,8 @@ pub struct SourceSegment {
     pub start: f64,
     pub end: f64,
     pub text: String,
+    /// Speaker identity within this track, if the track was diarized.
+    pub speaker: Option<usize>,
 }
 
 /// One turn of the merged conversation.
@@ -51,6 +53,22 @@ pub struct Turn {
     pub start: f64,
     pub end: f64,
     pub text: String,
+    /// Speaker identity within this turn's source.
+    pub speaker: Option<usize>,
+}
+
+impl Turn {
+    /// Label the source, with a one-based speaker number when one is known.
+    pub fn label(&self, me: &str, others: &str) -> String {
+        let label = match self.source {
+            Source::Me => me,
+            Source::Others => others,
+        };
+        match self.speaker {
+            Some(speaker) => format!("{label} {}", speaker as u128 + 1),
+            None => label.to_string(),
+        }
+    }
 }
 
 /// The merged conversation and what the echo guard did.
@@ -132,35 +150,51 @@ const MAX_SEGMENT_SECONDS: f64 = 15.0;
 /// into segments: a new one starts after a pause or when the current one has
 /// run [`MAX_SEGMENT_SECONDS`].
 pub fn segments_from_words(words: &[TimedWord]) -> Vec<SourceSegment> {
-    let mut segments: Vec<SourceSegment> = Vec::new();
-    let mut open: Option<SourceSegment> = None;
-    for word in words {
-        let text = word.text.trim();
-        if text.is_empty() {
-            continue;
+    SourceSegment::group_words(
+        words
+            .iter()
+            .map(|word| (word.start, word.end, word.text.as_str(), None)),
+    )
+}
+
+impl SourceSegment {
+    /// Group consecutive words of the same speaker for timing and echo
+    /// comparison. Split at pauses or speaker changes.
+    pub fn group_words<'a>(
+        words: impl IntoIterator<Item = (f64, f64, &'a str, Option<usize>)>,
+    ) -> Vec<Self> {
+        let mut segments: Vec<Self> = Vec::new();
+        let mut open: Option<Self> = None;
+        for (start, end, text, speaker) in words {
+            let text = text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            open = match open.take() {
+                Some(mut seg)
+                    if seg.speaker == speaker
+                        && start - seg.end < PAUSE_SECONDS
+                        && end - seg.start <= MAX_SEGMENT_SECONDS =>
+                {
+                    seg.end = seg.end.max(end);
+                    seg.text.push(' ');
+                    seg.text.push_str(text);
+                    Some(seg)
+                }
+                previous => {
+                    segments.extend(previous);
+                    Some(Self {
+                        start,
+                        end,
+                        text: text.into(),
+                        speaker,
+                    })
+                }
+            };
         }
-        open = match open.take() {
-            Some(mut seg)
-                if word.start - seg.end < PAUSE_SECONDS
-                    && word.end - seg.start <= MAX_SEGMENT_SECONDS =>
-            {
-                seg.end = seg.end.max(word.end);
-                seg.text.push(' ');
-                seg.text.push_str(text);
-                Some(seg)
-            }
-            previous => {
-                segments.extend(previous);
-                Some(SourceSegment {
-                    start: word.start,
-                    end: word.end,
-                    text: text.to_string(),
-                })
-            }
-        };
+        segments.extend(open);
+        segments
     }
-    segments.extend(open);
-    segments
 }
 
 /// Merge the segments of the two tracks into one conversation, ordered by
@@ -183,6 +217,7 @@ pub fn merge_by_source(mic: &[SourceSegment], system: &[SourceSegment]) -> Merge
             start: seg.start,
             end: seg.end,
             text: text.to_string(),
+            speaker: seg.speaker,
         });
     }
     for seg in system {
@@ -193,6 +228,7 @@ pub fn merge_by_source(mic: &[SourceSegment], system: &[SourceSegment]) -> Merge
                 start: seg.start,
                 end: seg.end,
                 text: text.to_string(),
+                speaker: seg.speaker,
             });
         }
     }
@@ -203,7 +239,9 @@ pub fn merge_by_source(mic: &[SourceSegment], system: &[SourceSegment]) -> Merge
     for turn in tagged {
         match turns.last_mut() {
             Some(last)
-                if last.source == turn.source && turn.start - last.end <= JOIN_GAP_SECONDS =>
+                if last.source == turn.source
+                    && last.speaker == turn.speaker
+                    && turn.start - last.end <= JOIN_GAP_SECONDS =>
             {
                 last.end = last.end.max(turn.end);
                 last.text.push(' ');
@@ -222,13 +260,7 @@ pub fn merge_by_source(mic: &[SourceSegment], system: &[SourceSegment]) -> Merge
 pub fn render_labelled(turns: &[Turn], me: &str, others: &str) -> String {
     turns
         .iter()
-        .map(|turn| {
-            let label = match turn.source {
-                Source::Me => me,
-                Source::Others => others,
-            };
-            format!("{label}: {}", turn.text)
-        })
+        .map(|turn| format!("{}: {}", turn.label(me, others), turn.text))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -242,7 +274,54 @@ mod tests {
             start,
             end,
             text: text.to_string(),
+            speaker: None,
         }
+    }
+
+    fn attributed(start: f64, end: f64, text: &str, speaker: usize) -> SourceSegment {
+        SourceSegment {
+            speaker: Some(speaker),
+            ..seg(start, end, text)
+        }
+    }
+
+    #[test]
+    fn groups_attributed_words_before_the_echo_guard_checks_them() {
+        let words = ["this", "is", "the", "same", "system", "audio"];
+        let grouped = |speaker| {
+            SourceSegment::group_words(words.iter().enumerate().map(|(index, word)| {
+                let start = index as f64 * 0.3;
+                (start, start + 0.2, *word, Some(speaker))
+            }))
+        };
+
+        let merged = merge_by_source(&grouped(0), &grouped(2));
+
+        assert_eq!(merged.echo_dropped, 1);
+        assert_eq!(sources(&merged), [Source::Others]);
+        assert_eq!(merged.turns[0].speaker, Some(2));
+    }
+
+    #[test]
+    fn keeps_numbered_speakers_distinct_across_and_within_sources() {
+        let mic = [attributed(0.0, 1.0, "mic", 0)];
+        let system = [
+            attributed(1.0, 2.0, "first", 0),
+            attributed(2.2, 2.6, "still first", 0),
+            attributed(2.7, 3.5, "second", 1),
+        ];
+
+        let merged = merge_by_source(&mic, &system);
+
+        assert_eq!(
+            sources(&merged),
+            [Source::Me, Source::Others, Source::Others]
+        );
+        assert_eq!(merged.turns[1].end, 2.6);
+        assert_eq!(
+            render_labelled(&merged.turns, "Me", "Others"),
+            "Me 1: mic\nOthers 1: first still first\nOthers 2: second"
+        );
     }
 
     fn sources(merged: &Merged) -> Vec<Source> {

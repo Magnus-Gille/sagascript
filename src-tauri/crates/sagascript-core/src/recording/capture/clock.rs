@@ -68,7 +68,7 @@ mod host {
         })
     }
 
-    fn to_ns(ticks: u64) -> u64 {
+    pub(super) fn to_ns(ticks: u64) -> u64 {
         let (numer, denom) = timebase();
         (u128::from(ticks) * u128::from(numer) / u128::from(denom)) as u64
     }
@@ -103,6 +103,12 @@ mod host {
 /// allocation, no lock.
 pub fn host_now_ns() -> u64 {
     host::now_ns()
+}
+
+/// Translate a Core Audio host timestamp to the recording's continuous clock.
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "record"))]
+pub(super) fn captured_mach_time_ns(ticks: u64, sleep_offset: u64) -> u64 {
+    host::to_ns(ticks).saturating_add(sleep_offset)
 }
 
 /// How far the clock that counts through sleep is ahead of the one that does

@@ -3,7 +3,14 @@
 // first-use steps that gate the first recording, and the text and numbers the
 // window shows. Record.svelte renders from it.
 import { isBackendError, toErrorMessage } from "./errors";
-import type { RecordingFinished, RecordingQuality, RecordingSessionInfo, RecordingWarning, RecoveryNote } from "./record-types";
+import type {
+  RecordingFinished,
+  RecordingQuality,
+  RecordingSessionInfo,
+  RecordingWarning,
+  RecordSource,
+  RecoveryNote,
+} from "./record-types";
 
 export type RecorderPhase = "idle" | "starting" | "recording" | "stopping" | "finished" | "error";
 
@@ -252,17 +259,31 @@ export interface RecordingErrorText {
 }
 
 /**
- * The text for a recorder failure, from its code (never from the backend's
- * message, which is only the fallback for a code this window does not know).
+ * The text for a recorder failure, from its code. The backend message can give
+ * details about an unavailable source or an error this window does not recognize.
  */
-export function describeRecordingError(error: Pick<RecorderError, "code"> & Partial<RecorderError>): RecordingErrorText {
+export function describeRecordingError(
+  error: Pick<RecorderError, "code"> & Partial<RecorderError>,
+  source: RecordSource = "mic",
+): RecordingErrorText {
   switch (error.code) {
     case "recording_permission_denied":
       return {
         text: "Sagascript is not allowed to use the microphone.",
         hint: "Allow microphone access for Sagascript in your system's privacy settings, then try again.",
       };
+    case "recording_system_audio_permission_denied":
+      return {
+        text: "Sagascript could not access system audio.",
+        hint: "Allow System Audio Recording for Sagascript in System Settings, then try again.",
+      };
     case "recording_source_unavailable":
+      if (source !== "mic") {
+        return {
+          text: error.message?.trim() || "The selected audio source is unavailable.",
+          hint: "Check the selected audio source, then try again.",
+        };
+      }
       return {
         text: "No microphone is available.",
         hint: "Connect or enable a microphone and check the input device in your system settings, then try again.",
@@ -274,8 +295,8 @@ export function describeRecordingError(error: Pick<RecorderError, "code"> & Part
       };
     case "recording_device_changed":
       return {
-        text: "The microphone changed or was unplugged. The recording stopped and what was captured so far is kept.",
-        hint: "Check the input device, then start a new recording.",
+        text: "The audio device changed or was disconnected. The recording stopped and what was captured so far is kept.",
+        hint: "Check the audio device, then start a new recording.",
       };
     case "recording_recovery_needed":
       return {
@@ -296,7 +317,7 @@ export function endedEarlyText(reason: string | null): string | null {
     case null:
       return null;
     case "device_changed":
-      return "The recording ended early because the microphone changed or was unplugged. What was captured is saved.";
+      return "The recording ended early because an audio device changed or was unplugged. What was captured is saved.";
     case "format_changed":
       return "The recording ended early because the microphone's audio format changed. What was captured is saved.";
     case "system_sleep":

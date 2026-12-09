@@ -7,8 +7,8 @@
 //! | `mixdown` | one file, mono | the mean of the tracks |
 //!
 //! `stereo` and `mixdown` are **derived**: the tracks are aligned by their
-//! clock offsets, mixed to mono per track, and, when the tracks were recorded
-//! at different rates, resampled to the highest one. The [`ExportReport`] says
+//! clock offsets and reliable clock drift measurements, then mixed to mono
+//! per track at the highest nominal rate. The [`ExportReport`] says
 //! so, with a note a UI can show as it is.
 //!
 //! Nothing is ever replaced: every output is created exclusively and a name
@@ -23,7 +23,8 @@ use std::path::{Component, Path, PathBuf};
 
 use rubato::{Resampler, SincFixedIn};
 
-use super::decode::{downmix_into, samples_in, start_offsets_ns, NativeTrackReader};
+use super::align::{alignments, TrackAlignment};
+use super::decode::{downmix_into, samples_in, NativeTrackReader};
 use super::encoder::{quantise, TrackEncoder};
 use super::error::RecordingError;
 use super::flac::FlacEncoder;
@@ -400,18 +401,24 @@ impl TrackStream {
         folder: &Path,
         track: &Track,
         target_rate: u32,
-        offset_ns: u64,
+        alignment: &TrackAlignment,
     ) -> Result<Self, RecordingError> {
         let channels = usize::from(track.channels);
-        let converter = (track.sample_rate != target_rate)
-            .then(|| RateConverter::new(track.sample_rate, target_rate, channels))
+        let converter = (track.sample_rate != target_rate || alignment.applies)
+            .then(|| {
+                RateConverter::new(
+                    alignment.resample_rate(track.sample_rate),
+                    target_rate,
+                    channels,
+                )
+            })
             .transpose()?;
         Ok(Self {
             reader: NativeTrackReader::open(&folder.join(&track.file))?,
             channels,
             expected_frames: track.frames,
             converter,
-            lead: samples_in(offset_ns, target_rate),
+            lead: samples_in(alignment.offset_ns, target_rate),
             ready: Vec::new(),
             position: 0,
             block: Vec::new(),
@@ -513,14 +520,15 @@ fn export_derived(
     from_rates.sort_unstable();
     from_rates.dedup();
 
-    let offsets = start_offsets_ns(manifest);
+    let track_alignments = alignments(manifest, folder);
+    let drift_corrected = used.iter().any(|&i| track_alignments[i].applies);
     let mut streams = Vec::with_capacity(used.len());
     for &i in &used {
         streams.push(TrackStream::open(
             folder,
             &manifest.tracks[i],
             target_rate,
-            offsets[i],
+            &track_alignments[i],
         )?);
     }
     let out_channels: u8 = if mixdown { 1 } else { 2 };
@@ -583,17 +591,19 @@ fn export_derived(
     }
     sink.finish()?;
 
-    let resampled_to = (!from_rates.is_empty()).then_some(target_rate);
-    let mut note = match (&resampled_to, from_rates.as_slice()) {
-        (Some(to), from) => {
-            let from: Vec<String> = from.iter().map(|rate| format!("{rate} Hz")).collect();
-            format!(
-                "derived and resampled from {} to {to} Hz",
-                from.join(" and ")
-            )
-        }
-        (None, _) => "derived from the stored tracks".to_string(),
+    let resampled_to = (!from_rates.is_empty() || drift_corrected).then_some(target_rate);
+    let mut note = if from_rates.is_empty() {
+        "derived from the stored tracks".to_string()
+    } else {
+        let from: Vec<String> = from_rates.iter().map(|rate| format!("{rate} Hz")).collect();
+        format!(
+            "derived and resampled from {} to {target_rate} Hz",
+            from.join(" and ")
+        )
     };
+    if drift_corrected {
+        note.push_str(" with clock drift corrected");
+    }
     if mixdown && used.len() > 1 {
         note.push_str("; tracks were summed");
     }
@@ -625,8 +635,8 @@ struct RateConverter {
 }
 
 impl RateConverter {
-    fn new(from: u32, to: u32, channels: usize) -> Result<Self, RecordingError> {
-        let ratio = f64::from(to) / f64::from(from);
+    fn new(from: f64, to: u32, channels: usize) -> Result<Self, RecordingError> {
+        let ratio = f64::from(to) / from;
         let resampler =
             SincFixedIn::<f32>::new(ratio, 2.0, sinc_params(), RESAMPLE_CHUNK, channels).map_err(
                 |_| RecordingError::CorruptTrack {

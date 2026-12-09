@@ -66,6 +66,33 @@ previously nonexistent destination. The GUI exporter enforces this itself;
 shell redirection is controlled by the caller. Existing CLI `--diarize-cache`
 remains the explicit cache-reuse path; this GUI MVP does not silently enable it.
 
+## Review recordings made in Sagascript
+
+In **Record**, select **Review meeting** on a finished recording to identify
+speakers and open the review. Transcription runs on each saved track independently.
+The status shows when the app reads audio, separates speakers, or transcribes speech.
+**Cancel review** remains pending until the run stops. If the review finishes first,
+the app displays the result and explains what happened.
+The resulting timeline keeps both the speaker and the microphone or system-audio
+source for each segment. Speaker corrections change the label or assignment,
+while the source stays tied to the segment. Save the editable review or export
+the reviewed transcript using the same formats as for an audio import. The
+source accompanies the edited speaker name in text and subtitle exports.
+
+```sh
+sagascript recordings transcribe ID --diarize --meeting-json > meeting.json
+sagascript meeting inspect meeting.json
+sagascript meeting export meeting.json --format vtt
+```
+
+These documents use schema version `3`. The source digest identifies the bundle
+of aligned microphone and system-audio tracks. The `recording` field includes
+the recording ID, the source of each segment, and the number of skipped echoes.
+Use **Reveal** in Record to find the original audio, or export the tracks with
+`sagascript recordings export ID --layout tracks --format wav --output DIRECTORY`.
+The review's single-file audio attachment and reprocessing apply to ordinary
+file imports.
+
 ## Document contract
 
 Schema version `1` carries source SHA-256, language/model identifiers, duration,
@@ -77,11 +104,9 @@ out-of-range times, invalid labels, and excessive counts/text. New segments are
 ordered by start/end and receive stable ordinal IDs. Rename/merge returns a new
 validated document without changing segment IDs, text, timing, or source hash.
 
-JSON exports can be reopened using `meeting inspect` and the other CLI document
-operations. The GUI opens audio/video recordings, not saved JSON documents;
-reimporting audio is a new analysis. Audio playback, text corrections, undo,
-revision-aware reprocessing, and automatic speaker naming are later roadmap
-work, not capabilities claimed by this MVP.
+Transcript JSON can be reopened with `meeting inspect` and the other CLI
+document commands. The app saves the editable document as **Review JSON**.
+Reopen it from **Transcribe** with **Open saved meeting…** to continue editing.
 
 ## Acceptance checklist
 
@@ -94,6 +119,14 @@ the previous review and the recording survive failure/cancellation, then check
 normal dictation still works.
 Also test a large-model import for memory pressure: the live dictation backend
 can retain its warm model while the separately owned meeting model is loaded.
-The public English AMI fixture is supplementary
-functional/performance evidence, not spontaneous Swedish or native Voice Memo
-quality acceptance. Record the candidate's displayed version and build ID.
+Record the candidate's displayed version and build ID. The [frozen AMI ES2003a
+fixture](benchmarks/data/meeting-evaluation/ami-ES2003a.json) is a four-speaker
+English meeting from the corpus training split. Its source WAV, decoded PCM and
+annotation hashes match the [historical baseline inputs](research/meeting-evaluation-2026-09-06/README.md).
+The [frozen ICSI Bmr013 fixture](benchmarks/data/meeting-evaluation/icsi-Bmr013.json)
+adds an unscripted 48-minute meeting with seven active speakers and overlapping
+turns from the ICSI evaluation split. Each manifest pins the official mono headset
+mix, the annotation policy and the adjacent RTTM and full-recording UEM. Use both
+reference files with the acoustic scorer in
+[the diarization evaluation guide](benchmarks/diarization-cli-evaluation.md).
+Run the signed native Voice Memos and staged meeting checks separately.

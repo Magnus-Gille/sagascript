@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Sagascript records computer audio locally when you choose System audio for a recording.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Sagascript needs microphone access to record your voice for local speech-to-text transcription. Audio never leaves your device.</string>
 </dict>

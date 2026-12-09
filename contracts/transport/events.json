@@ -186,6 +186,7 @@
     "samples": [
       {
         "bytes_written": 0,
+        "captures_system_audio": false,
         "clipped": false,
         "device_lost": false,
         "elapsed_ms": 0,
@@ -205,6 +206,7 @@
       },
       {
         "bytes_written": 7340032,
+        "captures_system_audio": false,
         "clipped": false,
         "device_lost": false,
         "elapsed_ms": 83250,
@@ -224,6 +226,7 @@
       },
       {
         "bytes_written": 7340032,
+        "captures_system_audio": false,
         "clipped": false,
         "device_lost": false,
         "elapsed_ms": 83250,
@@ -246,6 +249,7 @@
       },
       {
         "bytes_written": 7340032,
+        "captures_system_audio": false,
         "clipped": true,
         "device_lost": true,
         "elapsed_ms": 83250,
@@ -265,6 +269,7 @@
       },
       {
         "bytes_written": 7340032,
+        "captures_system_audio": false,
         "clipped": false,
         "device_lost": false,
         "elapsed_ms": 83250,
@@ -284,6 +289,7 @@
       },
       {
         "bytes_written": 7340032,
+        "captures_system_audio": false,
         "clipped": false,
         "device_lost": false,
         "elapsed_ms": 83250,
@@ -303,6 +309,7 @@
       },
       {
         "bytes_written": 7340032,
+        "captures_system_audio": false,
         "clipped": false,
         "device_lost": false,
         "elapsed_ms": 83250,

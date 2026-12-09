@@ -22,7 +22,7 @@ export type UiState = "idle" | "recording" | "loading_model" | "transcribing" | 
 export type PlainTranscriptionPhase = "decoding" | "resampling" | "loading" | "preparing" | "encoding" | "transcribing" | "finalizing";
 
 export interface PlainTranscriptionProgress {
-  /** The run id the frontend passed to `transcribe_file`; listeners ignore other runs. */
+  /** The id the frontend supplied with a file or recording review run. */
   runId: string;
   phase: PlainTranscriptionPhase;
   /** 0–100 while decoding, resampling and transcribing; `null` in the other phases. */

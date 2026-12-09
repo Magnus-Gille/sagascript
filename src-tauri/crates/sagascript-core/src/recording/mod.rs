@@ -47,6 +47,7 @@ mod io;
 pub mod journal;
 pub mod library;
 pub mod manifest;
+pub mod meeting;
 pub mod naming;
 pub mod recover;
 pub mod session;
@@ -56,6 +57,7 @@ pub mod store;
 mod test_recordings;
 #[cfg(test)]
 mod test_signals;
+pub mod transcribe;
 
 use std::path::PathBuf;
 use std::time::Duration;

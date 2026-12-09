@@ -71,6 +71,9 @@ jobs:
       - name: Use the portable whisper.cpp CPU baseline
         run: bash scripts/ci/use-portable-whisper-macos.sh
 
+      - name: Select the verified macOS ONNX Runtime archive
+        run: /usr/bin/python3 scripts/ci/use-macos-onnxruntime.py
+
       # No Rust cache (SAGA-546): see release-quality-gate.yml. The signed build compiles cold.
 
       - name: Install npm dependencies

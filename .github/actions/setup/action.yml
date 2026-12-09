@@ -129,6 +129,11 @@ runs:
       shell: bash
       run: bash scripts/ci/use-portable-whisper-macos.sh
 
+    - if: ${{ runner.os == 'macOS' }}
+      name: Select the verified macOS ONNX Runtime archive
+      shell: bash
+      run: /usr/bin/python3 scripts/ci/use-macos-onnxruntime.py
+
     # A lane without Rust (frontend-linux) caches none: rust-cache would run cargo, and the pinned
     # rust-toolchain.toml would make rustup download the toolchain just to compute the key.
     - if: ${{ inputs.rust != 'false' }}
@@ -146,7 +151,7 @@ runs:
         # re-saves a key that fully matches, so the oversized entries saved before cargo-gates.mjs started
         # passing `--config profile.dev.package."*".opt-level=0` would have been restored forever. Editing that
         # file gave the gate lanes a new key; the native lanes (no gate hash) keep theirs.
-        shared-key: ${{ inputs.cache-key }}${{ inputs.native-build != 'true' && format('-{0}', hashFiles('scripts/ci/cargo-gates.mjs')) || '' }}
+        shared-key: ${{ inputs.cache-key }}${{ inputs.native-build != 'true' && format('-{0}', hashFiles('scripts/ci/cargo-gates.mjs')) || '' }}${{ runner.os == 'macOS' && format('-{0}', hashFiles('scripts/ci/use-macos-onnxruntime.py')) || '' }}
 
     # Restore only (SAGA-546): a composite action has no post-job step, so the native build lanes save the
     # models themselves as their last step, on main, after the smoke tests downloaded what was missing

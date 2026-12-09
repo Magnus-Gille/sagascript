@@ -79,7 +79,7 @@ pub enum RecordingsAction {
 
     /// Export a recording as FLAC or WAV
     #[command(
-        long_about = "Export a finished recording.\n\n--layout tracks writes one file per track, unchanged in sample rate (FLAC is a byte copy of the stored file; WAV is 24-bit PCM) into the directory given by --output. stereo (track 1 left, track 2 right) and mixdown (the tracks added) write one file to the path given by --output at the highest sample rate of the tracks; the result is derived, the other rates are resampled, and a note says so on stderr and in the JSON output.\n\nAn existing output is never overwritten, and the output cannot be inside the recording folder. Prints the files written on stdout.",
+        long_about = "Export a finished recording.\n\n--layout tracks writes one file per track, unchanged in sample rate (FLAC is a byte copy of the stored file; WAV is 24-bit PCM) into the directory given by --output. stereo (track 1 left, track 2 right) and mixdown (the tracks added) write one file to the path given by --output at the highest nominal sample rate of the tracks. This export accounts for recorded clock offsets and reliable clock drift measurements. Export notes report resampling and drift correction on stderr and in the JSON output.\n\nAn existing output is never overwritten, and the output cannot be inside the recording folder. Prints the files written on stdout.",
         after_long_help = "EXAMPLES:\n  sagascript recordings export a1b2c3d4 --output ./takes\n  sagascript recordings export a1b2c3d4 --format wav --layout mixdown --output talk.wav\n  sagascript recordings export a1b2c3d4 --layout stereo --output talk.flac --json"
     )]
     Export {
@@ -847,6 +847,25 @@ mod tests {
             _ => panic!("expected transcribe"),
         }
         assert!(parse(&["transcribe", "x", "--json"]).json());
+    }
+
+    #[cfg(all(feature = "record", feature = "diarization"))]
+    #[test]
+    fn transcribe_meeting_json_requires_diarization_and_rejects_plain_json() {
+        let RecordingsAction::Transcribe { args, common, .. } =
+            parse(&["transcribe", "x", "--diarize", "--meeting-json"])
+        else {
+            panic!("expected transcribe");
+        };
+        assert!(args.diarize && args.meeting_json && !common.json);
+        for flags in [
+            &["--meeting-json"][..],
+            &["--diarize", "--meeting-json", "--json"],
+        ] {
+            let mut argv = vec!["sagascript", "recordings", "transcribe", "x"];
+            argv.extend_from_slice(flags);
+            assert!(Cli::try_parse_from(argv).is_err());
+        }
     }
 
     #[cfg(feature = "record")]

@@ -464,6 +464,26 @@ function normalizeSpeakerHint(value: unknown): Record<string, unknown> | null {
   return source;
 }
 
+function normalizeRecording(value: unknown, segments: MeetingSegment[]): NonNullable<MeetingTranscript["recording"]> | null {
+  const source = record(value);
+  if (!source || !hasOnlyKeys(source, ["recording_id", "segment_tracks", "echo_dropped"])) return null;
+  const id = strictStringValue(source.recording_id, UPDATE_RECOVERY_LIMITS.maxIdLength, false);
+  const tracks = record(source.segment_tracks);
+  const echoes = source.echo_dropped;
+  if (id === null || Array.from(id).length > 128 || /\p{Cc}/u.test(id) || !tracks || !integerNumber(echoes, 0, Number.MAX_SAFE_INTEGER))
+    return null;
+
+  const ids = new Set(segments.map((segment) => segment.id));
+  const entries = Object.entries(tracks);
+  if (entries.length !== segments.length || ids.size !== segments.length) return null;
+  const normalized: [string, "mic" | "system"][] = [];
+  for (const [segmentId, track] of entries) {
+    if (!ids.has(segmentId) || (track !== "mic" && track !== "system")) return null;
+    normalized.push([segmentId, track]);
+  }
+  return { recording_id: id, segment_tracks: Object.fromEntries(normalized), echo_dropped: echoes };
+}
+
 function normalizeTranscript(value: unknown): MeetingTranscript | null {
   const source = record(value);
   if (!source) return null;
@@ -478,6 +498,10 @@ function normalizeTranscript(value: unknown): MeetingTranscript | null {
   const model = stringValue(source.model, UPDATE_RECOVERY_LIMITS.maxModelLength);
   if (sourceSha === null || language === null || model === null) return null;
   const schemaVersion = integerValue(source.schema_version, 0, 100);
+  const recording =
+    source.recording === undefined || source.recording === null ? source.recording : normalizeRecording(source.recording, segments);
+  if (source.recording !== undefined && source.recording !== null && recording === null) return null;
+  if ((schemaVersion === 3) !== (recording !== undefined && recording !== null)) return null;
   const diarization =
     source.diarization === undefined || source.diarization === null
       ? source.diarization === null
@@ -517,6 +541,7 @@ function normalizeTranscript(value: unknown): MeetingTranscript | null {
     segments,
     speakers,
   };
+  if (source.recording !== undefined) normalized.recording = recording;
   if (source.diarization !== undefined) normalized.diarization = diarization;
   if (source.speaker_hint !== undefined) normalized.speaker_hint = speakerHint as MeetingTranscript["speaker_hint"];
   if (source.speaker_hint_satisfied !== undefined) normalized.speaker_hint_satisfied = hintSatisfied as boolean | null;
@@ -693,7 +718,11 @@ function normalizePayload(value: unknown): UpdateRecoveryPayload | null {
   const dictationText = dictationSource === null ? null : stringValue(dictationSource.text, UPDATE_RECOVERY_LIMITS.maxTextLength);
   const dictation = dictationText === null ? null : { text: dictationText };
   const rawMeetings = boundedArray(source.meetings, UPDATE_RECOVERY_LIMITS.maxRecoveryEntries);
-  if (rawMeetings.some((meeting) => hasKeyDeep(meeting, "diarization") && normalizeMeeting(meeting) === null)) {
+  if (
+    rawMeetings.some(
+      (meeting) => (hasKeyDeep(meeting, "diarization") || hasKeyDeep(meeting, "recording")) && normalizeMeeting(meeting) === null,
+    )
+  ) {
     return null;
   }
   return {
