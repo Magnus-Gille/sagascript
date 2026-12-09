@@ -9,16 +9,19 @@
     deleteRecording,
     getRecordingFolderInfo,
     getRecordingSession,
+    getSystemAudioUnavailable,
     listRecordings,
     readRecorderSettings,
     recoverRecordings,
     revealRecording,
     setRecordingDirectory,
     setRecordingQuality,
+    setRecordingSource,
     startRecordingSession,
     stopRecordingSession,
     transcribeRecording,
   } from "./record-api";
+  import RecordSourcePicker from "./RecordSourcePicker.svelte";
   import { RECORDING_PLAYBACK_FALLBACK, recordingAudioUrl } from "./record-playback";
   import {
     canStart,
@@ -47,7 +50,14 @@
     type RecorderAction,
     type RecorderError,
   } from "./record-state";
-  import type { RecordingFolderInfo, RecordingQuality, RecordingSessionInfo, RecordingSummary, RecoveryNote } from "./record-types";
+  import type {
+    RecordingFolderInfo,
+    RecordingQuality,
+    RecordSource,
+    RecordingSessionInfo,
+    RecordingSummary,
+    RecoveryNote,
+  } from "./record-types";
 
   interface Props {
     /** See RECORDING_PLAYBACK_FALLBACK; a prop so a test can exercise both. */
@@ -62,6 +72,21 @@
 
   let recorder = $state(initialRecorderState);
   let quality = $state<RecordingQuality>("lossless");
+  let source = $state<RecordSource>("mic");
+  /** Why system audio is off here; null when on, undefined until checked (then it cannot be chosen). */
+  let systemUnavailable = $state<string | null | undefined>(undefined);
+  let sourceSave = 0;
+  // Saves of the source still in flight: Start waits for them, so a recording
+  // always sees the source the picker shows.
+  let sourceSaving = $state(0);
+  /** The saved source is known; until then the picker is off, so a choice cannot be overwritten by the late answer. */
+  let sourceLoaded = $state(false);
+  // Saves run one after another, and a failed one goes back to the source the
+  // settings really hold (the last that was written), not to another pending choice.
+  let sourceQueue: Promise<unknown> = Promise.resolve();
+  let savedSource: RecordSource = "mic";
+  /** Saved as `system` where nothing can be recorded from it: starting would fail, so it is blocked. */
+  const sourceBlocked = $derived((source === "system" && systemUnavailable !== null) || sourceSaving > 0);
   let folder = $state<RecordingFolderInfo | null>(null);
   let recordings = $state<RecordingSummary[]>([]);
   let recovery = $state<RecoveryNote[]>([]);
@@ -146,6 +171,9 @@
         readRecorderSettings().then(
           (settings) => {
             quality = settings.recording_quality;
+            source = settings.recording_source;
+            savedSource = settings.recording_source;
+            sourceLoaded = true;
             dispatch({
               type: "first-use-loaded",
               folderConfirmed: settings.recording_folder_confirmed,
@@ -153,6 +181,10 @@
             });
           },
           (error) => fail(error),
+        ),
+        getSystemAudioUnavailable().then(
+          (reason) => (systemUnavailable = reason),
+          () => (systemUnavailable = "this computer could not be checked"),
         ),
         refreshFolder(),
         refreshRecordings(),
@@ -186,7 +218,7 @@
   });
 
   async function start() {
-    if (!canStart(recorder)) return;
+    if (!canStart(recorder) || sourceBlocked) return;
     actionError = null;
     statusMessage = "";
     transcripts = {};
@@ -224,6 +256,26 @@
     } catch (error) {
       quality = previous;
       fail(error);
+    }
+  }
+
+  async function chooseSource(next: RecordSource) {
+    if (active || !sourceLoaded || next === source) return;
+    const save = ++sourceSave;
+    source = next;
+    actionError = null;
+    sourceSaving += 1;
+    const write = sourceQueue.catch(() => undefined).then(() => setRecordingSource(next));
+    sourceQueue = write;
+    try {
+      await write;
+      savedSource = next;
+    } catch (error) {
+      // A newer choice already replaced this one: its outcome decides.
+      if (save === sourceSave) source = savedSource;
+      fail(error);
+    } finally {
+      sourceSaving -= 1;
     }
   }
 
@@ -439,7 +491,7 @@
     <button
       type="button"
       class="primary big"
-      disabled={!canStart(recorder)}
+      disabled={!canStart(recorder) || sourceBlocked}
       aria-describedby={step === "done" ? undefined : "first-use"}
       onclick={() => void start()}
     >
@@ -491,6 +543,13 @@
       <button type="button" class="primary" onclick={() => void acknowledgeConsent()}>I understand</button>
     </section>
   {/if}
+
+  <RecordSourcePicker
+    {source}
+    unavailableReason={systemUnavailable}
+    disabled={active || !sourceLoaded}
+    onchoose={(next) => void chooseSource(next)}
+  />
 
   <fieldset class="quality" disabled={active}>
     <legend>Quality</legend>
