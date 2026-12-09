@@ -33,7 +33,10 @@ Tick each line per OS (macOS / Windows); note the build identity (tray menu) nex
 
 ## System audio and meeting acceptance
 
-Use the signed candidate on Apple Silicon with macOS 14.4 or newer and on Windows 11.
+Use a signed candidate on Apple Silicon with macOS 14.4 or newer. For the
+Windows 11 staged recording, use the exact internally verified package from the
+[Windows candidate workflow](windows-release.md#candidate-workflow). The stable
+Windows signing requirement is documented in [Windows release](windows-release.md).
 Keep the source audio and transcripts local. Use a staged call with one local speaker and
 at least two consenting remote speakers. Note the build revision, OS, output device, model
 and language. Keep microphone and system audio on separate tracks for the 30-minute test.

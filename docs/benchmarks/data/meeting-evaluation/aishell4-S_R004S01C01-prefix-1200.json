@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "status": "reference_window_verified_audio_pending",
+  "corpus": "AISHELL-4 (SLR111)",
+  "release_source": "https://www.openslr.org/111/",
+  "source_revision": "aada72727856313b19d4a030383c426364931dbf",
+  "recording_id": "S_R004S01C01",
+  "split": {
+    "name": "test",
+    "selection": "Of the four smallest individual test FLACs by published byte count, choose the first with five or more reference speakers and annotated overlap in the first 1200 seconds. Selection used annotations alone."
+  },
+  "language": "zh",
+  "source_audio": {
+    "url": "https://huggingface.co/datasets/AISHELL/AISHELL-4/resolve/aada72727856313b19d4a030383c426364931dbf/test/wav/S_R004S01C01.flac",
+    "sha256_lfs": "89ce19bfdf94fab9648cf1a67b0d1dd963b118c72080b22241833b56baa42ff7",
+    "bytes": 239206836,
+    "verified_locally": false
+  },
+  "evaluation_input": {
+    "start_seconds": 0,
+    "end_seconds": 1200,
+    "source_channel_zero_based": 0,
+    "output_sample_rate_hz": 16000,
+    "output_channels": 1,
+    "output_pcm_format": "s16le",
+    "decoded_pcm_sha256": null,
+    "policy": "Use array channel 1 before resampling to 16000 Hz and trimming the resulting mono signal to the first 19200000 samples. Record the exact conversion tool and output checksums before inference."
+  },
+  "reference": {
+    "rttm_url": "https://huggingface.co/datasets/AISHELL/AISHELL-4/resolve/aada72727856313b19d4a030383c426364931dbf/test/TextGrid/S_R004S01C01.rttm",
+    "rttm_sha256": "637717fa070944580ebc8495589d0527a9c6c4c136b5f558b205c0d5d3b0fbea",
+    "textgrid_url": "https://huggingface.co/datasets/AISHELL/AISHELL-4/resolve/aada72727856313b19d4a030383c426364931dbf/test/TextGrid/S_R004S01C01.TextGrid",
+    "textgrid_sha256": "0cad5eb74526f99cc72e330f83cd59115298c2cadc60eaa71e3102d6d62ec51f",
+    "annotation_duration_seconds": 2345.908,
+    "window_active_speakers": 5,
+    "window_intervals": 143,
+    "window_speaker_seconds": 1081.3903,
+    "window_overlap_seconds": 11.5048,
+    "uem_line": "S_R004S01C01 1 0.000 1200.000",
+    "uem_sha256": "b31cb8f22d8dc761c2869b67b3670710526dd557bb19c32f808739bf2da5da4c"
+  },
+  "scorer_sanity": {
+    "binary_sha256": "e505fb274f0e2021abacae3109159da7ad47de62f2baee207a45614f5fdecae2",
+    "collar_seconds": [
+      0,
+      0.25
+    ],
+    "reference_copy_der": 0.0,
+    "silent_der": 1.0,
+    "note": "Matching-reference and silent synthetic hypotheses validate the scoring inputs only."
+  },
+  "license": {
+    "name": "CC BY-SA 4.0",
+    "url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "attribution": "AISHELL-4, Beijing Shell Shell Technology Co., Ltd., provided through OpenSLR SLR111. See Fu et al., Interspeech 2021.",
+    "paper": "https://www.isca-archive.org/interspeech_2021/fu21b_interspeech.html"
+  },
+  "model_training_overlap": "Unknown. The chosen recording is in the corpus test split."
+}

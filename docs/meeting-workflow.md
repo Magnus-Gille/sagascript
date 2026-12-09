@@ -129,4 +129,11 @@ turns from the ICSI evaluation split. Each manifest pins the official mono heads
 mix, the annotation policy and the adjacent RTTM and full-recording UEM. Use both
 reference files with the acoustic scorer in
 [the diarization evaluation guide](benchmarks/diarization-cli-evaluation.md).
-Run the signed native Voice Memos and staged meeting checks separately.
+Run the signed native Voice Memos check and the platform-specific
+[staged recording checks](recorder-hardware-checklist.md#system-audio-and-meeting-acceptance)
+separately. For the Mandarin stress test, the
+[AISHELL-4 reference window](benchmarks/data/meeting-evaluation/aishell4-S_R004S01C01-prefix-1200.json)
+pins 20 minutes from the test split and records the verified speaker-time
+reference. Source audio decoding and candidate DER/CER for that window are pending.
+Swedish, Finnish and Norwegian meeting acceptance still need separately reviewed
+recordings.
