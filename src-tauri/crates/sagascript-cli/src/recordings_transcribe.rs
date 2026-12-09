@@ -20,6 +20,7 @@ use sagascript_core::recording::{
     RecordingError, Source, SourceSegment, TimedWord, Turn,
 };
 use sagascript_core::settings::Settings;
+use sagascript_core::transcription::diagnostics::without_prompt_echo;
 use sagascript_core::transcription::pianissimo_backend::PianissimoBackend;
 use sagascript_core::transcription::{TranscribeOptions, TranscribeRequest, WhisperBackend};
 
@@ -237,6 +238,7 @@ fn has_signal(samples: &[f32]) -> Result<bool, DictationError> {
 fn track_samples(folder: &Path, role: &str) -> Result<Vec<f32>, DictationError> {
     let mut samples: Vec<f32> = Vec::new();
     for chunk in decode_tracks(folder)? {
+        crate::cancel::check()?;
         let chunk = chunk?;
         if chunk.role != role {
             continue;
@@ -364,7 +366,8 @@ impl Engine {
                         }
                     });
                 backend.transcribe_segments(request).map(|segments| {
-                    segments
+                    // A vocabulary hint the decoder reads back is not speech.
+                    without_prompt_echo(segments, options.prompt.as_deref())
                         .into_iter()
                         // Whisper invents text over silence; its own estimate says so.
                         .filter(|segment| segment.no_speech_prob <= MAX_NO_SPEECH_PROB)
