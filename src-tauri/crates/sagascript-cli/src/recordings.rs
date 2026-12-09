@@ -103,6 +103,24 @@ pub enum RecordingsAction {
         common: Common,
     },
 
+    /// Transcribe a recording, telling the speakers apart by audio source
+    #[cfg(feature = "record")]
+    #[command(
+        long_about = "Transcribe a finished recording. A recording with a microphone track and a system-audio track is transcribed track by track and merged by time into one conversation: lines starting 'Me:' come from the microphone, lines starting 'Others:' from what the computer played (the other people on a call). Use --me-label and --others-label to change the names.\n\nWithout headphones the microphone also hears the loudspeakers; a microphone segment that repeats a system segment word for word at the same time is left out as an echo, and the number left out is reported. A recording with one track is transcribed as plain text. A silent track is skipped. A recording that was interrupted must be recovered first ('sagascript recordings recover').\n\nWith --json the output has the text, the model, the tracks used and one entry per turn with its speaker id (me or others), label and times in seconds.",
+        after_long_help = "EXAMPLES:\n  sagascript recordings transcribe a1b2c3d4\n  sagascript recordings transcribe a1b2c3d4 --language sv --me-label Magnus --others-label Kund\n  sagascript recordings transcribe a1b2c3d4 --model pianissimo-sv --json"
+    )]
+    Transcribe {
+        /// Folder name, recording id (prefix of 6 or more characters) or folder path
+        #[arg(value_name = "ID_OR_FOLDER")]
+        target: String,
+
+        #[command(flatten)]
+        args: crate::recordings_transcribe::TranscribeArgs,
+
+        #[command(flatten)]
+        common: Common,
+    },
+
     /// Finish recordings that a crash or power loss interrupted
     #[command(
         long_about = "Finish interrupted recordings. A recording is interrupted when the process that wrote it died; its folder is still marked 'recording'. Recovery keeps every complete frame of audio, moves any bytes after the last complete frame to a '.tail' file instead of deleting them, and marks the recording complete and recovered.\n\nWithout an argument every interrupted recording in the folder is recovered. A recording that another process is still writing is never touched.",
@@ -139,6 +157,8 @@ impl RecordingsAction {
     /// Whether the run was asked for `--json`.
     pub fn json(&self) -> bool {
         match self {
+            #[cfg(feature = "record")]
+            Self::Transcribe { common, .. } => common.json,
             Self::List { common }
             | Self::Show { common, .. }
             | Self::Export { common, .. }
@@ -201,6 +221,15 @@ pub fn run(args: RecordingsArgs, out: &Out) -> Result<(), DictationError> {
         } => {
             let (root, name) = locate(&common, &target, &stored)?;
             export(&root, &name, format, layout, &output, common.json, out)
+        }
+        #[cfg(feature = "record")]
+        RecordingsAction::Transcribe {
+            target,
+            args,
+            common,
+        } => {
+            let (root, name) = locate(&common, &target, &stored)?;
+            crate::recordings_transcribe::run(&root, &name, &args, common.json, &stored, out)
         }
         RecordingsAction::Recover { target, common } => {
             let (root, name) = match &target {
@@ -787,6 +816,53 @@ mod tests {
         }
         assert!(parse(&["list", "--json"]).json());
         assert!(!parse(&["list"]).json());
+    }
+
+    #[cfg(feature = "record")]
+    #[test]
+    fn transcribe_parses_the_run_flags_and_the_labels() {
+        match parse(&[
+            "transcribe",
+            "a1b2c3",
+            "--language",
+            "sv",
+            "--model",
+            "pianissimo-sv",
+            "--me-label",
+            "Magnus",
+            "--json",
+        ]) {
+            RecordingsAction::Transcribe {
+                target,
+                args,
+                common,
+            } => {
+                assert_eq!(target, "a1b2c3");
+                assert_eq!(args.language.as_deref(), Some("sv"));
+                assert_eq!(args.model.as_deref(), Some("pianissimo-sv"));
+                assert_eq!(args.me_label, "Magnus");
+                assert_eq!(args.others_label, "Others");
+                assert!(common.json);
+            }
+            _ => panic!("expected transcribe"),
+        }
+        assert!(parse(&["transcribe", "x", "--json"]).json());
+    }
+
+    #[cfg(feature = "record")]
+    #[test]
+    fn transcribe_refuses_a_profile_together_with_a_language() {
+        use clap::CommandFactory;
+        let argv = [
+            "recordings",
+            "transcribe",
+            "x",
+            "--profile",
+            "p",
+            "-l",
+            "sv",
+        ];
+        assert!(crate::Cli::command().try_get_matches_from(argv).is_err());
     }
 
     #[test]

@@ -159,7 +159,24 @@ pub(crate) fn prepare(
     stored: &Settings,
     save_only: bool,
 ) -> Result<Prepared, DictationError> {
-    let request = RunRequest::from(args);
+    prepare_with(
+        RunRequest::from(args),
+        args.model.as_deref(),
+        args.prompt.is_some() || args.prompt_file.is_some(),
+        stored,
+        save_only,
+    )
+}
+
+/// [`prepare`] for a caller that has its own arguments: `model` is the
+/// explicit `--model`, `hinted` whether a hint or a hint file was given.
+pub(crate) fn prepare_with(
+    request: RunRequest<'_>,
+    model: Option<&str>,
+    hinted: bool,
+    stored: &Settings,
+    save_only: bool,
+) -> Result<Prepared, DictationError> {
     let selection = request.select(stored)?;
     let profile = &selection.profile;
     let language = selection.language;
@@ -168,25 +185,24 @@ pub(crate) fn prepare(
     let selected_model = if save_only {
         None
     } else {
-        let mut selected =
-            resolve_record_model_for_profile(stored, profile, language, args.model.as_deref())?;
+        let mut selected = resolve_record_model_for_profile(stored, profile, language, model)?;
         // Pianissimo has no decoder hints. When it was only implied by
         // "recommended" (no --model, profile on Auto or a language override),
         // decode with the recommended Whisper model instead of failing.
-        let implicit_pianissimo = args.model.is_none()
+        let implicit_pianissimo = model.is_none()
             && (selection.language_overridden()
                 || stored
                     .profile_models
                     .get(&profile.id)
                     .is_none_or(|p| *p == sagascript_core::settings::FileModelPreference::Auto));
-        if matches!(selected, RecordModel::Pianissimo(_))
-            && implicit_pianissimo
-            && (args.prompt.is_some() || args.prompt_file.is_some())
-        {
+        if matches!(selected, RecordModel::Pianissimo(_)) && implicit_pianissimo && hinted {
             selected = RecordModel::Whisper(WhisperModel::recommended(language));
         }
         if matches!(selected, RecordModel::Pianissimo(_)) {
-            validate_pianissimo_record_options(args.prompt.is_some(), args.prompt_file.is_some())?;
+            validate_pianissimo_record_options(
+                request.prompt.is_some(),
+                request.prompt_file.is_some(),
+            )?;
         }
         Some(selected)
     };

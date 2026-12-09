@@ -101,6 +101,54 @@ fn is_echo(mic: &SourceSegment, system: &[SourceSegment]) -> bool {
     })
 }
 
+/// One recognised word with its time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimedWord {
+    pub text: String,
+    pub start: f64,
+    pub end: f64,
+}
+
+/// A pause this long between two words ends a segment.
+const PAUSE_SECONDS: f64 = 1.0;
+/// A segment never runs longer than this; it is cut at the next word.
+const MAX_SEGMENT_SECONDS: f64 = 15.0;
+
+/// Group the words of an engine that reports words but no segments (Pianissimo)
+/// into segments: a new one starts after a pause or when the current one has
+/// run [`MAX_SEGMENT_SECONDS`].
+pub fn segments_from_words(words: &[TimedWord]) -> Vec<SourceSegment> {
+    let mut segments: Vec<SourceSegment> = Vec::new();
+    let mut open: Option<SourceSegment> = None;
+    for word in words {
+        let text = word.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        open = match open.take() {
+            Some(mut seg)
+                if word.start - seg.end < PAUSE_SECONDS
+                    && word.end - seg.start <= MAX_SEGMENT_SECONDS =>
+            {
+                seg.end = seg.end.max(word.end);
+                seg.text.push(' ');
+                seg.text.push_str(text);
+                Some(seg)
+            }
+            previous => {
+                segments.extend(previous);
+                Some(SourceSegment {
+                    start: word.start,
+                    end: word.end,
+                    text: text.to_string(),
+                })
+            }
+        };
+    }
+    segments.extend(open);
+    segments
+}
+
 /// Merge the segments of the two tracks into one conversation, ordered by
 /// start time (the microphone first on a tie), echo dropped, neighbouring
 /// turns of one source joined.
@@ -290,6 +338,45 @@ mod tests {
             render_labelled(&merged.turns, "Me", "Others"),
             "Others: hello\nMe: hi"
         );
+    }
+
+    fn word(text: &str, start: f64, end: f64) -> TimedWord {
+        TimedWord {
+            text: text.to_string(),
+            start,
+            end,
+        }
+    }
+
+    #[test]
+    fn words_close_together_form_one_segment() {
+        let words = [word("hej", 0.0, 0.4), word(" då", 0.5, 0.9)];
+        let segments = segments_from_words(&words);
+        assert_eq!(segments, [seg(0.0, 0.9, "hej då")]);
+    }
+
+    #[test]
+    fn a_pause_starts_a_new_segment() {
+        let words = [word("hej", 0.0, 0.4), word("då", 2.0, 2.4)];
+        assert_eq!(segments_from_words(&words).len(), 2);
+    }
+
+    #[test]
+    fn a_long_run_of_words_is_cut() {
+        let words: Vec<TimedWord> = (0..40)
+            .map(|i| word("ord", f64::from(i) * 0.5, f64::from(i) * 0.5 + 0.4))
+            .collect();
+        let segments = segments_from_words(&words);
+        assert!(segments.len() >= 2);
+        assert!(segments
+            .iter()
+            .all(|s| s.end - s.start <= MAX_SEGMENT_SECONDS));
+    }
+
+    #[test]
+    fn no_words_give_no_segments() {
+        assert!(segments_from_words(&[]).is_empty());
+        assert!(segments_from_words(&[word("  ", 0.0, 1.0)]).is_empty());
     }
 
     #[test]

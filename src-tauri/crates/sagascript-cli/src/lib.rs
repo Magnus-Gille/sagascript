@@ -37,6 +37,8 @@ pub mod record;
 mod recorder;
 mod recording_text;
 pub mod recordings;
+#[cfg(feature = "record")]
+mod recordings_transcribe;
 pub mod transcribe;
 
 use std::path::PathBuf;
@@ -1330,7 +1332,10 @@ mod tests {
             .expect("recordings subcommand missing");
         let help = get_long_help(sub);
         assert!(help.contains("EXAMPLES:"));
-        for action in ["list", "show", "export", "recover", "delete"] {
+        let mut actions = vec!["list", "show", "export", "recover", "delete"];
+        #[cfg(feature = "record")]
+        actions.push("transcribe");
+        for action in actions {
             let action_cmd = sub
                 .find_subcommand(action)
                 .unwrap_or_else(|| panic!("recordings {action} missing"));

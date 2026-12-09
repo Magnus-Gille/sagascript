@@ -69,7 +69,10 @@ pub fn default_recordings_dir() -> PathBuf {
         .join("Sagascript")
 }
 
-pub use by_source::{merge_by_source, render_labelled, Merged, Source, SourceSegment, Turn};
+pub use by_source::{
+    merge_by_source, render_labelled, segments_from_words, Merged, Source, SourceSegment,
+    TimedWord, Turn,
+};
 pub use capture::{
     test_source_requested, SyntheticConfig, SyntheticSource, SYNTHETIC_DEVICE_NAME, TEST_SOURCE_ENV,
 };
