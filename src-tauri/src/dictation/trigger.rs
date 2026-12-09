@@ -59,6 +59,10 @@ pub(crate) fn handle_hotkey_event(
     match state {
         hotkey::BareHotkeyState::Pressed => {
             info!("Hotkey pressed: {shortcut}");
+            // Alt is still down here; without a key in between Windows would
+            // read its release as a lone Alt tap and open the app's menu.
+            #[cfg(target_os = "windows")]
+            hotkey::mask_alt_menu_activation(shortcut);
             #[cfg(target_os = "macos")]
             let pressed_target = platform::macos::frontmost_pid();
             #[cfg(target_os = "macos")]
