@@ -343,7 +343,10 @@ impl Engine {
         let seconds = samples.len() as f64 / f64::from(TARGET_SAMPLE_RATE);
         let bar = (seconds > 10.0).then(|| {
             let pb = ProgressBar::new(100);
-            pb.set_style(ProgressStyle::with_template("  Transcribing [{bar:40}] {pos}%").unwrap());
+            pb.set_style(
+                ProgressStyle::with_template("  Transcribing [{bar:40}] {pos}%")
+                    .unwrap_or_else(|_| ProgressStyle::default_bar()),
+            );
             pb
         });
         if bar.is_none() {
