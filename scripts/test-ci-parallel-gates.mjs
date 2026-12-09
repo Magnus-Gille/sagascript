@@ -199,14 +199,15 @@ test("every lane that runs Python selects the supported runtime first", () => {
   assert.equal(actionInput(action, setupStep(workflow.job("msrv-linux")), "python"), "false");
 });
 
-test("the Rust cache key follows the gate list for the lanes that run gates, and for no other lane", () => {
+test("the Rust cache key includes the gate and ONNX selector hashes only for their affected lanes", () => {
   // rust-cache saves only under a new key, so a changed gate list needs one to get its artifacts cached; a lane
   // that never runs the gates (the native build lanes) must not lose its cache to a gate change.
   const action = loadAction("setup");
   const cache = action.steps.find((step) => step.uses?.startsWith("Swatinem/rust-cache@"));
   assert.equal(
     cache.with["shared-key"],
-    "${{ inputs.cache-key }}${{ inputs.native-build != 'true' && format('-{0}', hashFiles('scripts/ci/cargo-gates.mjs')) || '' }}",
+    "${{ inputs.cache-key }}${{ inputs.native-build != 'true' && format('-{0}', hashFiles('scripts/ci/cargo-gates.mjs')) || '' }}" +
+      "${{ runner.os == 'macOS' && format('-{0}', hashFiles('scripts/ci/use-macos-onnxruntime.py')) || '' }}",
   );
   // Only main saves: a cache saved from a PR or tag ref is unreadable by other runs and evicts shared ones (SAGA-546).
   assert.equal(cache.with["save-if"], "${{ github.ref == 'refs/heads/main' }}");
