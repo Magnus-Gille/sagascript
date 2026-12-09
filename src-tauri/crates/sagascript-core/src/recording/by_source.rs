@@ -1,0 +1,300 @@
+//! Speakers by audio source (SAGA-289 follow-up): a recording that holds a
+//! `mic` track and a `system` track is transcribed track by track, and the
+//! two lists of segments are merged by time into one conversation whose
+//! speakers are *where the sound came from*: the microphone ("me") or what the
+//! computer played ("others").
+//!
+//! Pure functions over timed text, so every rule is unit-tested without audio
+//! or a model. Decoding and transcribing live in the callers.
+//!
+//! # Echo
+//!
+//! Without headphones the microphone also hears the loudspeakers, so the same
+//! words can come out of both tracks. There is no echo cancellation yet
+//! (design §4.6, SAGA-309). [`merge_by_source`] therefore drops a microphone
+//! segment only when it overlaps a system segment in time **and** nearly all
+//! its words are in that system segment. A wrong drop deletes the user's own
+//! words, so the rule is conservative and the number of drops is reported.
+
+use std::collections::HashSet;
+
+/// Where a stretch of speech came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Source {
+    /// The microphone: the person at this computer.
+    Me,
+    /// What the computer played: everyone else on the call.
+    Others,
+}
+
+impl Source {
+    /// Stable id for JSON output: `me` or `others`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Me => "me",
+            Self::Others => "others",
+        }
+    }
+}
+
+/// One timed piece of text from a single track, in seconds on the recording's
+/// timeline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceSegment {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+/// One turn of the merged conversation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Turn {
+    pub source: Source,
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+/// The merged conversation and what the echo guard did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Merged {
+    pub turns: Vec<Turn>,
+    /// Microphone segments dropped as echo of the system track.
+    pub echo_dropped: usize,
+}
+
+/// How far (seconds) a microphone segment may sit from a system segment and
+/// still count as overlapping it: the room's delay plus Whisper's coarse
+/// segment times.
+const ECHO_WINDOW_SECONDS: f64 = 1.0;
+/// The share of a microphone segment's words that must also be in the system
+/// segment for it to be echo.
+const ECHO_WORD_SHARE: f64 = 0.8;
+/// Fewer words than this are never dropped: "yes" at the same moment as a
+/// "yes" from the call is far likelier two people than an echo.
+const ECHO_MIN_WORDS: usize = 3;
+/// Same-source turns closer than this are joined into one turn.
+const JOIN_GAP_SECONDS: f64 = 1.5;
+
+/// Words of `text` for comparison: lower case, letters and digits only.
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn overlaps(a: &SourceSegment, b: &SourceSegment) -> bool {
+    a.start < b.end + ECHO_WINDOW_SECONDS && b.start < a.end + ECHO_WINDOW_SECONDS
+}
+
+/// Whether `mic` is an echo of something in `system`.
+fn is_echo(mic: &SourceSegment, system: &[SourceSegment]) -> bool {
+    let mic_words = words(&mic.text);
+    if mic_words.len() < ECHO_MIN_WORDS {
+        return false;
+    }
+    system.iter().filter(|seg| overlaps(mic, seg)).any(|seg| {
+        let heard: HashSet<String> = words(&seg.text).into_iter().collect();
+        let shared = mic_words.iter().filter(|w| heard.contains(*w)).count();
+        shared as f64 / mic_words.len() as f64 >= ECHO_WORD_SHARE
+    })
+}
+
+/// Merge the segments of the two tracks into one conversation, ordered by
+/// start time (the microphone first on a tie), echo dropped, neighbouring
+/// turns of one source joined.
+pub fn merge_by_source(mic: &[SourceSegment], system: &[SourceSegment]) -> Merged {
+    let mut echo_dropped = 0;
+    let mut tagged: Vec<Turn> = Vec::with_capacity(mic.len() + system.len());
+    for seg in mic {
+        let text = seg.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if is_echo(seg, system) {
+            echo_dropped += 1;
+            continue;
+        }
+        tagged.push(Turn {
+            source: Source::Me,
+            start: seg.start,
+            end: seg.end,
+            text: text.to_string(),
+        });
+    }
+    for seg in system {
+        let text = seg.text.trim();
+        if !text.is_empty() {
+            tagged.push(Turn {
+                source: Source::Others,
+                start: seg.start,
+                end: seg.end,
+                text: text.to_string(),
+            });
+        }
+    }
+    // Stable sort: the microphone segments were pushed first, so they win ties.
+    tagged.sort_by(|a, b| a.start.total_cmp(&b.start));
+
+    let mut turns: Vec<Turn> = Vec::with_capacity(tagged.len());
+    for turn in tagged {
+        match turns.last_mut() {
+            Some(last)
+                if last.source == turn.source && turn.start - last.end <= JOIN_GAP_SECONDS =>
+            {
+                last.end = last.end.max(turn.end);
+                last.text.push(' ');
+                last.text.push_str(&turn.text);
+            }
+            _ => turns.push(turn),
+        }
+    }
+    Merged {
+        turns,
+        echo_dropped,
+    }
+}
+
+/// The conversation as text, one line per turn: `Me: ...` / `Others: ...`.
+pub fn render_labelled(turns: &[Turn], me: &str, others: &str) -> String {
+    turns
+        .iter()
+        .map(|turn| {
+            let label = match turn.source {
+                Source::Me => me,
+                Source::Others => others,
+            };
+            format!("{label}: {}", turn.text)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seg(start: f64, end: f64, text: &str) -> SourceSegment {
+        SourceSegment {
+            start,
+            end,
+            text: text.to_string(),
+        }
+    }
+
+    fn sources(merged: &Merged) -> Vec<Source> {
+        merged.turns.iter().map(|t| t.source).collect()
+    }
+
+    #[test]
+    fn orders_by_start_and_labels_the_source() {
+        let mic = [
+            seg(10.0, 12.0, "How are you"),
+            seg(30.0, 32.0, "Fine thanks"),
+        ];
+        let system = [
+            seg(0.0, 3.0, "Hello everyone"),
+            seg(20.0, 24.0, "Good, and you"),
+        ];
+        let merged = merge_by_source(&mic, &system);
+        assert_eq!(
+            sources(&merged),
+            [Source::Others, Source::Me, Source::Others, Source::Me]
+        );
+        assert_eq!(merged.turns[0].text, "Hello everyone");
+        assert_eq!(merged.echo_dropped, 0);
+    }
+
+    #[test]
+    fn the_microphone_wins_a_tie() {
+        let merged = merge_by_source(&[seg(5.0, 6.0, "me first")], &[seg(5.0, 6.0, "then them")]);
+        assert_eq!(sources(&merged), [Source::Me, Source::Others]);
+    }
+
+    #[test]
+    fn joins_neighbouring_turns_of_one_source_only() {
+        let mic = [
+            seg(0.0, 2.0, "one"),
+            seg(2.5, 4.0, "two"),
+            seg(20.0, 21.0, "three"),
+        ];
+        let merged = merge_by_source(&mic, &[]);
+        assert_eq!(merged.turns.len(), 2);
+        assert_eq!(merged.turns[0].text, "one two");
+        assert_eq!(merged.turns[0].end, 4.0);
+        assert_eq!(merged.turns[1].text, "three");
+    }
+
+    #[test]
+    fn another_source_in_between_keeps_turns_apart() {
+        let mic = [seg(0.0, 2.0, "one"), seg(2.5, 4.0, "two")];
+        let system = [seg(2.0, 2.5, "interjection")];
+        let merged = merge_by_source(&mic, &system);
+        assert_eq!(sources(&merged), [Source::Me, Source::Others, Source::Me]);
+    }
+
+    #[test]
+    fn drops_a_microphone_segment_that_echoes_the_call() {
+        let system = [seg(10.0, 14.0, "We should move the release to Thursday")];
+        let mic = [seg(10.4, 14.4, "we should move the release to thursday")];
+        let merged = merge_by_source(&mic, &system);
+        assert_eq!(sources(&merged), [Source::Others]);
+        assert_eq!(merged.echo_dropped, 1);
+    }
+
+    #[test]
+    fn keeps_the_same_words_when_they_are_far_apart_in_time() {
+        let system = [seg(10.0, 14.0, "We should move the release to Thursday")];
+        let mic = [seg(60.0, 64.0, "We should move the release to Thursday")];
+        let merged = merge_by_source(&mic, &system);
+        assert_eq!(sources(&merged), [Source::Others, Source::Me]);
+        assert_eq!(merged.echo_dropped, 0);
+    }
+
+    #[test]
+    fn keeps_different_words_that_overlap_in_time() {
+        let system = [seg(10.0, 14.0, "We should move the release to Thursday")];
+        let mic = [seg(11.0, 13.0, "No, Friday is better for me")];
+        let merged = merge_by_source(&mic, &system);
+        assert_eq!(merged.turns.len(), 2);
+        assert_eq!(merged.echo_dropped, 0);
+    }
+
+    #[test]
+    fn a_short_answer_is_never_dropped_as_echo() {
+        let system = [seg(10.0, 11.0, "Yes")];
+        let mic = [seg(10.0, 11.0, "yes")];
+        let merged = merge_by_source(&mic, &system);
+        assert_eq!(sources(&merged), [Source::Me, Source::Others]);
+        assert_eq!(merged.echo_dropped, 0);
+    }
+
+    #[test]
+    fn an_empty_system_track_leaves_the_microphone_text_as_it_is() {
+        let merged = merge_by_source(&[seg(0.0, 1.0, "  just me talking here ")], &[]);
+        assert_eq!(merged.turns.len(), 1);
+        assert_eq!(merged.turns[0].text, "just me talking here");
+    }
+
+    #[test]
+    fn empty_segments_are_skipped() {
+        let merged = merge_by_source(&[seg(0.0, 1.0, "  ")], &[seg(1.0, 2.0, "")]);
+        assert!(merged.turns.is_empty());
+    }
+
+    #[test]
+    fn renders_one_labelled_line_per_turn() {
+        let merged = merge_by_source(&[seg(5.0, 6.0, "hi")], &[seg(0.0, 1.0, "hello")]);
+        assert_eq!(
+            render_labelled(&merged.turns, "Me", "Others"),
+            "Others: hello\nMe: hi"
+        );
+    }
+
+    #[test]
+    fn source_ids_are_stable() {
+        assert_eq!(Source::Me.id(), "me");
+        assert_eq!(Source::Others.id(), "others");
+    }
+}
