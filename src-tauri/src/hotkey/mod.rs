@@ -8,7 +8,7 @@ pub(crate) mod transition;
 #[cfg(target_os = "macos")]
 mod macos_bare;
 
-pub(crate) use alt_mask::mask_alt_menu_activation;
+pub(crate) use alt_mask::{alt_released, mask_alt_menu_activation};
 pub use health::{HotkeyHealth, HotkeyStatus, HotkeyStatusChange, OperationalHotkey};
 pub(crate) use registration::NativeRegistrar;
 

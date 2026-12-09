@@ -51,8 +51,9 @@ fn log_hotkey_event(shortcut: &str, state: hotkey::BareHotkeyState) {
             },
         }),
     );
-    if matches!(state, hotkey::BareHotkeyState::Pressed) {
-        hotkey::mask_alt_menu_activation(shortcut);
+    match state {
+        hotkey::BareHotkeyState::Pressed => hotkey::mask_alt_menu_activation(shortcut),
+        hotkey::BareHotkeyState::Released => hotkey::alt_released(),
     }
 }
 
