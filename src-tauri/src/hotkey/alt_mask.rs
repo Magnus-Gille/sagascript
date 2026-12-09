@@ -43,6 +43,10 @@ pub(crate) fn mask_alt_menu_activation(shortcut: &str) {
     }
 }
 
+/// Only Windows has the lone-Alt problem.
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn mask_alt_menu_activation(_shortcut: &str) {}
+
 #[cfg(test)]
 mod tests {
     use super::shortcut_holds_alt;
