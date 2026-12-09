@@ -79,7 +79,10 @@ try {
   const turns = review.getByRole("region", { name: "Transcript segments" });
   assert.equal(await turns.getByText("Microphone", { exact: true }).count(), 1);
   assert.equal(await turns.getByText("System audio", { exact: true }).count(), 2);
-  await turns.locator("strong").filter({ hasText: /^Remote speaker 2$/ }).waitFor({ state: "visible" });
+  await turns
+    .locator("strong")
+    .filter({ hasText: /^Remote speaker 2$/ })
+    .waitFor({ state: "visible" });
   await shoot("meeting-review");
   await review.getByRole("button", { name: "Close review" }).click();
 
