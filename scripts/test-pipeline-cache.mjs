@@ -362,7 +362,9 @@ test(
 // mirror list for the canonical archive host (main's CI failed on a crawling regional mirror).
 test(
   "the apt script leaves the mirror list for archive.ubuntu.com from the third attempt on",
-  { skip: process.platform === "win32" && "bash script" },
+  // The script edits sources with GNU `sed -i` and only ever runs on the Ubuntu CI runners; on
+  // macOS (the release quality gate) BSD sed rejects it.
+  { skip: process.platform !== "linux" && "Ubuntu CI script (GNU sed)" },
   () => {
     const root = mkdtempSync(join(tmpdir(), "apt-mirror-"));
     try {
