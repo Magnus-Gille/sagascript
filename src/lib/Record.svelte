@@ -79,6 +79,8 @@
   // Saves of the source still in flight: Start waits for them, so a recording
   // always sees the source the picker shows.
   let sourceSaving = $state(0);
+  /** The saved source is known; until then the picker is off, so a choice cannot be overwritten by the late answer. */
+  let sourceLoaded = $state(false);
   // Saves run one after another, and a failed one goes back to the source the
   // settings really hold (the last that was written), not to another pending choice.
   let sourceQueue: Promise<unknown> = Promise.resolve();
@@ -171,6 +173,7 @@
             quality = settings.recording_quality;
             source = settings.recording_source;
             savedSource = settings.recording_source;
+            sourceLoaded = true;
             dispatch({
               type: "first-use-loaded",
               folderConfirmed: settings.recording_folder_confirmed,
@@ -257,7 +260,7 @@
   }
 
   async function chooseSource(next: RecordSource) {
-    if (active || next === source) return;
+    if (active || !sourceLoaded || next === source) return;
     const save = ++sourceSave;
     source = next;
     actionError = null;
@@ -541,7 +544,12 @@
     </section>
   {/if}
 
-  <RecordSourcePicker {source} unavailableReason={systemUnavailable} disabled={active} onchoose={(next) => void chooseSource(next)} />
+  <RecordSourcePicker
+    {source}
+    unavailableReason={systemUnavailable}
+    disabled={active || !sourceLoaded}
+    onchoose={(next) => void chooseSource(next)}
+  />
 
   <fieldset class="quality" disabled={active}>
     <legend>Quality</legend>

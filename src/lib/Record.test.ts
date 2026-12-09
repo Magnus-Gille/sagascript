@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import Record from "./Record.svelte";
 import { backendError } from "../test/ipc";
+import { settingsValue } from "../test/settings";
 import {
   defaultFolder,
   finishedRecording,
@@ -251,6 +252,34 @@ describe("recording", () => {
     await waitFor(() => expect(backend.callsTo("set_recording_source")).toHaveLength(2));
     await waitFor(() => expect(screen.getByRole("radio", { name: "System audio" })).toBeChecked());
     expect(startButton()).toBeDisabled();
+  });
+
+  test("the source cannot be changed before the saved source has loaded", async () => {
+    let finishLoad: () => void = () => undefined;
+    const loaded = new Promise<void>((resolve) => {
+      finishLoad = resolve;
+    });
+    const backend = recorderBackend(
+      {
+        get_settings: async () => {
+          await loaded;
+          return {
+            ...settingsValue(),
+            recording_source: "both",
+            recording_folder_confirmed: true,
+            recording_consent_acknowledged: true,
+          };
+        },
+      },
+      { recording_source: "both" },
+    );
+    await renderRecord(backend);
+    expect(screen.getByRole("radio", { name: "Both" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Microphone" })).toBeDisabled();
+
+    finishLoad();
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Both" })).toBeChecked());
+    expect(screen.getByRole("radio", { name: "Microphone" })).toBeEnabled();
   });
 
   test("system audio cannot be chosen while it is not known whether the computer supports it", async () => {
