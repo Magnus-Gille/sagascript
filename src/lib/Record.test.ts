@@ -231,6 +231,28 @@ describe("recording", () => {
     await waitFor(() => expect(startButton()).toBeEnabled());
   });
 
+  test("two failed saves in a row go back to the source the settings still hold", async () => {
+    const reason = "system audio is not built into this version";
+    const backend = recorderBackend(
+      {
+        get_system_audio_unavailable: () => reason,
+        set_recording_source: () => {
+          throw backendError("invalid_setting_value", "no");
+        },
+      },
+      { recording_source: "system" },
+    );
+    const user = await renderRecord(backend);
+    await screen.findByText(new RegExp("Choose another source"));
+
+    await user.click(screen.getByRole("radio", { name: "Microphone" }));
+    await user.click(screen.getByRole("radio", { name: "Both" }));
+
+    await waitFor(() => expect(backend.callsTo("set_recording_source")).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "System audio" })).toBeChecked());
+    expect(startButton()).toBeDisabled();
+  });
+
   test("system audio cannot be chosen while it is not known whether the computer supports it", async () => {
     const backend = recorderBackend({
       get_system_audio_unavailable: () => {

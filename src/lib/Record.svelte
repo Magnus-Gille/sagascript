@@ -79,6 +79,10 @@
   // Saves of the source still in flight: Start waits for them, so a recording
   // always sees the source the picker shows.
   let sourceSaving = $state(0);
+  // Saves run one after another, and a failed one goes back to the source the
+  // settings really hold (the last that was written), not to another pending choice.
+  let sourceQueue: Promise<unknown> = Promise.resolve();
+  let savedSource: RecordSource = "mic";
   /** Saved as `system` where nothing can be recorded from it: starting would fail, so it is blocked. */
   const sourceBlocked = $derived((source === "system" && systemUnavailable !== null) || sourceSaving > 0);
   let folder = $state<RecordingFolderInfo | null>(null);
@@ -166,6 +170,7 @@
           (settings) => {
             quality = settings.recording_quality;
             source = settings.recording_source;
+            savedSource = settings.recording_source;
             dispatch({
               type: "first-use-loaded",
               folderConfirmed: settings.recording_folder_confirmed,
@@ -253,16 +258,18 @@
 
   async function chooseSource(next: RecordSource) {
     if (active || next === source) return;
-    const previous = source;
     const save = ++sourceSave;
     source = next;
     actionError = null;
     sourceSaving += 1;
+    const write = sourceQueue.catch(() => undefined).then(() => setRecordingSource(next));
+    sourceQueue = write;
     try {
-      await setRecordingSource(next);
+      await write;
+      savedSource = next;
     } catch (error) {
       // A newer choice already replaced this one: its outcome decides.
-      if (save === sourceSave) source = previous;
+      if (save === sourceSave) source = savedSource;
       fail(error);
     } finally {
       sourceSaving -= 1;
