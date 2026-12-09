@@ -28,6 +28,8 @@ pub mod block;
 pub mod clock;
 pub mod fake;
 #[cfg(any(all(windows, feature = "record"), test))]
+mod loopback_capture;
+#[cfg(any(all(windows, feature = "record"), test))]
 mod loopback_idle;
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "record"))]
 mod macos_system;

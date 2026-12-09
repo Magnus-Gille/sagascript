@@ -1,12 +1,12 @@
 //! Default-output WASAPI loopback, adapted from the prototype in PR #300.
 //! The COM interfaces stay on their capture thread.
 
-use super::loopback_idle::IdleTimeline;
-use super::{host_now_ns, BlockSink, CaptureSource, NativeFormat, SourceSignal};
+use super::loopback_capture::{run_loopback, Command, DrainProgress};
+use super::loopback_idle::{IdleTimeline, StopTime};
+use super::{host_now_ns, BlockSink, CaptureSource, NativeFormat};
 use crate::recording::RecordingError;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 use windows::core::GUID;
 use windows::Win32::Media::Audio::{
     eConsole, eRender, IAudioCaptureClient, IAudioClient, IAudioClock, IMMDevice,
@@ -226,7 +226,7 @@ impl Loopback {
         &self,
         sink: &mut BlockSink,
         timeline: &mut IdleTimeline,
-    ) -> Result<bool, RecordingError> {
+    ) -> Result<DrainProgress, RecordingError> {
         let mut received = false;
         for _ in 0..8 {
             let queued = audio_result(
@@ -234,7 +234,11 @@ impl Loopback {
                 "could not read Windows loopback packets",
             )?;
             if queued == 0 {
-                break;
+                return Ok(if received {
+                    DrainProgress::Drained
+                } else {
+                    DrainProgress::Empty
+                });
             }
             let (mut data, mut frames, mut flags, mut captured_qpc) =
                 (std::ptr::null_mut(), 0, 0, 0);
@@ -260,7 +264,7 @@ impl Loopback {
             written?;
             released?;
         }
-        Ok(received)
+        Ok(DrainProgress::BatchLimit)
     }
 
     fn packet(
@@ -273,8 +277,8 @@ impl Loopback {
         captured_qpc: u64,
     ) -> Result<(), RecordingError> {
         if captured_qpc == 0 || flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0 {
-            timeline.note_loss(frames);
-            sink.drop_frames(u64::from(frames));
+            let lost = timeline.note_loss(frames);
+            sink.drop_frames(lost as u64);
             return Ok(());
         }
         let (mut positions, mut now_qpc) = (0, 0);
@@ -283,8 +287,7 @@ impl Loopback {
             "could not timestamp Windows loopback audio",
         )?;
         let host_ns = capture_host_ns(host_now_ns(), now_qpc, captured_qpc);
-        let (host_ns, skipped) = timeline.packet(host_ns, frames);
-        let kept = frames as usize - skipped;
+        let (host_ns, skipped, kept) = timeline.packet(host_ns, frames);
         if kept == 0 {
             return Ok(());
         }
@@ -333,14 +336,10 @@ fn capture_host_ns(now_ns: u64, now_qpc: u64, capture_qpc: u64) -> u64 {
     now_ns.saturating_sub(now_qpc.saturating_sub(capture_qpc).saturating_mul(100))
 }
 
-enum Command {
-    Start(BlockSink, SyncSender<Result<(), RecordingError>>),
-    Stop,
-}
-
 pub(super) struct WindowsSource {
     format: NativeFormat,
     commands: SyncSender<Command>,
+    stop_time: StopTime,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -348,14 +347,17 @@ impl WindowsSource {
     pub(super) fn open() -> Result<Self, RecordingError> {
         let (commands, receiver) = mpsc::sync_channel(1);
         let (ready, opened) = mpsc::sync_channel(1);
+        let stop_time = StopTime::default();
+        let thread_stop_time = stop_time.clone();
         let thread = thread::Builder::new()
             .name("recording-system-windows".into())
-            .spawn(move || control(receiver, ready))
+            .spawn(move || control(receiver, ready, thread_stop_time))
             .map_err(|_| unavailable("could not start the Windows system-audio thread"))?;
         match opened.recv() {
             Ok(Ok(format)) => Ok(Self {
                 format,
                 commands,
+                stop_time,
                 thread: Some(thread),
             }),
             Ok(Err(error)) => {
@@ -393,6 +395,7 @@ impl CaptureSource for WindowsSource {
 
     fn stop(&mut self) {
         if let Some(thread) = self.thread.take() {
+            self.stop_time.request(host_now_ns());
             let _ = self.commands.send(Command::Stop);
             if thread.join().is_err() {
                 tracing::warn!("Windows system-audio thread stopped unexpectedly");
@@ -407,7 +410,11 @@ impl Drop for WindowsSource {
     }
 }
 
-fn control(receiver: Receiver<Command>, ready: SyncSender<Result<NativeFormat, RecordingError>>) {
+fn control(
+    receiver: Receiver<Command>,
+    ready: SyncSender<Result<NativeFormat, RecordingError>>,
+    stop_time: StopTime,
+) {
     let _apartment = match Apartment::enter() {
         Ok(apartment) => apartment,
         Err(error) => {
@@ -447,9 +454,10 @@ fn control(receiver: Receiver<Command>, ready: SyncSender<Result<NativeFormat, R
     if acknowledged {
         run_loopback(
             &receiver,
-            &loopback,
             &mut sink,
-            IdleTimeline::new(loopback.format.rate, started_at),
+            IdleTimeline::new(loopback.format.rate, started_at, stop_time),
+            |sink, timeline| loopback.drain(sink, timeline),
+            || loopback.output_changed(),
         );
     }
     if unsafe { loopback.client.Stop() }.is_err() {
@@ -457,53 +465,9 @@ fn control(receiver: Receiver<Command>, ready: SyncSender<Result<NativeFormat, R
     }
 }
 
-fn run_loopback(
-    receiver: &Receiver<Command>,
-    loopback: &Loopback,
-    sink: &mut BlockSink,
-    mut timeline: IdleTimeline,
-) {
-    let signal = sink.handle();
-    let mut last_probe = Instant::now();
-    let mut previous_changed = false;
-    loop {
-        match receiver.recv_timeout(Duration::from_millis(10)) {
-            Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
-            Ok(Command::Start(_, ready)) => {
-                let _ = ready.send(Err(RecordingError::InvalidInput {
-                    reason: "system-audio capture is already running",
-                }));
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-        }
-        if last_probe.elapsed() >= Duration::from_millis(500) {
-            last_probe = Instant::now();
-            let changed = loopback.output_changed();
-            if changed && previous_changed {
-                signal.signal(SourceSignal::DeviceChanged);
-                return;
-            }
-            previous_changed = changed;
-        }
-        match loopback.drain(sink, &mut timeline) {
-            Ok(false) => {
-                if let Some((host_ns, frames)) = timeline.silence(host_now_ns()) {
-                    sink.push_with(frames, host_ns, |_, out| out[0] = 0.0);
-                }
-            }
-            Ok(true) => {}
-            Err(_) => {
-                signal.signal(SourceSignal::DeviceLost);
-                return;
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn packet_timestamps_subtract_qpc_latency_in_nanoseconds() {
         assert_eq!(capture_host_ns(8_000, 400, 390), 7_000);
