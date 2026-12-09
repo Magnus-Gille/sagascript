@@ -36,6 +36,7 @@
 //! recording that is still being written.
 
 pub mod align;
+pub mod by_source;
 pub mod capture;
 pub mod decode;
 pub mod encoder;
@@ -68,6 +69,10 @@ pub fn default_recordings_dir() -> PathBuf {
         .join("Sagascript")
 }
 
+pub use by_source::{
+    merge_by_source, render_labelled, segments_from_words, Merged, Source, SourceSegment,
+    TimedWord, Turn,
+};
 pub use capture::{
     test_source_requested, SyntheticConfig, SyntheticSource, SYNTHETIC_DEVICE_NAME, TEST_SOURCE_ENV,
 };

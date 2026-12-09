@@ -276,6 +276,14 @@ pub trait TrackEncoder: Send {
   It is a chunked iterator, not a vector: three hours of one track is about 690 MB of `f32` at 16 kHz,
   and the 2 h soak test covers the transcription path too. The existing single-file
   `decode_audio_file` is unchanged.
+- **Speakers by source (SAGA-289):** `sagascript recordings transcribe` transcribes the `mic` and `system`
+  tracks one after the other and merges the segments by time into "Me" and "Others"
+  (`recording::by_source`). The microphone also hears loudspeakers, and there is no echo cancellation yet
+  (SAGA-309): a microphone segment is dropped only when it overlaps a system segment in time and at least
+  80 % of its words (three or more) are in that segment; the number dropped is reported. Pianissimo
+  words are grouped into segments at pauses of a second or more. A silent track is skipped. The merged
+  result is text and `--json` turns; it is not yet a `MeetingTranscript` (review, rename and export of
+  speakers stay for later), and the app's transcribe button still reads the microphone track only.
 - **Playback in review:** phase 1 plays the mic track directly, only when `state` is `complete` (a
   growing or unrecovered file reports an unknown duration), and only after the installed-app check that
   FLAC plays and seeks in WKWebView and WebView2. If either rejects 24-bit or high-rate FLAC, the

@@ -259,6 +259,9 @@ sagascript record --quality lossless --name 'Team meeting'
 sagascript recordings list
 sagascript recordings export a1b2c3d4 --format wav --layout mixdown --output meeting.wav
 
+# Transcribe a recording; a microphone + system-audio recording comes out as "Me:" / "Others:" lines
+sagascript recordings transcribe a1b2c3d4 --language sv
+
 # List available Whisper models
 sagascript list-models
 
