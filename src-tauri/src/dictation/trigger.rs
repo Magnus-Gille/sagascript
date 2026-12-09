@@ -41,6 +41,21 @@ pub(crate) fn handle_hotkey_event(
 ) {
     let ctrl: tauri::State<'_, SharedController> = app.state();
 
+    // A press the app never saw leaves no trace, so record every one that
+    // arrives: the console log is invisible in a windowed Windows build.
+    crate::logging::log_global(
+        "info",
+        "Hotkey",
+        crate::logging::log_events::hotkey::EVENT,
+        serde_json::json!({
+            "shortcut": shortcut,
+            "state": match state {
+                hotkey::BareHotkeyState::Pressed => "pressed",
+                hotkey::BareHotkeyState::Released => "released",
+            },
+        }),
+    );
+
     match state {
         hotkey::BareHotkeyState::Pressed => {
             info!("Hotkey pressed: {shortcut}");
