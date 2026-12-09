@@ -76,8 +76,11 @@
   /** Why system audio is off here; null when on, undefined until checked (then it cannot be chosen). */
   let systemUnavailable = $state<string | null | undefined>(undefined);
   let sourceSave = 0;
+  // Saves of the source still in flight: Start waits for them, so a recording
+  // always sees the source the picker shows.
+  let sourceSaving = $state(0);
   /** Saved as `system` where nothing can be recorded from it: starting would fail, so it is blocked. */
-  const sourceBlocked = $derived(source === "system" && systemUnavailable !== null);
+  const sourceBlocked = $derived((source === "system" && systemUnavailable !== null) || sourceSaving > 0);
   let folder = $state<RecordingFolderInfo | null>(null);
   let recordings = $state<RecordingSummary[]>([]);
   let recovery = $state<RecoveryNote[]>([]);
@@ -254,12 +257,15 @@
     const save = ++sourceSave;
     source = next;
     actionError = null;
+    sourceSaving += 1;
     try {
       await setRecordingSource(next);
     } catch (error) {
       // A newer choice already replaced this one: its outcome decides.
       if (save === sourceSave) source = previous;
       fail(error);
+    } finally {
+      sourceSaving -= 1;
     }
   }
 
