@@ -70,11 +70,11 @@ pub async fn start_recording_session(
     recorder: State<'_, SharedRecorder>,
     title: Option<String>,
 ) -> Result<RecordingSessionInfo, CommandError> {
-    // Reserve the microphone first, then wait for the permission prompt:
-    // dictation cannot start in the meantime, and the reservation frees the
-    // slot on a denial, an error or a cancelled command.
+    // Keep dictation from starting while a requested capture source is being prepared.
     let (reservation, settings) = reserve_for_recording(&controller, &recorder)?;
-    ensure_microphone_permission().await?;
+    if settings.recording_source != RecordSource::System {
+        ensure_microphone_permission().await?;
+    }
     // The tray shows the recording while the session is live: redraw it when
     // the session stops being live by itself (the device went away, the disk
     // filled), not on every level update.
@@ -221,11 +221,9 @@ pub(crate) fn ensure_transcribable(
     Ok(())
 }
 
-/// Hand a saved recording to the file transcription: its microphone track,
-/// 16 kHz mono through `decode_tracks`, with the model, the progress events
-/// (`plain-transcription-progress`)
-/// and the errors of a file run. The text is returned for the Record tab; it
-/// is not pasted anywhere and is not held as an unsaved result for the updater.
+/// Transcribe the saved recording with the selected file model. A recording
+/// with system audio keeps its source and speaker labels. Return the text only
+/// to the Record tab, without pasting or persisting it.
 #[tauri::command]
 pub async fn transcribe_recording(
     app: tauri::AppHandle,
@@ -237,10 +235,20 @@ pub async fn transcribe_recording(
 ) -> Result<Option<String>, CommandError> {
     let root = recorder_settings(&controller).recordings_dir();
     let active = recorder.active_folder_name();
-    let folder = blocking(move || -> Result<_, CommandError> {
+    let input = blocking(move || -> Result<_, CommandError> {
         let folder = recording_folder(&root, &folder_name)?;
         ensure_transcribable(&summarize_folder(&folder)?, active.as_deref())?;
-        Ok(folder)
+        let decoder = sagascript_core::recording::decode_tracks(&folder)?;
+        let has_system = decoder
+            .manifest()
+            .tracks
+            .iter()
+            .any(|track| track.role == "system");
+        Ok(if has_system {
+            PlainInput::RecordingBySource(folder)
+        } else {
+            PlainInput::Recording(folder)
+        })
     })
     .await??;
     let text = transcribe_plain_input(
@@ -249,7 +257,7 @@ pub async fn transcribe_recording(
         jobs.inner().clone(),
         activity.inner(),
         uuid::Uuid::new_v4().to_string(),
-        PlainInput::Recording(folder),
+        input,
         PlainOptions {
             prompt: None,
             profile_id: None,
@@ -260,6 +268,45 @@ pub async fn transcribe_recording(
     .await?;
     info!("A recording was transcribed: {} chars", text.len());
     Ok(Some(text))
+}
+
+/// Transcribe a finished recording for review, using the same timed speakers as the CLI.
+#[tauri::command]
+pub async fn transcribe_recording_meeting(
+    app: tauri::AppHandle,
+    controller: State<'_, SharedController>,
+    recorder: State<'_, SharedRecorder>,
+    jobs: State<'_, crate::plain_file_jobs::SharedPlainFileJobs>,
+    activity: State<'_, Arc<crate::update_activity::UpdateActivity>>,
+    folder_name: String,
+    run_id: String,
+) -> Result<crate::meeting_review_commands::ReviewState, CommandError> {
+    let _work_lease = activity.begin_work()?;
+    let root = recorder_settings(&controller).recordings_dir();
+    let active = recorder.active_folder_name();
+    let folder = blocking(move || -> Result<_, CommandError> {
+        let folder = recording_folder(&root, &folder_name)?;
+        ensure_transcribable(&summarize_folder(&folder)?, active.as_deref())?;
+        Ok(folder)
+    })
+    .await??;
+    let crate::plain_file_jobs::PlainOutput::Meeting(transcript) =
+        super::transcribe_file::transcribe_input(
+            app,
+            &controller,
+            jobs.inner().clone(),
+            run_id,
+            PlainInput::RecordingMeeting(folder),
+            None,
+            None,
+        )
+        .await?
+    else {
+        return Err(CommandError::Unavailable(
+            "The recording did not produce a meeting review.".into(),
+        ));
+    };
+    crate::meeting_review_commands::create_meeting_review(*transcript).await
 }
 
 /// The recordings folder (`path` null: the configured one) and its volume.

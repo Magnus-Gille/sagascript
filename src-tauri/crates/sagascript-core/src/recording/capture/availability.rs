@@ -53,7 +53,10 @@ impl SystemAudioSupport {
 /// until then a machine that could record system audio is reported as
 /// [`SystemAudioSupport::NoBackend`], so `--source both` falls back to the
 /// microphone instead of failing after the microphone is open.
-pub const BACKEND_BUILT: bool = false;
+pub const BACKEND_BUILT: bool = cfg!(all(
+    feature = "record",
+    any(windows, all(target_os = "macos", target_arch = "aarch64"))
+));
 
 /// What [`probe`] reports once the build is taken into account.
 pub fn with_backend(support: SystemAudioSupport, backend_built: bool) -> SystemAudioSupport {

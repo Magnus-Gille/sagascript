@@ -91,6 +91,10 @@ const ALLOWLIST = [
     reason: "CI-only: shipped and CI builds target apple-m1, local builds keep tuning whisper.cpp to the developer's CPU",
   },
   {
+    run: "/usr/bin/python3 scripts/ci/use-macos-onnxruntime.py",
+    reason: "stages the pinned Apple Silicon ONNX archive for the CI build; local verification can opt into that archive",
+  },
+  {
     run: "curl --fail --location --retry 2",
     prefix: true,
     reason: "downloads the third-party scorer for the DER/JER cross-check; CI-only network step",

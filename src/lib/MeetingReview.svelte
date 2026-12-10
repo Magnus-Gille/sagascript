@@ -31,7 +31,7 @@
     onReset: () => Promise<void>;
     onSave: () => Promise<boolean>;
     onExport: (format: MeetingExportFormat) => Promise<boolean>;
-    onAttachAudio: () => Promise<MeetingAudioAttachment | null>;
+    onAttachAudio?: () => Promise<MeetingAudioAttachment | null>;
     onDetachAudio: (token: string) => Promise<void>;
     onDraftDirtyChange?: (dirty: boolean) => void;
     /** `undefined` means the parent has not finished loading recovery state; `null` means none exists. */
@@ -303,7 +303,7 @@
 
   async function attachAudio(): Promise<void> {
     await runAction("attach-audio", async () => {
-      const attachment = await onAttachAudio();
+      const attachment = await onAttachAudio?.();
       if (!attachment || disposed) {
         if (attachment && disposed) await onDetachAudio(attachment.token).catch(() => undefined);
         return;
@@ -353,6 +353,10 @@
         (textDrafts[segment.id] ?? segment.text) !== segment.text || (speakerDrafts[segment.id] ?? segment.speaker) !== segment.speaker,
     );
   });
+
+  export function hasPendingReviewChanges(): boolean {
+    return pendingAction !== null || hasUnsavedDrafts;
+  }
 
   $effect(() => {
     onDraftDirtyChange(hasUnsavedDrafts);
@@ -450,41 +454,43 @@
     {setMergeTarget}
   />
 
-  <section class="audio-panel" aria-labelledby={idPrefix + "audio-panel-title"}>
-    <div class="section-heading">
-      <div>
-        <h2 id={idPrefix + "audio-panel-title"}>Audio playback</h2>
-        <p>Choose the original source explicitly. Editing text never starts playback.</p>
+  {#if onAttachAudio && !transcript.recording}
+    <section class="audio-panel" aria-labelledby={idPrefix + "audio-panel-title"}>
+      <div class="section-heading">
+        <div>
+          <h2 id={idPrefix + "audio-panel-title"}>Audio playback</h2>
+          <p>Choose the original source explicitly. Editing text never starts playback.</p>
+        </div>
+        <div class="audio-actions">
+          <button type="button" class="secondary" disabled={disabled()} onclick={() => void attachAudio()}>
+            {pendingAction === "attach-audio" ? "Checking…" : audioUrl ? "Replace audio" : "Attach audio"}
+          </button>
+          {#if audioUrl}
+            <button type="button" class="secondary" disabled={disabled()} onclick={() => void detachAudio()}>Detach</button>
+          {/if}
+        </div>
       </div>
-      <div class="audio-actions">
-        <button type="button" class="secondary" disabled={disabled()} onclick={() => void attachAudio()}>
-          {pendingAction === "attach-audio" ? "Checking…" : audioUrl ? "Replace audio" : "Attach audio"}
-        </button>
-        {#if audioUrl}
-          <button type="button" class="secondary" disabled={disabled()} onclick={() => void detachAudio()}>Detach</button>
-        {/if}
-      </div>
-    </div>
-    <p class="audio-lifecycle-note">Audio pauses when you switch tabs. Audio access ends when you quit Sagascript.</p>
-    {#if audioUrl}
-      <audio
-        bind:this={audioEl}
-        controls
-        preload="metadata"
-        src={audioUrl}
-        aria-label="Meeting audio"
-        onerror={handleAudioError}
-        ontimeupdate={(event) => (playbackTime = (event.currentTarget as HTMLAudioElement).currentTime)}
-      ></audio>
-      {#if audioError}<p class="error" role="alert">{audioError}</p>{/if}
-      <div class="playback-options">
-        <label><input type="checkbox" bind:checked={followPlayback} /> Follow playback</label>
-        {#if audioMime}<span>{audioMime}</span>{/if}
-      </div>
-    {:else}
-      <p class="empty">No audio is attached. Corrections and exports remain available.</p>
-    {/if}
-  </section>
+      <p class="audio-lifecycle-note">Audio pauses when you switch tabs. Audio access ends when you quit Sagascript.</p>
+      {#if audioUrl}
+        <audio
+          bind:this={audioEl}
+          controls
+          preload="metadata"
+          src={audioUrl}
+          aria-label="Meeting audio"
+          onerror={handleAudioError}
+          ontimeupdate={(event) => (playbackTime = (event.currentTarget as HTMLAudioElement).currentTime)}
+        ></audio>
+        {#if audioError}<p class="error" role="alert">{audioError}</p>{/if}
+        <div class="playback-options">
+          <label><input type="checkbox" bind:checked={followPlayback} /> Follow playback</label>
+          {#if audioMime}<span>{audioMime}</span>{/if}
+        </div>
+      {:else}
+        <p class="empty">No audio is attached. Corrections and exports remain available.</p>
+      {/if}
+    </section>
+  {/if}
 
   <section class="transcript-panel" aria-labelledby={idPrefix + "transcript-panel-title"}>
     <div class="section-heading">
@@ -501,6 +507,7 @@
     {:else}
       <div class="conversation" role="region" onwheel={disableFollow} ontouchmove={disableFollow} aria-label="Transcript segments">
         {#each sortedSegments as segment (segment.id)}
+          {@const track = transcript.recording?.segment_tracks[segment.id]}
           <article id={idPrefix + "meeting-segment-" + segment.id} class:active-segment={activeIds.has(segment.id)} class="segment-card">
             <div class="segment-heading">
               <button
@@ -513,6 +520,7 @@
                 {formatTimestamp(segment.start)}
               </button>
               <strong>{displayLabel(segment.speaker)}</strong>
+              {#if track}<span class="source-label">{track === "mic" ? "Microphone" : "System audio"}</span>{/if}
               {#if isEdited(segment)}<span class="edited-badge">Edited</span>{/if}
             </div>
             <textarea
@@ -667,6 +675,11 @@
     border-color: var(--accent);
     box-shadow: 0 0 0 1px var(--accent);
   }
+  .source-label {
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+
   .segment-heading {
     align-items: center;
     flex-wrap: wrap;

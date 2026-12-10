@@ -120,6 +120,7 @@ pub struct RecordingSessionInfo {
     pub title: Option<String>,
     pub quality: Option<RecordingQuality>,
     pub elapsed_ms: u64,
+    pub captures_system_audio: bool,
     /// Peak level 0..1, the maximum over the channels of every track.
     pub level: f32,
     pub clipped: bool,
@@ -153,6 +154,7 @@ impl RecordingSessionInfo {
             title: None,
             quality: None,
             elapsed_ms: 0,
+            captures_system_audio: false,
             level: 0.0,
             clipped: false,
             gap_count: 0,
@@ -265,6 +267,10 @@ pub fn session_info(status: &SessionStatus, meta: &SessionMeta) -> RecordingSess
         title: Some(meta.title.clone()),
         quality: Some(meta.quality),
         elapsed_ms: u64::try_from(status.elapsed.as_millis()).unwrap_or(u64::MAX),
+        captures_system_audio: status
+            .tracks
+            .iter()
+            .any(|track| track.role == "system" && track.ended.is_none()),
         level: peak.clamp(0.0, 1.0),
         clipped: peak >= CLIP_LEVEL,
         gap_count: status.tracks.iter().map(|track| track.gap_count).sum(),

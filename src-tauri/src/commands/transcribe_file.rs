@@ -69,38 +69,20 @@ pub(crate) async fn transcribe_plain_input(
         remember_result,
     } = options;
     let _work_lease = activity.begin_work()?;
-    let pianissimo = {
-        let ctrl = lock_controller(controller);
-        let settings = ctrl.settings();
-        let language = file_transcription_language(settings, profile_id.as_deref())?;
-        match settings.effective_file_model_for(language)? {
-            FileModel::Pianissimo(model) => Some((
-                model,
-                Glossary::parse(&settings.effective_glossary_source_with_prompt(
-                    profile_id.as_deref(),
-                    prompt.as_deref(),
-                )),
-            )),
-            FileModel::Whisper(_) => None,
-        }
-    };
-    let text = if let Some((model, glossary)) = pianissimo {
-        crate::plain_file_jobs::transcribe_pianissimo(
-            app.clone(),
-            jobs,
-            result_id.clone(),
-            input,
-            model,
-            glossary,
-        )
-        .await?
-    } else {
-        let context = {
-            let ctrl = lock_controller(controller);
-            file_transcription_context(ctrl.settings(), profile_id.as_deref(), prompt.as_deref())?
-        };
-        crate::plain_file_jobs::transcribe(app.clone(), jobs, result_id.clone(), input, context)
-            .await?
+    let crate::plain_file_jobs::PlainOutput::Text(text) = transcribe_input(
+        app.clone(),
+        controller,
+        jobs,
+        result_id.clone(),
+        input,
+        prompt,
+        profile_id,
+    )
+    .await?
+    else {
+        return Err(CommandError::InvalidInput(
+            "Choose meeting review for structured output.".into(),
+        ));
     };
     if remember_result {
         activity.set_result_pending(&result_id, true)?;
@@ -119,6 +101,43 @@ pub(crate) async fn transcribe_plain_input(
         })?;
     }
     Ok(text)
+}
+
+/// Select the same local file engine for plain transcription and recording review.
+pub(crate) async fn transcribe_input(
+    app: tauri::AppHandle,
+    controller: &SharedController,
+    jobs: crate::plain_file_jobs::SharedPlainFileJobs,
+    run_id: String,
+    input: crate::plain_file_jobs::PlainInput,
+    prompt: Option<String>,
+    profile_id: Option<String>,
+) -> Result<crate::plain_file_jobs::PlainOutput, CommandError> {
+    let pianissimo = {
+        let ctrl = lock_controller(controller);
+        let settings = ctrl.settings();
+        let language = file_transcription_language(settings, profile_id.as_deref())?;
+        match settings.effective_file_model_for(language)? {
+            FileModel::Pianissimo(model) => Some((
+                model,
+                Glossary::parse(&settings.effective_glossary_source_with_prompt(
+                    profile_id.as_deref(),
+                    prompt.as_deref(),
+                )),
+            )),
+            FileModel::Whisper(_) => None,
+        }
+    };
+    if let Some((model, glossary)) = pianissimo {
+        crate::plain_file_jobs::transcribe_pianissimo(app, jobs, run_id, input, model, glossary)
+            .await
+    } else {
+        let context = {
+            let ctrl = lock_controller(controller);
+            file_transcription_context(ctrl.settings(), profile_id.as_deref(), prompt.as_deref())?
+        };
+        crate::plain_file_jobs::transcribe(app, jobs, run_id, input, context).await
+    }
 }
 
 #[tauri::command]

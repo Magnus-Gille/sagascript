@@ -2,8 +2,7 @@
 //!
 //! [`SystemSource::open`] is where the macOS process tap and the Windows
 //! WASAPI loopback plug in. Until those backends land it reports
-//! `recording_source_unavailable` everywhere, so the rest of phase 2 (source
-//! selection, two tracks, CLI) is built and tested against fakes.
+//! `recording_source_unavailable` on builds that omit the backend.
 
 use super::availability::{probe, SystemAudioSupport};
 use crate::recording::RecordingError;
@@ -23,9 +22,23 @@ fn open_with(support: SystemAudioSupport) -> Result<Box<dyn super::CaptureSource
             reason: support.reason(),
         });
     }
-    Err(RecordingError::SourceUnavailable {
-        reason: "the system-audio backend is not built into this version",
-    })
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "record"))]
+    {
+        Ok(Box::new(super::macos_system::MacSource::open()?))
+    }
+    #[cfg(all(windows, feature = "record"))]
+    {
+        Ok(Box::new(super::windows_system::WindowsSource::open()?))
+    }
+    #[cfg(not(all(
+        feature = "record",
+        any(windows, all(target_os = "macos", target_arch = "aarch64"))
+    )))]
+    {
+        Err(RecordingError::SourceUnavailable {
+            reason: "the system-audio backend is not built into this version",
+        })
+    }
 }
 
 #[cfg(test)]
@@ -39,6 +52,10 @@ mod tests {
         assert!(format!("{error:?}").contains("macOS 14.4"));
     }
 
+    #[cfg(not(all(
+        feature = "record",
+        any(windows, all(target_os = "macos", target_arch = "aarch64"))
+    )))]
     #[test]
     fn a_supported_machine_without_a_backend_is_still_unavailable() {
         let error = open_with(SystemAudioSupport::Supported).err().unwrap();

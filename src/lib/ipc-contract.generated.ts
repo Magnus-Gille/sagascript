@@ -233,6 +233,8 @@ export interface CommandMap {
   transcribe_file: { args: { filePath: string; prompt?: string | null; diarize?: boolean | null; profileId?: string | null; runId?: string | null; autoPaste?: boolean | null }; result: string; error: BackendError };
   /** `commands::transcribe_recording(folder_name: String) -> Result<Option<String>, CommandError>` */
   transcribe_recording: { args: { folderName: string }; result: string | null; error: BackendError };
+  /** `commands::transcribe_recording_meeting(folder_name: String, run_id: String) -> Result<crate::meeting_review_commands::ReviewState, CommandError>` */
+  transcribe_recording_meeting: { args: { folderName: string; runId: string }; result: MeetingReviewState; error: BackendError };
   /** `commands::transcribe_training_file(file_path: String, profile_id: String) -> Result<TrainingTranscript, CommandError>` */
   transcribe_training_file: { args: { filePath: string; profileId: string }; result: TrainingTranscript; error: BackendError };
   /** `meeting_review_commands::undo_meeting_review(review: MeetingReview, expected_revision: String) -> Result<ReviewState, CommandError>` */
@@ -346,6 +348,7 @@ export const COMMAND_NAMES = [
   "suggest_training_glossary",
   "transcribe_file",
   "transcribe_recording",
+  "transcribe_recording_meeting",
   "transcribe_training_file",
   "undo_meeting_review",
 ] as const satisfies readonly (keyof CommandMap)[];
@@ -460,6 +463,7 @@ export const BACKEND_ERROR_COMMANDS = [
   "suggest_training_glossary",
   "transcribe_file",
   "transcribe_recording",
+  "transcribe_recording_meeting",
   "transcribe_training_file",
   "undo_meeting_review",
 ] as const satisfies readonly (keyof CommandMap)[];
@@ -579,6 +583,7 @@ export const COMMAND_ARGUMENTS: {
   suggest_training_glossary: { required: ["heard", "corrected", "profileId"], optional: [] },
   transcribe_file: { required: ["filePath"], optional: ["prompt", "diarize", "profileId", "runId", "autoPaste"] },
   transcribe_recording: { required: ["folderName"], optional: [] },
+  transcribe_recording_meeting: { required: ["folderName", "runId"], optional: [] },
   transcribe_training_file: { required: ["filePath", "profileId"], optional: [] },
   undo_meeting_review: { required: ["review", "expectedRevision"], optional: [] },
 };

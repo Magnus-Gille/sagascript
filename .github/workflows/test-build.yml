@@ -55,6 +55,9 @@ jobs:
       - name: Use the portable whisper.cpp CPU baseline
         run: bash scripts/ci/use-portable-whisper-macos.sh
 
+      - name: Select the verified macOS ONNX Runtime archive
+        run: /usr/bin/python3 scripts/ci/use-macos-onnxruntime.py
+
       # No Rust cache (SAGA-546). Only a dispatch on main saved one (~1.2 GB; the last was 2026-10-02),
       # so branch builds, the usual case, found none to restore, and a main dispatch would make GitHub
       # evict the CI entries every pull request compiles from.

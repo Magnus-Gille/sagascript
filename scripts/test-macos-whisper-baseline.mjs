@@ -13,6 +13,7 @@ import { loadAction, loadWorkflow, readRepoFile, REPO_ROOT, workflowFiles } from
 const SCRIPT = "bash scripts/ci/use-portable-whisper-macos.sh";
 const HOOK = "scripts/cmake/macos-arm64-portable.cmake";
 const appliesBaseline = (step) => step.run === SCRIPT;
+const selectMacosOrt = (step) => step.run === "/usr/bin/python3 scripts/ci/use-macos-onnxruntime.py";
 const isRustCache = (step) => step.uses?.startsWith("Swatinem/rust-cache@") ?? false;
 const isSetup = (step) => step.uses === "./.github/actions/setup";
 
@@ -31,6 +32,22 @@ test("the setup action applies the baseline on macOS before its Rust cache", () 
   assert.ok(baseline >= 0, "the setup action must run the whisper.cpp baseline script");
   assert.equal(steps[baseline].condition, "${{ runner.os == 'macOS' }}");
   assert.ok(baseline < steps.findIndex(isRustCache), "the baseline must be set before the Rust cache keys on CMAKE_*");
+});
+
+test("macOS Rust jobs select the measured ONNX archive before building", () => {
+  const { steps } = loadAction("setup");
+  const select = steps.findIndex(selectMacosOrt);
+  assert.ok(select >= 0 && select < steps.findIndex(isRustCache), "select the ONNX archive before restoring Rust builds");
+  assert.match(steps[select].condition, /runner\.os == 'macOS'/);
+  for (const [file, compilers] of Object.entries(UNCACHED_COMPILERS)) {
+    for (const [id, compiler] of Object.entries(compilers)) {
+      const job = loadWorkflow(file).jobs.find((candidate) => candidate.id === id);
+      assert.ok(job, `${file} job ${id} must exist`);
+      const select = job.steps.findIndex(selectMacosOrt);
+      const build = job.steps.findIndex((step) => step.name === compiler);
+      assert.ok(select >= 0 && select < build, `${file} job ${id} must select ONNX before ${compiler}`);
+    }
+  }
 });
 
 test("every macOS job that compiles Rust applies the whisper.cpp baseline first", () => {

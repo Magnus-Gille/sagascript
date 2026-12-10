@@ -4698,6 +4698,7 @@ name = "sagascript-core"
 version = "1.4.10"
 dependencies = [
  "block",
+ "coreaudio-sys",
  "cpal",
  "dirs 6.0.0",
  "flacenc",
@@ -4709,6 +4710,8 @@ dependencies = [
  "ndarray",
  "num_cpus",
  "objc",
+ "objc2",
+ "objc2-foundation",
  "ort",
  "regex",
  "reqwest",
@@ -4727,6 +4730,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "whisper-rs",
+ "windows 0.61.3",
  "windows-sys 0.61.2",
  "zip",
 ]

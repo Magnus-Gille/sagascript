@@ -31,6 +31,61 @@ Tick each line per OS (macOS / Windows); note the build identity (tray menu) nex
 - [ ] Transcribe the 2 h recording from the window: progress advances, memory is bounded by the
       one sample buffer (about 460 MB for 2 h), the text comes back.
 
+## System audio and meeting acceptance
+
+Use a signed candidate on Apple Silicon with macOS 14.4 or newer. For the
+Windows 11 staged recording, use the exact internally verified package from the
+[Windows candidate workflow](windows-release.md#candidate-workflow). The stable
+Windows signing requirement is documented in [Windows release](windows-release.md).
+Keep the source audio and transcripts local. Use a staged call with one local speaker and
+at least two consenting remote speakers. Note the build revision, OS, output device, model
+and language. Keep microphone and system audio on separate tracks for the 30-minute test.
+
+- [ ] Start with system audio only. On macOS, deny System Audio Recording, confirm the
+      app explains which permission is missing, then allow it and retry. A system-only
+      session does not request microphone access. While recording, the indicator identifies
+      system audio, and it clears when the recording ends.
+- [ ] On each OS, record the staged call with **Both** in the app and repeat with the CLI.
+      Include quiet periods followed by resumed speech. Confirm the microphone and system
+      tracks stay separate and span the call without dropping the resumed audio.
+- [ ] Confirm the microphone and system tracks remain aligned throughout the run. Record
+      the measured drift and verify residual alignment under 25 ms on the clock-corrected
+      stereo export. Play a short sync cue through speakers near the microphone at the
+      beginning and end of the staged call so both tracks capture it. In the exported WAV,
+      record the left-to-right time difference for each matching cue. Keep this timing
+      measurement separate from the transcript timestamps.
+- [ ] Open the saved recording with **Review meeting**. Check that the local speaker
+      and each remote speaker are distinct and in timestamp order. Rename one remote
+      speaker, save and reopen the review, and confirm the renamed speaker’s turns
+      still show System audio in the app and in a subtitle export. Repeat with a
+      mixed input through the meeting import workflow and check speaker boundaries,
+      review and export.
+- [ ] Check the output device change and verify the completed recording remains playable.
+      On older versions of macOS and on Intel Macs, system-only is refused with a reason and Both falls back
+      to the microphone with a visible explanation.
+
+To estimate drift before correction, export the two tracks with
+`--layout tracks --format wav` and compare the interval between the same two
+cues in each track. Subtracting the intervals cancels their different start offsets.
+
+For the CLI part, substitute the returned recording folder for `RECORDING_FOLDER`:
+
+```sh
+sagascript --version
+sagascript record --source both --duration 1800 --name "Meeting acceptance"
+sagascript recordings show "RECORDING_FOLDER" --json
+sagascript recordings export "RECORDING_FOLDER" --layout stereo --format wav --output aligned-check.wav
+sagascript recordings transcribe "RECORDING_FOLDER" --diarize --json
+sagascript recordings transcribe "RECORDING_FOLDER" --diarize --meeting-json > meeting.json
+sagascript meeting export meeting.json --format vtt
+```
+
+Record aggregate results rather than copying the raw transcript or local paths into the ticket.
+Use the separate signed-app Voice Memos test for the imported meeting workflow.
+[SAGA-289](https://tickets.gille.ai/gille/browse/SAGA-289/) ·
+[SAGA-576](https://tickets.gille.ai/gille/browse/SAGA-576/) ·
+[Meeting workflow acceptance](meeting-workflow.md#acceptance-checklist)
+
 ## Playback
 
 - [ ] FLAC playback and seeking of the mic track in the Record tab on macOS (WKWebView) and on

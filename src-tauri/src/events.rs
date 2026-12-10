@@ -83,9 +83,8 @@ pub enum PlainPhase {
     Finalizing,
 }
 
-/// The `plain-transcription-progress` payload: progress of one plain
-/// (non-meeting) file transcription. Scoped by `runId`, the run id the
-/// frontend passed to `transcribe_file`; listeners ignore other runs.
+/// The `plain-transcription-progress` payload for a file job or a saved
+/// recorder meeting. Scoped by the run id supplied by the frontend.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlainTranscriptionProgress<'a> {
@@ -243,8 +242,7 @@ pub mod event {
             scope = None;
 
         /// Plain file-transcription progress, scoped by run id. Producer:
-        /// plain_file_jobs.rs. Consumer: FileTranscription.svelte through
-        /// `acceptRunProgress` (src/lib/transcribe-stages.ts).
+        /// plain_file_jobs.rs. Consumers: FileTranscription.svelte and Record.svelte.
         PLAIN_TRANSCRIPTION_PROGRESS: PlainTranscriptionProgressEvent = "plain-transcription-progress",
             payload<'a> = PlainTranscriptionProgress<'a>,
             consumer = Consumer::Gui,

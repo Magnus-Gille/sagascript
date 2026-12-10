@@ -27,6 +27,12 @@ pub mod availability;
 pub mod block;
 pub mod clock;
 pub mod fake;
+#[cfg(any(all(windows, feature = "record"), test))]
+mod loopback_capture;
+#[cfg(any(all(windows, feature = "record"), test))]
+mod loopback_idle;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "record"))]
+mod macos_system;
 pub mod sink;
 pub mod source;
 pub(crate) mod spsc;
@@ -34,6 +40,8 @@ pub mod synthetic;
 pub mod system;
 #[cfg(windows)]
 mod win;
+#[cfg(all(windows, feature = "record"))]
+mod windows_system;
 
 #[cfg(feature = "record")]
 pub mod mic;

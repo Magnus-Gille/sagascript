@@ -1,0 +1,302 @@
+{
+  "schema_version": 1,
+  "source_revision": "d18d281aa07cddd2407ed69112d8c1c836c3a9b1",
+  "platform": "arm64 macOS 27.2.1 using Metal",
+  "scorer_sha256": "e505fb274f0e2021abacae3109159da7ad47de62f2baee207a45614f5fdecae2",
+  "command_flags": [
+    "--language",
+    "en",
+    "--model",
+    "tiny",
+    "--diarize",
+    "--diarize-threshold",
+    "0.75",
+    "--json"
+  ],
+  "priority_nice": 15,
+  "per_process_limit_bytes": 3221225472,
+  "per_process_timeout_seconds": 100,
+  "scope": "public mono headset meetings; full pinned RTTM/UEM; acoustic measurement only",
+  "fixtures": {
+    "ami-ES2003a": {
+      "duration_seconds": 1139.765375,
+      "reference_speakers": 4,
+      "reference_rttm_sha256": "af569e274504b8e14cbaa77560cfec9d6391d79853431e2c8c6fb7986a5a763c",
+      "uem_sha256": "d40db47b0e9d059e374886e4afb4b70d6a6b55ea6a610c457d0bb34cb24e3440",
+      "manifest_sha256": "34974a33995b15f80b2531fa4c52c9b6e3f729fcd5276947407338c6dc1eb01f",
+      "runs": {
+        "1.24.2": {
+          "status": "physical_footprint_cutoff",
+          "exit_code": -9,
+          "wall_seconds": 12.711696375,
+          "observed_darwin_peak_physical_footprint_bytes": 3252358600,
+          "observed_peak_rss_bytes": 2702000128,
+          "monitor_samples": 122,
+          "limit_bytes": 3221225472,
+          "input_sha256": "41cf861afafc20e70061c6cc82b2cb1c620d630be6d13361da928f04fc00beea",
+          "binary_sha256": "2bf413eb6695186d349bd5992be4360cfc7858a356644c34f898a33eeed9bd6d",
+          "model_sha256": {
+            "ggml-tiny.bin": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+            "pyannote-segmentation-3.0.onnx": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+            "wespeaker-resnet34-lm.onnx": "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068"
+          },
+          "nice": true,
+          "onnx_runtime": "1.24.2"
+        },
+        "1.28.0": {
+          "status": "completed",
+          "exit_code": 0,
+          "wall_seconds": 20.020400042000002,
+          "observed_darwin_peak_physical_footprint_bytes": 1141786448,
+          "observed_peak_rss_bytes": 1176305664,
+          "monitor_samples": 191,
+          "limit_bytes": 3221225472,
+          "input_sha256": "41cf861afafc20e70061c6cc82b2cb1c620d630be6d13361da928f04fc00beea",
+          "binary_sha256": "a7433cb30c631af6f532bedbee4511f275d74bacca3e58da247f0613f3409be4",
+          "model_sha256": {
+            "ggml-tiny.bin": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+            "pyannote-segmentation-3.0.onnx": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+            "wespeaker-resnet34-lm.onnx": "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068"
+          },
+          "nice": true,
+          "onnx_runtime": "1.28.0",
+          "duration_seconds": 1139.765375,
+          "speaker_count": 5,
+          "segments_speakers_sha256": "cbdc6037153b9a114f7cfc9a4824a1b52ee9b3f1ffc42c073e1ef2fb24a32afb",
+          "decoder": {
+            "beam_size": 0,
+            "strategy": "greedy",
+            "temperature_fallback": true,
+            "timestamp_method": "dtw_words_with_segment_fallback",
+            "vad_enabled": false,
+            "vad_min_silence_duration_ms": 200,
+            "vad_samples_overlap": 0.10000000149011612,
+            "vad_speech_pad_ms": 50,
+            "vad_threshold": 0.5
+          },
+          "stage_times": {
+            "acceleration_backend": "metal",
+            "cache_hit": false,
+            "cache_lookup_seconds": 8.3e-08,
+            "cache_write_seconds": 0.0,
+            "coreml_status": "encoder_not_installed",
+            "decode_resample_seconds": 0.117029958,
+            "diarization_clustering_seconds": 0.001125459,
+            "diarization_embeddings_seconds": 5.91083975,
+            "diarization_model_load_seconds": 0.056571876,
+            "diarization_segment_extraction_seconds": 0.00015054199999999998,
+            "diarization_segmentation_seconds": 13.405219292,
+            "effective_beam_size": 0,
+            "effective_temperature_fallback": true,
+            "effective_vad": false,
+            "json_assembly_seconds": 2.8125e-05,
+            "language_detection_seconds": 0.158547333,
+            "merge_diagnostics_seconds": 0.020805417,
+            "model_load_seconds": 0.131410834,
+            "parallel_analysis_span_seconds": 19.375336,
+            "total_seconds": 19.872421334,
+            "whisper_inference_seconds": 7.75491125,
+            "word_timestamp_attribution_seconds": 0.00045675
+          },
+          "quality": [
+            {
+              "collar_seconds": 0,
+              "der": 0.16515591007976743,
+              "confusion": 0.034369407428598134,
+              "jer": 0.21793614395886157,
+              "miss_seconds": 85.56599999999966,
+              "false_alarm_seconds": 12.727249999999891,
+              "confusion_seconds": 25.83050000000007,
+              "reference_speaker_seconds": 751.5550000000001,
+              "overlap": {
+                "duration_seconds": 40.059999999999974,
+                "reference_speaker_seconds": 82.01299999999986,
+                "miss_seconds": 33.654750000000064,
+                "false_alarm_seconds": 0.0,
+                "confusion_seconds": 4.162500000000023,
+                "der": 0.4611128723495074
+              },
+              "non_overlap": {
+                "duration_seconds": 1099.7053749999998,
+                "reference_speaker_seconds": 669.5420000000003,
+                "miss_seconds": 51.9112499999996,
+                "false_alarm_seconds": 12.727249999999891,
+                "confusion_seconds": 21.66800000000005,
+                "der": 0.12890378796251692
+              }
+            },
+            {
+              "collar_seconds": 0.25,
+              "der": 0.10317699541837462,
+              "confusion": 0.0261706408092354,
+              "jer": 0.21793614395886157,
+              "miss_seconds": 45.01362499999958,
+              "false_alarm_seconds": 4.8042500000001205,
+              "confusion_seconds": 16.93062500000029,
+              "reference_speaker_seconds": 646.9320000000006,
+              "overlap": {
+                "duration_seconds": 18.44000000000018,
+                "reference_speaker_seconds": 37.88900000000037,
+                "miss_seconds": 14.371625000000197,
+                "false_alarm_seconds": 0.0,
+                "confusion_seconds": 1.3567500000000905,
+                "der": 0.41511718440708734
+              },
+              "non_overlap": {
+                "duration_seconds": 1004.4713750000003,
+                "reference_speaker_seconds": 609.0430000000002,
+                "miss_seconds": 30.64199999999938,
+                "false_alarm_seconds": 4.8042500000001205,
+                "confusion_seconds": 15.573875000000202,
+                "der": 0.0837709734780626
+              }
+            }
+          ],
+          "hypothesis_sha256": "7a9ade0e44885a0262dfd13c1667d2ca28de92fac5c46890f258a3f5986fc067",
+          "segment_count": 36,
+          "token_count": 715
+        }
+      }
+    },
+    "icsi-Bmr013": {
+      "duration_seconds": 2907.44,
+      "reference_speakers": 7,
+      "reference_rttm_sha256": "7cc70bb8ab39ec69e7289c91470255e81b5c8b47379618c66835daad9237c8f6",
+      "uem_sha256": "e89e058fe1f628d26c346be62882908e0b7c234db169f2a3f374521e7ea895ab",
+      "manifest_sha256": "c20d7452d463ede240c6933dd84b148d7237bf3e3d3d527ee6c098904571ec51",
+      "runs": {
+        "1.24.2": {
+          "status": "physical_footprint_cutoff",
+          "exit_code": -9,
+          "wall_seconds": 14.710337749999999,
+          "observed_darwin_peak_physical_footprint_bytes": 3266268592,
+          "observed_peak_rss_bytes": 3042738176,
+          "monitor_samples": 138,
+          "limit_bytes": 3221225472,
+          "input_sha256": "2aa0b9f72620a96a3f7099383f0f8c5c8dae681fbb814d70d0101f7f0e00f89c",
+          "binary_sha256": "2bf413eb6695186d349bd5992be4360cfc7858a356644c34f898a33eeed9bd6d",
+          "model_sha256": {
+            "ggml-tiny.bin": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+            "pyannote-segmentation-3.0.onnx": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+            "wespeaker-resnet34-lm.onnx": "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068"
+          },
+          "nice": true,
+          "onnx_runtime": "1.24.2"
+        },
+        "1.28.0": {
+          "status": "completed",
+          "exit_code": 0,
+          "wall_seconds": 72.910930792,
+          "observed_darwin_peak_physical_footprint_bytes": 1995360632,
+          "observed_peak_rss_bytes": 2029486080,
+          "monitor_samples": 699,
+          "limit_bytes": 3221225472,
+          "input_sha256": "2aa0b9f72620a96a3f7099383f0f8c5c8dae681fbb814d70d0101f7f0e00f89c",
+          "binary_sha256": "a7433cb30c631af6f532bedbee4511f275d74bacca3e58da247f0613f3409be4",
+          "model_sha256": {
+            "ggml-tiny.bin": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+            "pyannote-segmentation-3.0.onnx": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+            "wespeaker-resnet34-lm.onnx": "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068"
+          },
+          "nice": true,
+          "onnx_runtime": "1.28.0",
+          "duration_seconds": 2907.44,
+          "speaker_count": 7,
+          "segments_speakers_sha256": "cddabcbe5be88f85408323875565fe66f775f8b85f6a26ffb53a9efc5090526e",
+          "decoder": {
+            "beam_size": 0,
+            "strategy": "greedy",
+            "temperature_fallback": true,
+            "timestamp_method": "dtw_words_with_segment_fallback",
+            "vad_enabled": false,
+            "vad_min_silence_duration_ms": 200,
+            "vad_samples_overlap": 0.10000000149011612,
+            "vad_speech_pad_ms": 50,
+            "vad_threshold": 0.5
+          },
+          "stage_times": {
+            "acceleration_backend": "metal",
+            "cache_hit": false,
+            "cache_lookup_seconds": 4.2e-08,
+            "cache_write_seconds": 0.0,
+            "coreml_status": "encoder_not_installed",
+            "decode_resample_seconds": 0.086443917,
+            "diarization_clustering_seconds": 0.01474425,
+            "diarization_embeddings_seconds": 32.702419709000004,
+            "diarization_model_load_seconds": 0.090000999,
+            "diarization_segment_extraction_seconds": 0.000370375,
+            "diarization_segmentation_seconds": 39.665813791999994,
+            "effective_beam_size": 0,
+            "effective_temperature_fallback": true,
+            "effective_vad": false,
+            "json_assembly_seconds": 9.1667e-05,
+            "language_detection_seconds": 0.089338917,
+            "merge_diagnostics_seconds": 0.059460916,
+            "model_load_seconds": 0.070790833,
+            "parallel_analysis_span_seconds": 72.463256542,
+            "total_seconds": 72.845252083,
+            "whisper_inference_seconds": 54.825830958,
+            "word_timestamp_attribution_seconds": 0.003653583
+          },
+          "quality": [
+            {
+              "collar_seconds": 0,
+              "der": 0.33990224206348363,
+              "confusion": 0.10747399705031797,
+              "jer": 0.4093344673803279,
+              "miss_seconds": 223.12224999999847,
+              "false_alarm_seconds": 402.3739999999973,
+              "confusion_seconds": 289.2272500000017,
+              "reference_speaker_seconds": 2691.137000000001,
+              "overlap": {
+                "duration_seconds": 242.44799999999987,
+                "reference_speaker_seconds": 509.0229999999994,
+                "miss_seconds": 200.05487499999987,
+                "false_alarm_seconds": 1.0998749999998836,
+                "confusion_seconds": 49.38462500000024,
+                "der": 0.49219657068541167
+              },
+              "non_overlap": {
+                "duration_seconds": 2664.992,
+                "reference_speaker_seconds": 2182.114000000002,
+                "miss_seconds": 23.067374999998606,
+                "false_alarm_seconds": 401.2741249999974,
+                "confusion_seconds": 239.84262500000145,
+                "der": 0.3043764555838957
+              }
+            },
+            {
+              "collar_seconds": 0.25,
+              "der": 0.1921445010978515,
+              "confusion": 0.09017699888933593,
+              "jer": 0.4093344673803279,
+              "miss_seconds": 55.69699999999946,
+              "false_alarm_seconds": 127.36749999999704,
+              "confusion_seconds": 161.89675000000028,
+              "reference_speaker_seconds": 1795.321999999999,
+              "overlap": {
+                "duration_seconds": 66.5570000000002,
+                "reference_speaker_seconds": 135.19200000000004,
+                "miss_seconds": 50.67774999999996,
+                "false_alarm_seconds": 0.0029999999999290594,
+                "confusion_seconds": 11.146999999999267,
+                "der": 0.45733290431385837
+              },
+              "non_overlap": {
+                "duration_seconds": 1854.163999999997,
+                "reference_speaker_seconds": 1660.129999999999,
+                "miss_seconds": 5.019249999999502,
+                "false_alarm_seconds": 127.36449999999711,
+                "confusion_seconds": 150.749750000001,
+                "der": 0.17054899315113745
+              }
+            }
+          ],
+          "hypothesis_sha256": "964fedc12183f8b975467e4477f8bc3125d743178fe444e39acc926890d633fa",
+          "segment_count": 158,
+          "token_count": 7872
+        }
+      }
+    }
+  }
+}

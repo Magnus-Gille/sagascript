@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "status": "frozen_public_meeting_fixture",
+  "corpus": "AMI Meeting Corpus",
+  "recording_id": "ES2003a",
+  "split": {
+    "name": "train",
+    "source": "https://github.com/BUTSpeechFIT/AMI-diarization-setup/blob/master/lists/train.meetings.txt",
+    "selection": "Matches the existing Sagascript four-participant baseline. Use for workflow and regression comparisons."
+  },
+  "language": "en",
+  "audio": {
+    "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2003a/audio/ES2003a.Mix-Headset.wav",
+    "sha256": "41cf861afafc20e70061c6cc82b2cb1c620d630be6d13361da928f04fc00beea",
+    "decoded_pcm_sha256": "8a6853f922b0849b6d45075746cb6e9591141b7b671e5d4cb1c558d4a40d2f31",
+    "duration_seconds": 1139.765375,
+    "sample_rate_hz": 16000,
+    "samples": 18236246,
+    "channels": 1,
+    "format": "PCM WAV, 16-bit, official Mix-Headset"
+  },
+  "reference": {
+    "source_url": "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip",
+    "source_version": "AMI manual annotations v1.6.2",
+    "archive_sha256": "b56e5babb2496b8795deeeda7e71178d7fbc9963f94276cf2a3f4b56ebbc9f9d",
+    "members": [
+      {
+        "name": "segments/ES2003a.A.segments.xml",
+        "sha256": "7071e005078bb634a4b134c83c3cb32f18e1a05f32e09dbea7a55ed29e8240fa"
+      },
+      {
+        "name": "segments/ES2003a.B.segments.xml",
+        "sha256": "0e7f4acd208a51f8254f5b0fced4f083dcd56e874bf6ee63c6e8d94c9969d0d2"
+      },
+      {
+        "name": "segments/ES2003a.C.segments.xml",
+        "sha256": "6eeb8cd7ce16a03f5782d62bbd94fadd19c3a1b3bc71ee69ed38f76ea411ef3b"
+      },
+      {
+        "name": "segments/ES2003a.D.segments.xml",
+        "sha256": "c35aaced78c739ac0f3b4b10907e1f49c6c679ce6825e078902522cf62f4b263"
+      }
+    ],
+    "active_speakers": 4,
+    "interval_count": 134,
+    "speaker_seconds": 751.555,
+    "rttm_file": "ami-ES2003a.rttm",
+    "rttm_sha256": "af569e274504b8e14cbaa77560cfec9d6391d79853431e2c8c6fb7986a5a763c",
+    "uem_file": "ami-ES2003a.uem",
+    "uem_sha256": "d40db47b0e9d059e374886e4afb4b70d6a6b55ea6a610c457d0bb34cb24e3440",
+    "annotation_policy": "Use the NXT segment transcriber_start and transcriber_end attributes unchanged for channels A through D. Map channel order to speaker_01 through speaker_04. Retain cross-speaker overlaps. Score the full decoded WAV timeline including silence."
+  },
+  "license": {
+    "name": "CC BY 4.0",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "AMI Meeting Corpus, AMI Consortium, distributed by the University of Edinburgh. The RTTM was derived from the released manual NXT annotations and remaps speaker IDs."
+  },
+  "model_training_overlap": "The recording is in the published AMI training split. Exact use by any particular model is unknown."
+}

@@ -3,6 +3,7 @@
 // checks each wrapper against the generated `CommandMap`.
 import { invoke } from "@tauri-apps/api/core";
 import { getSettings, type Settings } from "./api";
+import type { MeetingReviewState } from "./meeting-types";
 import type {
   RecordingFinished,
   RecordingFolderInfo,
@@ -52,6 +53,10 @@ export async function recoverRecordings(): Promise<RecoveryNote[]> {
  */
 export async function transcribeRecording(folderName: string): Promise<string | null> {
   return invoke("transcribe_recording", { folderName });
+}
+
+export async function transcribeRecordingMeeting(folderName: string, runId: string): Promise<MeetingReviewState> {
+  return invoke("transcribe_recording_meeting", { folderName, runId });
 }
 
 /** `path` null asks about the configured folder. */

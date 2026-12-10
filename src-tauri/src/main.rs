@@ -162,14 +162,7 @@ fn build_app(gui_launch_mode: GuiLaunchMode) -> tauri::App {
 
     builder
         .setup(move |app| setup_app(app, gui_launch_mode))
-        .on_window_event(|window, event| {
-            // Hide settings window instead of closing it (prevents app exit)
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
-                info!("Window hidden (not closed)");
-            }
-        })
+        .on_window_event(hide_window_on_close)
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::get_engine_load_state,
@@ -268,6 +261,7 @@ fn build_app(gui_launch_mode: GuiLaunchMode) -> tauri::App {
             commands::reveal_recording,
             commands::recover_recordings,
             commands::transcribe_recording,
+            commands::transcribe_recording_meeting,
             commands::get_recording_folder_info,
             commands::get_system_audio_unavailable,
             commands::set_recording_quality,
@@ -281,6 +275,15 @@ fn build_app(gui_launch_mode: GuiLaunchMode) -> tauri::App {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Sagascript")
+}
+
+/// Keep the tray app running when the settings window closes.
+fn hide_window_on_close(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        api.prevent_close();
+        let _ = window.hide();
+        info!("Window hidden (not closed)");
+    }
 }
 
 /// Run a UI closure on Tauri's main thread. Native tray/window APIs must not be

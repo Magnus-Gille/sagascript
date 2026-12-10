@@ -6,6 +6,7 @@ import { render, screen, waitFor, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import Record from "./Record.svelte";
+import type { MeetingReviewState, MeetingTranscript } from "./meeting-types";
 import { backendError } from "../test/ipc";
 import { settingsValue } from "../test/settings";
 import {
@@ -131,6 +132,18 @@ describe("recording", () => {
     expect(notices).toHaveTextContent("The input is clipping");
     expect(notices).toHaveTextContent("1 gap in the audio (0.4 s of silence).");
     expect(notices).toHaveTextContent("Low disk space");
+  });
+
+  test("the active recording indicator follows the back end's system audio track", async () => {
+    const backend = recorderBackend();
+    await renderRecord(backend);
+
+    backend.emit("recording-session-changed", sessionInfo({ captures_system_audio: true }));
+    const indicator = await screen.findByRole("status", { name: "Recording state" });
+    expect(indicator).toHaveTextContent("Recording system audio");
+
+    backend.emit("recording-session-changed", sessionInfo({ captures_system_audio: false }));
+    await waitFor(() => expect(indicator).toHaveTextContent(/^Recording$/));
   });
 
   test("a session started elsewhere is followed", async () => {
@@ -326,9 +339,10 @@ describe("the list", () => {
 describe("failures", () => {
   test.each([
     ["recording_permission_denied", "Sagascript is not allowed to use the microphone."],
+    ["recording_system_audio_permission_denied", "Sagascript could not access system audio."],
     ["recording_source_unavailable", "No microphone is available."],
     ["recording_disk_full", "The disk is full."],
-    ["recording_device_changed", "The microphone changed or was unplugged."],
+    ["recording_device_changed", "The audio device changed or was disconnected."],
   ])("a refused start with %s shows its text and can be retried", async (code, text) => {
     let attempts = 0;
     const backend = recorderBackend({
@@ -399,7 +413,7 @@ describe("failures", () => {
     await startedRecording(backend, user);
     await user.click(stopButton());
     const saved = await screen.findByRole("region", { name: "Finished recording" });
-    expect(within(saved).getByRole("alert")).toHaveTextContent("ended early because the microphone changed");
+    expect(within(saved).getByRole("alert")).toHaveTextContent("ended early because an audio device changed");
   });
 
   test("a failed stop is reported", async () => {
@@ -504,6 +518,121 @@ describe("recordings", () => {
     await waitFor(() => expect(backend.callsTo("delete_recording")).toEqual([{ folderName: talk.folder_name }]));
     expect(await screen.findByText("No recordings yet.")).toBeInTheDocument();
     expect(screen.getByText("Moved “Talk” to the Trash.")).toBeInTheDocument();
+  });
+
+  test("reviews and exports a recording with a local and two remote speakers", async () => {
+    const transcript: MeetingTranscript = {
+      schema_version: 3,
+      source_sha256: "a".repeat(64),
+      language: "sv",
+      model: "fixture",
+      duration_seconds: 4,
+      speakers: [
+        { id: "mic-0", label: "Local speaker" },
+        { id: "system-0", label: "Remote speaker one" },
+        { id: "system-1", label: "Remote speaker two" },
+      ],
+      segments: [
+        { id: "seg-1", start: 0, end: 1, text: "First turn", speaker: "mic-0" },
+        { id: "seg-2", start: 1, end: 2, text: "Second turn", speaker: "system-0" },
+        { id: "seg-3", start: 2, end: 4, text: "Third turn", speaker: "system-1" },
+      ],
+      recording: {
+        recording_id: talk.recording_id,
+        segment_tracks: { "seg-1": "mic", "seg-2": "system", "seg-3": "system" },
+        echo_dropped: 1,
+      },
+    };
+    const state: MeetingReviewState = {
+      review: { schema_version: 1, original: transcript, original_revision: "original", generation: 0, batches: [], revision: "revision" },
+      transcript,
+    };
+    const backend = recorderBackend({
+      list_recordings: () => [{ ...talk, track_count: 2 }],
+      transcribe_recording_meeting: () => state,
+      save_meeting_review: () => true,
+    });
+    const user = await renderRecord(backend);
+
+    await user.click(await screen.findByRole("button", { name: "Review meeting: Talk" }));
+    const review = await screen.findByRole("region", { name: "Recorded meeting review: Talk" });
+    const conversation = within(review).getByRole("region", { name: "Transcript segments" });
+    expect(within(conversation).getByText("Local speaker", { selector: "strong" })).toBeVisible();
+    expect(within(conversation).getByText("Remote speaker one", { selector: "strong" })).toBeVisible();
+    expect(within(conversation).getByText("Remote speaker two", { selector: "strong" })).toBeVisible();
+    expect(within(conversation).getByText("Microphone")).toBeVisible();
+    expect(within(conversation).getAllByText("System audio")).toHaveLength(2);
+    expect(within(review).queryByRole("button", { name: "Attach audio" })).not.toBeInTheDocument();
+
+    await user.click(within(review).getByRole("button", { name: "WebVTT subtitles" }));
+    expect(backend.callsTo("save_meeting_review")).toEqual([{ review: state.review, format: "vtt" }]);
+    expect(backend.callsTo("transcribe_recording_meeting")).toEqual([{ folderName: talk.folder_name, runId: expect.any(String) }]);
+    await user.click(within(review).getByRole("button", { name: "Close review" }));
+    expect(review).not.toBeInTheDocument();
+  });
+
+  test("cancels the active review and waits for the transcriber to stop", async () => {
+    let finishCancellation: () => void = () => {
+      throw new Error("The review has not started");
+    };
+    const backend = recorderBackend({
+      list_recordings: () => [talk],
+      transcribe_recording_meeting: () =>
+        new Promise((_resolve, reject) => {
+          finishCancellation = () => reject(backendError("cancelled", "Cancelled."));
+        }),
+      cancel_file_transcription: () => true,
+    });
+    const user = await renderRecord(backend);
+    const reviewButton = await screen.findByRole("button", { name: "Review meeting: Talk" });
+    await user.click(reviewButton);
+    await user.click(await screen.findByRole("button", { name: "Cancel review" }));
+    expect(backend.callsTo("cancel_file_transcription")).toEqual([{ runId: backend.callsTo("transcribe_recording_meeting")[0].runId }]);
+    expect(reviewButton).toBeDisabled();
+    expect(screen.getByText("Cancelling review…")).toBeVisible();
+    finishCancellation();
+    await waitFor(() => expect(reviewButton).toBeEnabled());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("reports only the current review phase and keeps a queued stop visible", async () => {
+    let finishCancellation: () => void = () => {
+      throw new Error("The review has not started");
+    };
+    const backend = recorderBackend({
+      list_recordings: () => [{ ...talk, track_count: 2 }],
+      transcribe_recording_meeting: () =>
+        new Promise((_resolve, reject) => {
+          expect(backend.ipc.listenerCount("plain-transcription-progress")).toBe(1);
+          finishCancellation = () => reject(backendError("cancelled", "Cancelled."));
+        }),
+      // The stop arrives before the native run is registered and is queued.
+      cancel_file_transcription: () => false,
+    });
+    const user = await renderRecord(backend);
+    const reviewButton = await screen.findByRole("button", { name: "Review meeting: Talk" });
+    await user.click(reviewButton);
+    const { runId } = backend.callsTo("transcribe_recording_meeting")[0] as { runId: string };
+    const progress = (phase: "preparing" | "transcribing" | "decoding", id = runId) =>
+      backend.ipc.emit("plain-transcription-progress", { runId: id, phase, percent: null });
+
+    progress("preparing");
+    expect(await screen.findByText("Separating speakers for Talk…")).toBeVisible();
+    progress("transcribing", "a different run");
+    expect(screen.queryByText("Transcribing speech for Talk…")).not.toBeInTheDocument();
+    progress("transcribing");
+    expect(await screen.findByText("Transcribing speech for Talk…")).toBeVisible();
+    progress("decoding");
+    expect(await screen.findByText("Reading audio for Talk…")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Cancel review" }));
+    progress("preparing");
+    expect(screen.getByText("Cancelling review…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Cancel review" })).toBeDisabled();
+    finishCancellation();
+    await waitFor(() => expect(reviewButton).toBeEnabled());
+    expect(backend.ipc.listenerCount("plain-transcription-progress")).toBe(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   test("the finished recording can be moved to the Trash from its card", async () => {

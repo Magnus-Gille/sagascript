@@ -1,7 +1,12 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { loadPlatform } from "./platform";
+  import { cancelFileTranscription } from "./api";
+  import type { PlainTranscriptionPhase } from "./events";
+  import { subscribeTauriEvent, type Subscription } from "./tauri-events.svelte";
+  import type { MeetingReviewState } from "./meeting-types";
+  import RecordedMeetingReview from "./RecordedMeetingReview.svelte";
   import { useRecorderEvent } from "./record-events";
   import {
     acknowledgeRecordingConsent,
@@ -20,6 +25,7 @@
     startRecordingSession,
     stopRecordingSession,
     transcribeRecording,
+    transcribeRecordingMeeting,
   } from "./record-api";
   import RecordSourcePicker from "./RecordSourcePicker.svelte";
   import { RECORDING_PLAYBACK_FALLBACK, recordingAudioUrl } from "./record-playback";
@@ -62,8 +68,9 @@
   interface Props {
     /** See RECORDING_PLAYBACK_FALLBACK; a prop so a test can exercise both. */
     playbackFallback?: boolean;
+    updatePreparing?: boolean;
   }
-  let { playbackFallback = RECORDING_PLAYBACK_FALLBACK }: Props = $props();
+  let { playbackFallback = RECORDING_PLAYBACK_FALLBACK, updatePreparing = false }: Props = $props();
 
   const QUALITIES: { id: RecordingQuality; label: string }[] = [
     { id: "lossless", label: "Lossless" },
@@ -98,6 +105,20 @@
   let busy = $state<Record<string, string>>({});
   /** Transcribed text per recording folder; "" when the backend returned none. */
   let transcripts = $state<Record<string, string>>({});
+  const reviewPhaseLabels: Record<PlainTranscriptionPhase, string> = {
+    decoding: "Reading audio",
+    resampling: "Reading audio",
+    loading: "Loading speech model",
+    preparing: "Separating speakers",
+    encoding: "Preparing speech analysis",
+    transcribing: "Transcribing speech",
+    finalizing: "Finishing meeting review",
+  };
+  let reviewRun = $state<{ id: string; name: string; phase: PlainTranscriptionPhase | null; submitted: boolean } | null>(null);
+  let reviewProgress: Subscription | undefined;
+  let reviewCancelling = $state(false);
+  let meetingReview = $state.raw<{ id: string; name: string; state: MeetingReviewState; launcher: HTMLButtonElement } | null>(null);
+  let reviewPanel = $state<{ checkUpdatePreparation(): void }>();
   let playing = $state<string | null>(null);
   let playbackFailed = $state<Record<string, boolean>>({});
 
@@ -112,7 +133,7 @@
   const shownRecordings = $derived(
     recordings.filter((recording) => recording.folder_name !== (phase === "finished" ? finished?.summary.folder_name : null)),
   );
-  const startError = $derived(recorder.error ? describeRecordingError(recorder.error) : null);
+  const startError = $derived(recorder.error ? describeRecordingError(recorder.error, source) : null);
   const actionErrorText = $derived(actionError ? describeRecordingError(actionError) : null);
   const recoveryNotes = $derived(noteworthyRecoveries(recovery));
   const recoveryTitle = $derived(recoveryHeading(recovery));
@@ -213,6 +234,8 @@
     window.addEventListener("focus", onFocus);
     return () => {
       disposed = true;
+      reviewProgress?.dispose();
+      reviewProgress = undefined;
       window.removeEventListener("focus", onFocus);
     };
   });
@@ -347,6 +370,66 @@
       transcripts[recording.folder_name] = typeof text === "string" ? text : "";
     });
 
+  export function prepareUpdateRecovery(): void {
+    if (reviewRun || (meetingReview && !reviewPanel)) {
+      throw new Error("A recorded meeting review is still opening. Retry the update once it finishes.");
+    }
+    reviewPanel?.checkUpdatePreparation();
+  }
+
+  function reviewIt(recording: RecordingSummary, launcher: HTMLButtonElement) {
+    if (updatePreparing || reviewRun || meetingReview) return;
+    return run(recording, "review", async () => {
+      statusMessage = "";
+      const id = crypto.randomUUID();
+      const name = nameOf(recording);
+      reviewRun = { id, name, phase: null, submitted: false };
+      const progress = subscribeTauriEvent("plain-transcription-progress", (event) => {
+        if (event.runId === id && reviewRun?.id === id) reviewRun.phase = event.phase;
+      });
+      reviewProgress = progress;
+      try {
+        await progress.ready.catch(() => undefined);
+        if (reviewProgress !== progress || reviewRun?.id !== id || reviewCancelling || updatePreparing) return;
+        reviewRun.submitted = true;
+        const state = await transcribeRecordingMeeting(recording.folder_name, id);
+        if (reviewProgress !== progress) return;
+        meetingReview = { id, name, state, launcher };
+        if (reviewCancelling) statusMessage = "The review finished before cancellation took effect.";
+      } catch (error) {
+        if (toRecorderError(error).code !== "cancelled") throw error;
+      } finally {
+        progress.dispose();
+        reviewProgress = undefined;
+        reviewRun = null;
+        reviewCancelling = false;
+      }
+    });
+  }
+
+  async function cancelReview() {
+    if (!reviewRun || reviewCancelling) return;
+    const { id, submitted } = reviewRun;
+    reviewCancelling = true;
+    if (!submitted) return;
+    try {
+      // A stop can be queued before the backend registers the run.
+      await cancelFileTranscription(id);
+    } catch (error) {
+      if (reviewRun?.id === id) {
+        reviewCancelling = false;
+        fail(error);
+      }
+    }
+  }
+
+  async function closeReview() {
+    const launcher = meetingReview?.launcher;
+    meetingReview = null;
+    await tick();
+    launcher?.focus();
+  }
+
   const trashIt = (recording: RecordingSummary) =>
     run(recording, "trash", async () => {
       await deleteRecording(recording.folder_name);
@@ -394,19 +477,24 @@
         type="button"
         class="secondary"
         aria-label="Transcribe {name}"
-        disabled={working === "transcribe"}
+        disabled={Boolean(working) || Boolean(reviewRun)}
         onclick={() => void transcribeIt(recording)}
       >
         {working === "transcribe" ? "Transcribing…" : "Transcribe"}
       </button>
+      {#if recording.playable}
+        <button
+          type="button"
+          class="secondary"
+          aria-label="Review meeting: {name}"
+          disabled={updatePreparing || Boolean(working || reviewRun || meetingReview)}
+          onclick={(event) => void reviewIt(recording, event.currentTarget)}
+        >
+          Review meeting
+        </button>
+      {/if}
     {/if}
-    <button
-      type="button"
-      class="danger"
-      aria-label="{trash}: {name}"
-      disabled={working === "trash"}
-      onclick={() => void trashIt(recording)}
-    >
+    <button type="button" class="danger" aria-label="{trash}: {name}" disabled={Boolean(working)} onclick={() => void trashIt(recording)}>
       {trash}
     </button>
   </div>
@@ -453,7 +541,8 @@
     <div class="indicator" role="status" aria-label="Recording state">
       <span class="dot" aria-hidden="true"></span>
       <span class="indicator-text">
-        {#if phase === "starting"}Starting…{:else if phase === "stopping"}Saving the recording…{:else}Recording{/if}
+        {#if phase === "starting"}Starting…{:else if phase === "stopping"}Saving the recording…{:else if live?.captures_system_audio}Recording
+          system audio{:else}Recording{/if}
       </span>
     </div>
   {/if}
@@ -605,6 +694,30 @@
   {/if}
 
   <div class="status" role="status" aria-label="Last action" aria-live="polite">{statusMessage}</div>
+
+  {#if reviewRun}
+    <div class="actions">
+      <p role="status">
+        {reviewCancelling
+          ? "Cancelling review…"
+          : `${reviewRun.phase ? reviewPhaseLabels[reviewRun.phase] : "Preparing meeting review"} for ${reviewRun.name}…`}
+      </p>
+      <button type="button" class="secondary" disabled={reviewCancelling} onclick={() => void cancelReview()}> Cancel review </button>
+    </div>
+  {/if}
+
+  {#if meetingReview}
+    {#key meetingReview.id}
+      <RecordedMeetingReview
+        bind:this={reviewPanel}
+        {updatePreparing}
+        id={meetingReview.id}
+        name={meetingReview.name}
+        initial={meetingReview.state}
+        onClose={() => void closeReview()}
+      />
+    {/key}
+  {/if}
 
   {#if recoveryTitle}
     <section class="recovery" aria-label="Recovered recordings">

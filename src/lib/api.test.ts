@@ -225,6 +225,10 @@ const contracts: Contract[] = [
   contract(record.deleteRecording, ["2026-11-06 10.00 Interview"], "delete_recording", { folderName: "2026-11-06 10.00 Interview" }),
   contract(record.revealRecording, ["2026-11-06 10.00 Interview"], "reveal_recording", { folderName: "2026-11-06 10.00 Interview" }),
   contract(record.recoverRecordings, [], "recover_recordings", {}),
+  contract(record.transcribeRecordingMeeting, ["2026-11-06 10.00 Interview", "run-id"], "transcribe_recording_meeting", {
+    folderName: "2026-11-06 10.00 Interview",
+    runId: "run-id",
+  }),
   contract(record.transcribeRecording, ["2026-11-06 10.00 Interview"], "transcribe_recording", {
     folderName: "2026-11-06 10.00 Interview",
   }),

@@ -54,6 +54,9 @@ jobs:
       - name: Use the portable whisper.cpp CPU baseline
         run: bash scripts/ci/use-portable-whisper-macos.sh
 
+      - name: Select the verified macOS ONNX Runtime archive
+        run: /usr/bin/python3 scripts/ci/use-macos-onnxruntime.py
+
       - name: Select collection mode
         id: mode
         env:

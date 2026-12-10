@@ -27,6 +27,7 @@ export interface RecordingSessionInfo {
   title: string | null;
   quality: RecordingQuality | null;
   elapsed_ms: number;
+  captures_system_audio: boolean;
   /** Peak level 0..1, the maximum over the channels. */
   level: number;
   clipped: boolean;
@@ -99,6 +100,7 @@ export interface RecordingFolderInfo {
 export const RECORDING_ERROR_CODES = [
   "recording_permission_denied",
   "recording_source_unavailable",
+  "recording_system_audio_permission_denied",
   "recording_disk_full",
   "recording_device_changed",
   "recording_recovery_needed",

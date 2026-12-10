@@ -164,6 +164,11 @@
     "message": "the audio source is not available: no input device",
     "retryable": false
   },
+  "recording_system_audio_permission_denied": {
+    "code": "recording_system_audio_permission_denied",
+    "message": "System Audio Recording access is unavailable",
+    "retryable": false
+  },
   "recording_track_finished": {
     "code": "recording_track_finished",
     "message": "the track has already ended",

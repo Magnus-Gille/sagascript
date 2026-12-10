@@ -14,10 +14,11 @@ import {
   type UpdateRecoveryMeeting,
   type UpdateRecoveryPayload,
 } from "./update-recovery";
-import type { MeetingTranscript } from "./meeting-types";
+import type { MeetingReviewState, MeetingTranscript } from "./meeting-types";
 import { PIANISSIMO_ID } from "./models.svelte";
 import { deferred, settle } from "../test/deferred";
 import { backendError, type CommandHandlers, type IpcMock } from "../test/ipc";
+import { defaultFolder, sessionInfo, summary } from "../test/record";
 import { renderSettings, settingsBackend } from "../test/settings";
 
 /** The `update-aborted` payload Rust sends: the error message (events.rs). */
@@ -195,7 +196,138 @@ describe("restoring drafts after an update", () => {
   });
 });
 
+async function showRecording(file: RecoveryFile, overrides: CommandHandlers = {}) {
+  const { ipc } = await renderSettings(
+    backend(file, {
+      get_recording_session: () => sessionInfo({ state: "idle" }),
+      get_recording_folder_info: () => defaultFolder,
+      get_system_audio_unavailable: () => null,
+      recover_recordings: () => [],
+      list_recordings: () => [summary()],
+      transcribe_recording_meeting: () => meetingEntry.review,
+      ...overrides,
+    }),
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Record" }));
+  return {
+    ipc,
+    user,
+    launcher: await screen.findByRole("button", { name: "Review meeting: Interview" }),
+    review: () => screen.findByRole("region", { name: "Recorded meeting review: Interview" }),
+  };
+}
+
+function reviewSegment(review: HTMLElement) {
+  return within(review).getByRole("textbox", { name: "Edit transcript segment at 0:00" });
+}
+
 describe("preparing for an update", () => {
+  test("a hidden recorded meeting review with a draft blocks an update until the draft is discarded", async () => {
+    const file = recoveryFile();
+    const { ipc, user, launcher, review: openedReview } = await showRecording(file);
+    await user.click(launcher);
+    const review = await openedReview();
+    const segment = reviewSegment(review);
+    await user.type(segment, " igen");
+    await user.click(screen.getByRole("button", { name: "Dictate" }));
+    expect(review).not.toBeVisible();
+
+    expect(await prepareForUpdate(ipc, "with-draft")).toEqual({
+      nonce: "with-draft",
+      error: "Save or close the recorded meeting review in Record before installing the update.",
+    });
+    expect(ipc.callsTo("save_update_recovery")).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Record" }));
+    expect(segment).toHaveValue("Välkomna till mötet igen");
+    await user.click(within(review).getByRole("button", { name: "Discard" }));
+
+    expect(await prepareForUpdate(ipc, "clean")).toEqual({ nonce: "clean", error: null });
+    expect(segment).toBeDisabled();
+    expect(within(review).getByRole("button", { name: "Close review" })).toBeDisabled();
+    ipc.emit("update-aborted", UPDATE_FAILED);
+    await waitFor(() => expect(segment).toBeEnabled());
+  });
+
+  test("a recorded meeting needs a successful review save after applying a correction or resetting it", async () => {
+    const file = recoveryFile();
+    const correctedText = "Välkomna till dagens möte";
+    const saved = deferred<boolean>();
+    const {
+      ipc,
+      user,
+      launcher,
+      review: openedReview,
+    } = await showRecording(file, {
+      apply_meeting_corrections: ({ corrections }) => ({
+        review: { ...meetingEntry.review.review, generation: 2, revision: "corrected", batches: [{ operations: corrections.operations }] },
+        transcript: { ...transcript, segments: transcript.segments.map((segment) => ({ ...segment, text: correctedText })) },
+      }),
+      reset_meeting_review: () => ({
+        ...meetingEntry.review,
+        review: { ...meetingEntry.review.review, generation: 3, revision: "reset" },
+      }),
+      save_meeting_review: () => saved.promise,
+    });
+    await user.click(launcher);
+    const review = await openedReview();
+    const actions = within(review);
+    const segment = reviewSegment(review);
+    const saveButton = () => actions.getByRole("button", { name: "Save review" });
+    const mustSave = "Save or close the recorded meeting review in Record before installing the update.";
+    await user.clear(segment);
+    await user.type(segment, correctedText);
+    await user.click(actions.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+
+    await user.click(saveButton());
+    expect(await prepareForUpdate(ipc, "saving")).toEqual({ nonce: "saving", error: mustSave });
+    saved.resolve(false);
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    expect(await prepareForUpdate(ipc, "cancelled-save")).toEqual({ nonce: "cancelled-save", error: mustSave });
+    expect(ipc.callsTo("save_update_recovery")).toEqual([]);
+
+    ipc.handle("save_meeting_review", () => true);
+    await user.click(saveButton());
+    await actions.findByText("Review saved.");
+    expect(await prepareForUpdate(ipc, "saved")).toEqual({ nonce: "saved", error: null });
+
+    ipc.emit("update-aborted", UPDATE_FAILED);
+    const resetButton = actions.getByRole("button", { name: "Reset" });
+    await waitFor(() => expect(resetButton).toBeEnabled());
+    vi.stubGlobal("confirm", () => true);
+    try {
+      await user.click(resetButton);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    await actions.findByText("Revision 3 · 0 correction batches");
+    expect(await prepareForUpdate(ipc, "unsaved-reset")).toEqual({ nonce: "unsaved-reset", error: mustSave });
+  });
+
+  test("a recorded meeting cannot start during preparation and an opening review makes the updater wait", async () => {
+    const pending = deferred<MeetingReviewState>();
+    const { ipc, user, launcher, review } = await showRecording(recoveryFile(), { transcribe_recording_meeting: () => pending.promise });
+    expect(await prepareForUpdate(ipc, "idle")).toEqual({ nonce: "idle", error: null });
+    expect(launcher).toBeDisabled();
+    await user.click(launcher);
+    expect(ipc.callsTo("transcribe_recording_meeting")).toEqual([]);
+
+    ipc.emit("update-aborted", UPDATE_FAILED);
+    await waitFor(() => expect(launcher).toBeEnabled());
+    await user.click(launcher);
+    await waitFor(() => expect(ipc.callsTo("transcribe_recording_meeting")).toHaveLength(1));
+    expect(await prepareForUpdate(ipc, "opening")).toEqual({
+      nonce: "opening",
+      error: "A recorded meeting review is still opening. Retry the update once it finishes.",
+    });
+
+    pending.resolve(meetingEntry.review);
+    const segment = reviewSegment(await review());
+    expect(await prepareForUpdate(ipc, "opened")).toEqual({ nonce: "opened", error: null });
+    expect(segment).toBeDisabled();
+  });
+
   test("the snapshot holds the open dictation, file and meeting results, then acknowledges the nonce", async () => {
     const file = recoveryFile(stored({ files: [fileEntry], meetings: [meetingEntry] }));
     const { ipc } = await renderSettings(backend(file));

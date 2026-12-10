@@ -105,7 +105,7 @@ const recorderSettings = { recording_quality: "lossless", recording_source: "mic
   recording_folder_confirmed: true, recording_consent_acknowledged: true };
 const recorderFolder = { path: "/Users/fixture/Music/Sagascript", exists: true, free_bytes: 120_000_000_000, warnings: [], is_default: true };
 function recordingSession(overrides = {}) {
-  return { state: "idle", recording_id: null, folder_name: null, title: null, quality: null, elapsed_ms: 0, level: 0, clipped: false,
+  return { state: "idle", recording_id: null, folder_name: null, title: null, quality: null, elapsed_ms: 0, captures_system_audio: false, level: 0, clipped: false,
     gap_count: 0, gap_ms: 0, stalled: false, device_lost: false, bytes_written: 0, free_disk_bytes: 120_000_000_000, warnings: [],
     ended_early: null, error_code: null, ...overrides };
 }
@@ -394,7 +394,8 @@ mockIPC(async (cmd, args = {}) => {
     case "get_recording_session": return recorder.session;
     case "start_recording_session":
       recorder.session = recordingSession({ state: "recording", recording_id: "7a2d9e64-1b3c-4f58-8e07-c4d2a91b6f30",
-        folder_name: "2026-11-06 10.00 Recording", title: args.title ?? "Recording", quality: recorderSettings.recording_quality });
+        folder_name: "2026-11-06 10.00 Recording", title: args.title ?? "Recording", quality: recorderSettings.recording_quality,
+        captures_system_audio: recorderSettings.recording_source !== "mic" });
       return recorder.session;
     case "stop_recording_session": {
       const summary = recordingSummary({ folder_name: "2026-11-06 10.00 Recording", recording_id: recorder.session.recording_id ?? "fixture",
@@ -410,6 +411,20 @@ mockIPC(async (cmd, args = {}) => {
       return null;
     case "reveal_recording": return null;
     case "recover_recordings": return recorder.recoveryNotes;
+    case "transcribe_recording_meeting": {
+      const fixture = transcript(args.folderName);
+      fixture.schema_version = 3;
+      fixture.duration_seconds = 9;
+      fixture.segments.push(
+        { id: "seg-2", start: 2, end: 5, text: "The shipment arrives on Friday.", speaker: "spk-2" },
+        { id: "seg-3", start: 5, end: 9, text: "I will follow up with the supplier.", speaker: "spk-3" },
+      );
+      fixture.speakers.push({ id: "spk-2", label: "Remote speaker 1" }, { id: "spk-3", label: "Remote speaker 2" });
+      fixture.recording = { recording_id: "fixture-recording",
+        segment_tracks: { "seg-1": "mic", "seg-2": "system", "seg-3": "system" }, echo_dropped: 0 };
+      return { review: { schema_version: 1, original: fixture, original_revision: "original", generation: 0,
+        batches: [], revision: "revision-0" }, transcript: fixture };
+    }
     case "transcribe_recording": return `Transcript of ${args.folderName}`;
     case "get_recording_folder_info": return recorder.folder;
     case "get_system_audio_unavailable": return null;

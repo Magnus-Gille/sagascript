@@ -280,6 +280,71 @@ fn stereo_puts_track_one_left_track_two_right_aligned_by_their_offsets() {
 }
 
 #[test]
+fn derived_stereo_keeps_shared_cues_aligned_despite_clock_drift() {
+    use crate::recording::EndedReason;
+
+    let rig = rig();
+    let nominal_rate = 16_000;
+    // The system track stores 15 more samples per second than the nominal
+    // rate. Its uncorrected second pulse lands 41 ms after the microphone.
+    let mut writer = rig
+        .store
+        .create(recording(
+            "Clock drift",
+            vec![
+                track("mic", nominal_rate, 1, 16),
+                track("system", nominal_rate, 1, 16),
+            ],
+        ))
+        .unwrap();
+    let folder = writer.folder().to_path_buf();
+    for (role, effective_rate) in [("mic", 16_000_usize), ("system", 16_015)] {
+        let mut samples = vec![0.0; 45 * effective_rate];
+        for second in [1, 44] {
+            samples[second * effective_rate] = 0.8;
+        }
+        writer.push(role, &samples).unwrap();
+        for second in [0, 15, 30, 45] {
+            writer
+                .anchor_at(
+                    role,
+                    1_000_000 + second * 1_000_000_000,
+                    second * effective_rate as u64,
+                )
+                .unwrap();
+        }
+    }
+    writer.finish(EndedReason::Stopped).unwrap();
+
+    let out = rig.out("aligned-stereo.wav");
+    let report = export_recording(
+        &folder,
+        &options(ExportFormat::Wav, ExportLayout::Stereo, out.clone()),
+    )
+    .unwrap();
+    let (rate, channels, audio) = decode_wav(&std::fs::read(out).unwrap());
+    assert_eq!((rate, channels), (nominal_rate, 2));
+    let rate = rate as usize;
+    for second in [1, 44] {
+        let center = second * rate;
+        let peaks = [0, 1].map(|channel| {
+            let frame = (center - rate / 10..center + rate / 10)
+                .max_by_key(|frame| audio[frame * channels + channel].unsigned_abs())
+                .unwrap();
+            assert!(audio[frame * channels + channel].unsigned_abs() > (1 << 19));
+            frame
+        });
+        let residual = peaks[0].abs_diff(peaks[1]);
+        assert!(
+            residual < rate / 1000,
+            "cue at {second}s differs by {residual} frames"
+        );
+    }
+    assert_eq!(report.resampled_to, Some(nominal_rate));
+    assert!(report.note.unwrap().contains("clock drift corrected"));
+}
+
+#[test]
 fn mixdown_is_the_mean_of_the_tracks() {
     let rig = rig();
     let made = two_tracks(&rig.store, MONO48, MONO48, 500);

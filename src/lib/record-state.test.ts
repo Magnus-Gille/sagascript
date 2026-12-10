@@ -266,7 +266,7 @@ describe("errors", () => {
 
   test("an early end has a reason in words", () => {
     expect(endedEarlyText(null)).toBeNull();
-    expect(endedEarlyText("device_changed")).toMatch(/microphone changed/);
+    expect(endedEarlyText("device_changed")).toMatch(/audio device changed/);
     expect(endedEarlyText("system_sleep")).toMatch(/sleep/);
     expect(endedEarlyText("something_new")).toMatch(/ended early/);
   });

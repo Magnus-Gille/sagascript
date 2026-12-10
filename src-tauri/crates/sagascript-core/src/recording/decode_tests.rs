@@ -242,6 +242,23 @@ fn a_missing_track_file_is_reported() {
     assert_eq!(error.code(), "recording_io");
 }
 
+#[cfg(unix)]
+#[test]
+fn decoding_refuses_a_track_that_links_outside_the_recording() {
+    let (temp, store) = store();
+    let made = record_mic(&store, "Linked", STARTED_AT, Quality::Lossless, MONO48, 0.5);
+    let path = made.folder.join("mic.flac");
+    let other_file = temp.path().join("outside.flac");
+    std::fs::rename(&path, &other_file).unwrap();
+    std::os::unix::fs::symlink(&other_file, &path).unwrap();
+
+    let error = decode_tracks(&made.folder)
+        .unwrap()
+        .find_map(|item| item.err())
+        .expect("linked track is refused");
+    assert_eq!(error.code(), "recording_not_regular_file");
+}
+
 #[test]
 fn a_folder_without_a_manifest_is_refused() {
     let temp = TempDir::new();

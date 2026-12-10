@@ -216,6 +216,36 @@ test("persisted recovery rejects dropped files, queues, and unknown fields witho
   }
 });
 
+function recordedMeetingRecovery(): recovery.UpdateRecoveryPayload {
+  const payload = completePayload();
+  const meeting = payload.meetings[0];
+  const recorded: MeetingTranscript = {
+    ...transcript,
+    schema_version: 3,
+    recording: { recording_id: "recording-1", segment_tracks: { "seg-1": "system" }, echo_dropped: 2 },
+  };
+  meeting.review.review.original = recorded;
+  meeting.review.transcript = recorded;
+  meeting.proposal = null;
+  return payload;
+}
+
+test("reopening a recording-backed review preserves source provenance through update recovery", () => {
+  const payload = recordedMeetingRecovery();
+  const serialized = recovery.serializeUpdateRecoveryPayload(payload);
+  const reopened = recovery.readPersistedUpdateRecoveryPayload(JSON.parse(serialized));
+  expect(reopened?.meetings[0].review).toStrictEqual(payload.meetings[0].review);
+});
+
+test("recovery rejects recording source maps that do not match the segments", () => {
+  for (const invalid of [{}, { "other-segment": "system" }, { "seg-1": "unknown" }]) {
+    const payload = recordedMeetingRecovery();
+    payload.meetings[0].review.transcript.recording!.segment_tracks = invalid as Record<string, "system">;
+    expect(recovery.parseUpdateRecoveryPayload(JSON.stringify(payload))).toBeNull();
+    expect(() => recovery.serializeUpdateRecoveryPayload(payload)).toThrow(/invalid updater recovery payload/i);
+  }
+});
+
 test("meeting recovery preserves bounded acoustic diarization evidence", () => {
   const payload = completePayload();
   payload.meetings[0].review.transcript = {

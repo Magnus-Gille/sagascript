@@ -432,6 +432,14 @@ ${table(rustPackages)}
 
 ${table(npmPackages)}
 
+## ONNX Runtime for macOS diarization
+
+Apple Silicon builds link the static ONNX Runtime 1.28.0 archive from
+[Pyke's ort 2.0.0-rc.13 distribution](https://github.com/pykeio/ort/releases/tag/v2.0.0-rc.13).
+ONNX Runtime is Copyright (c) Microsoft Corporation and is distributed under the
+[MIT License](https://github.com/microsoft/onnxruntime/blob/v1.28.0/LICENSE).
+See its [third-party notices](https://github.com/microsoft/onnxruntime/blob/v1.28.0/ThirdPartyNotices.txt).
+
 ## Pianissimo engine host
 
 The Apple Silicon app bundles \`Resources/EngineHost/sagascript-engine-host\`, a Swift

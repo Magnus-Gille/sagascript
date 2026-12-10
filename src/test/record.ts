@@ -13,6 +13,7 @@ export function sessionInfo(overrides: Partial<RecordingSessionInfo> = {}): Reco
     title: "Interview",
     quality: "lossless",
     elapsed_ms: 0,
+    captures_system_audio: false,
     level: 0,
     clipped: false,
     gap_count: 0,

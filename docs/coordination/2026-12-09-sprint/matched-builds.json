@@ -1,0 +1,70 @@
+{
+  "source_revision": "d18d281aa07cddd2407ed69112d8c1c836c3a9b1",
+  "source_tag": "v1.4.10",
+  "target": "aarch64-apple-darwin",
+  "rustc": "1.99.0",
+  "cargo_profile": "release",
+  "features": [
+    "diarization"
+  ],
+  "ort_rust_binding": "2.0.0-rc.12",
+  "status": "built_and_statically_verified",
+  "artifacts": {
+    "1.24.2": {
+      "filename": "sagascript-ort-1.24.2",
+      "sha256": "2bf413eb6695186d349bd5992be4360cfc7858a356644c34f898a33eeed9bd6d",
+      "onnx_runtime_archive_member_sha256": "4d53c916ea95f09203324f9aad7b76f75c16d8a4bc98f8a949ea0ac73c07604d",
+      "size_bytes": 38623048,
+      "minimum_macos": "13.0",
+      "build_sdk": "27.2"
+    },
+    "1.28.0": {
+      "filename": "sagascript-ort-1.28.0",
+      "sha256": "a7433cb30c631af6f532bedbee4511f275d74bacca3e58da247f0613f3409be4",
+      "onnx_runtime_archive_member_sha256": "d68759bf6c644dd5c6cb4e735699fba89e431b49ca588f73c11ee1c48ba838b3",
+      "size_bytes": 40874840,
+      "minimum_macos": "13.0",
+      "build_sdk": "27.2"
+    }
+  },
+  "additional_strong_imports": 16,
+  "import_libraries": {
+    "libc++": 14,
+    "libSystem": 2
+  },
+  "additional_imports_outside_known_static_comparison": [
+    [
+      "__ZNKSt3__115basic_stringbufIcNS_11char_traitsIcEENS_9allocatorIcEEE3strEv",
+      "libc++"
+    ],
+    [
+      "_strtol",
+      "libSystem"
+    ]
+  ],
+  "compatibility_sdk_reference": {
+    "sdk": "MacOSX13.0.sdk",
+    "source": "https://github.com/joseluisq/macosx-sdks/releases/download/13.0/MacOSX13.0.sdk.tar.xz",
+    "archive_sha256": "6e9bd8683866afb310f538757744c606a924f5ba9baa71550ce337eb2695d1a2",
+    "stub_sha256": {
+      "libc++": "3c5e272d439704858b3e2459791160fc83a1ad98be51082be03f063ff5a23742",
+      "libSystem": "5c2efda5a80f4908e5c9e5e2ed8fb0b6b206fd6596eebc69440da009f89bb85a"
+    },
+    "additional_symbols_checked": [
+      {
+        "symbol": "__ZNKSt3__115basic_stringbufIcNS_11char_traitsIcEENS_9allocatorIcEEE3strEv",
+        "library": "libc++",
+        "sdk_export_locations": [
+          "/usr/lib/libc++.1.dylib"
+        ]
+      },
+      {
+        "symbol": "_strtol",
+        "library": "libSystem",
+        "sdk_export_locations": [
+          "/usr/lib/system/libsystem_c.dylib"
+        ]
+      }
+    ]
+  }
+}
