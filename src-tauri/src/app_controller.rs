@@ -598,6 +598,7 @@ impl AppController {
                 "captureRequestToStreamPlayReturnMs": metrics.stream_play_return_ms,
                 "captureRequestToFirstAudioCallbackMs": metrics.first_callback_ms,
                 "deviceSampleRateHz": metrics.device_sample_rate_hz,
+                "levels": capture_levels(&samples),
             }),
         );
 
@@ -797,6 +798,42 @@ impl AppController {
     /// Replace the settings; returns the ones that were replaced.
     pub fn update_settings(&mut self, settings: Settings) -> Settings {
         std::mem::replace(&mut self.settings, settings)
+    }
+}
+
+/// Signal levels (peak/RMS of the first 500 ms and of the whole clip) for the
+/// `capture_stopped` log, so a silent Bluetooth start can be told apart from
+/// speech lost later (SAGA-611). Only scalars are logged, never samples.
+fn capture_levels(samples: &[f32]) -> serde_json::Value {
+    use sagascript_core::audio::{level_stats, FIRST_500_MS_SAMPLES};
+    let first = level_stats(&samples[..samples.len().min(FIRST_500_MS_SAMPLES)]);
+    let all = level_stats(samples);
+    serde_json::json!({
+        "first500msPeak": first.peak,
+        "first500msRms": first.rms,
+        "peak": all.peak,
+        "rms": all.rms,
+    })
+}
+
+#[cfg(test)]
+mod capture_levels_tests {
+    use super::capture_levels;
+
+    #[test]
+    fn silent_head_and_loud_tail_are_reported_separately() {
+        let mut samples = vec![0.0_f32; 8_000];
+        samples.extend(vec![0.5_f32; 8_000]);
+        let v = capture_levels(&samples);
+        assert_eq!(v["first500msPeak"], 0.0);
+        assert_eq!(v["first500msRms"], 0.0);
+        assert_eq!(v["peak"], 0.5);
+        assert!(v["rms"].as_f64().unwrap() > 0.3);
+    }
+
+    #[test]
+    fn empty_clip_does_not_panic() {
+        assert_eq!(capture_levels(&[])["peak"], 0.0);
     }
 }
 
