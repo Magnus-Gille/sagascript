@@ -33,9 +33,53 @@ pub fn has_audio_signal(audio: &[f32]) -> Result<bool, &'static str> {
     Ok(false)
 }
 
+/// Peak and RMS of a slice of 16 kHz mono samples, for diagnostics only.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LevelStats {
+    pub peak: f32,
+    pub rms: f32,
+}
+
+/// Peak (max absolute sample) and RMS of `audio`. Non-finite samples are
+/// ignored; an empty slice gives zeros. Used by the dictation log so an empty
+/// result can be told apart from a microphone that delivered no signal.
+pub fn level_stats(audio: &[f32]) -> LevelStats {
+    let mut peak = 0.0_f32;
+    let mut sum_squared = 0.0_f64;
+    let mut count = 0_usize;
+    for &sample in audio.iter().filter(|s| s.is_finite()) {
+        peak = peak.max(sample.abs());
+        sum_squared += f64::from(sample) * f64::from(sample);
+        count += 1;
+    }
+    let rms = if count == 0 {
+        0.0
+    } else {
+        (sum_squared / count as f64).sqrt() as f32
+    };
+    LevelStats { peak, rms }
+}
+
+/// Number of samples in the first 500 ms at 16 kHz.
+pub const FIRST_500_MS_SAMPLES: usize = 8_000;
+
 #[cfg(test)]
 mod tests {
-    use super::has_audio_signal;
+    use super::{has_audio_signal, level_stats};
+
+    #[test]
+    fn level_stats_empty_and_silent_are_zero() {
+        assert_eq!(level_stats(&[]).peak, 0.0);
+        assert_eq!(level_stats(&[0.0; 100]).rms, 0.0);
+    }
+
+    #[test]
+    fn level_stats_reports_peak_and_rms_ignoring_non_finite() {
+        let stats = level_stats(&[0.5, -1.0, f32::NAN, 0.5]);
+        assert_eq!(stats.peak, 1.0);
+        assert!((stats.rms - (1.5_f32 / 3.0).sqrt()).abs() < 1e-6);
+    }
+
     use crate::audio::decoder::decode_audio_file;
     use std::path::PathBuf;
 

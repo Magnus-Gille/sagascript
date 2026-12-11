@@ -12,7 +12,7 @@ pub mod resample;
 pub mod speech;
 pub mod wav;
 
-pub use speech::has_audio_signal;
+pub use speech::{has_audio_signal, level_stats, LevelStats, FIRST_500_MS_SAMPLES};
 
 #[cfg(feature = "record")]
 pub use capture::AudioCaptureService;
