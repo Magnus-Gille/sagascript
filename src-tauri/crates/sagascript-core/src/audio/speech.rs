@@ -65,7 +65,7 @@ pub const FIRST_500_MS_SAMPLES: usize = 8_000;
 
 #[cfg(test)]
 mod tests {
-    use super::{has_audio_signal, level_stats, FIRST_500_MS_SAMPLES};
+    use super::{has_audio_signal, level_stats};
 
     #[test]
     fn level_stats_empty_and_silent_are_zero() {
