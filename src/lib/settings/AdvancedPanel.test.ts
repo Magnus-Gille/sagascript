@@ -182,4 +182,15 @@ describe("the voice samples controls (SAGA-616)", () => {
     await waitFor(() => expect(deleted).toBe(1));
     expect(await screen.findByText(/0 samples/)).toBeInTheDocument();
   });
+
+  test("read the totals again when the window regains focus", async () => {
+    let count = 0;
+    await openAdvanced({}, { get_voice_samples_status: () => ({ ...status, count }) });
+    expect(await screen.findByText(/^0 samples/)).toBeInTheDocument();
+
+    count = 5;
+    window.dispatchEvent(new Event("focus"));
+
+    expect(await screen.findByText(/^5 samples/)).toBeInTheDocument();
+  });
 });

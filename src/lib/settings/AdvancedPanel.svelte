@@ -15,7 +15,7 @@
   } from "../api";
   import type { SettingsWindow } from "./settingsWindow.svelte";
 
-  let { win }: { win: SettingsWindow; active: boolean } = $props();
+  let { win, active }: { win: SettingsWindow; active: boolean } = $props();
   // The window is one object for the life of the panel.
   // svelte-ignore state_referenced_locally
   const { session } = win;
@@ -37,8 +37,15 @@
     }
   }
 
+  // The window stays mounted while hidden or on another tab, and dictation adds
+  // samples meanwhile: read the totals again whenever the panel becomes active
+  // and whenever the window regains focus.
   $effect(() => {
+    if (!active) return;
     void refreshVoiceSamples();
+    const onFocus = () => void refreshVoiceSamples();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   });
 
   function describeVoiceSamples(status: VoiceSamplesStatus | null): string {
