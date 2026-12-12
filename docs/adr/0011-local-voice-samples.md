@@ -19,13 +19,15 @@ break that promise; saving it never would make the training impossible.
 2. Samples are **local only**. No code path uploads, syncs or exports them on its own. `voice-samples
    export` copies to a folder the user names; the training run that reads them is a separate, local step.
 3. Storage: `<app data>/VoiceSamples/` (override: `SAGASCRIPT_VOICE_SAMPLES_DIR`), per sample one
-   `<id>.wav` (16 kHz mono) and one `<id>.json` (language, model, duration, `raw_text`, `text`,
+   `<id>.wav` (16 kHz mono) and one `<id>.json` (language code, model, duration, `raw_text`, `text`,
    optional `corrected_text`). The WAV is published first and the JSON last, so the JSON is the commit
-   marker and an interrupted save leaves nothing a reader trusts. Unix permissions are `0700`/`0600`.
+   marker and an interrupted save leaves nothing a reader trusts. Ids have one generated shape (UTC time + 6 hex digits) and only such files are ever deleted, so an
+   unrelated file in the folder is never touched. Unix permissions are `0700`/`0600`.
    One file per operation means the app and the CLI need no lock.
-4. Only ordinary dictation is saved (not the Teach tab, which reads terms aloud), only after a
-   successful non-empty result, and only clips of 1 to 30 seconds. The save runs on its own short-lived
-   thread, off the latency path; a failure logs a code, never text, audio or a path.
+4. Ordinary dictation is saved, from the app and from `sagascript record` (not the Teach tab, which
+   reads terms aloud), only after a
+   successful non-empty result, and only clips of 1 to 30 seconds. The app saves on its own short-lived
+   thread, off the latency path (the CLI saves before it exits); a failure logs a code, never text, audio or a path.
 5. The folder is capped by `voice_samples_max_mb` (default 2048). When over the cap, orphan WAVs go
    first, then the oldest samples without a correction, then the oldest corrected ones.
 6. Turning the setting off **stops saving and keeps what exists**. Deletion is explicit: `voice-samples

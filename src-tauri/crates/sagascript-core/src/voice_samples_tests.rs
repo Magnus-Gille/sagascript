@@ -92,7 +92,7 @@ fn ids_cannot_escape_the_folder() {
         ));
     }
     assert!(matches!(
-        delete(tmp.path(), "missing"),
+        delete(tmp.path(), "20260101000000000-abcdef"),
         Err(VoiceSampleError::NotFound(_))
     ));
 }
@@ -115,7 +115,7 @@ fn delete_removes_both_files_and_delete_all_removes_the_folder() {
 fn an_orphan_wav_is_not_listed_and_prune_sweeps_it() {
     let tmp = tempfile::tempdir().unwrap();
     save(tmp.path(), 2.0, "ett").unwrap();
-    let orphan = tmp.path().join("orphan.wav");
+    let orphan = tmp.path().join("20260101000000000-abcdef.wav");
     fs::write(&orphan, b"x").unwrap();
     assert_eq!(list(tmp.path()).len(), 1);
     // A fresh one may be a save in flight: left alone.
@@ -184,8 +184,28 @@ fn files_are_private_to_the_user() {
 fn delete_all_leaves_files_that_are_not_samples_and_the_folder_they_are_in() {
     let tmp = tempfile::tempdir().unwrap();
     save(tmp.path(), 2.0, "ett").unwrap();
-    fs::write(tmp.path().join("notes.txt"), b"mine").unwrap();
+    for name in ["notes.txt", "notes.json", "original.wav"] {
+        fs::write(tmp.path().join(name), b"mine").unwrap();
+    }
     assert_eq!(delete_all(tmp.path()).unwrap(), 1);
-    assert!(tmp.path().join("notes.txt").is_file());
+    for name in ["notes.txt", "notes.json", "original.wav"] {
+        assert!(tmp.path().join(name).is_file());
+    }
     assert!(list(tmp.path()).is_empty());
+}
+
+#[test]
+fn only_generated_ids_are_ids() {
+    assert!(valid_id("20261212163359123-0a1b2c"));
+    for id in [
+        "notes",
+        "original",
+        "20261212163359123-0A1B2C",
+        "20261212163359123_0a1b2c",
+        "2026121216335912-0a1b2c",
+        "20261212163359123-0a1b2",
+    ] {
+        assert!(!valid_id(id), "{id}");
+    }
+    assert!(valid_id(&new_id()));
 }

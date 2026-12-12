@@ -386,6 +386,28 @@ pub fn run(args: RecordArgs, out: &Out) -> Result<(), DictationError> {
     } = transcribe_samples(&audio, duration, selected_model, language, &glossary, out)?;
     let has_text = !text.trim().is_empty();
 
+    // Opt-in local voice sample (SAGA-616), saved before exit: a background
+    // thread would die with this short-lived process. The CLI keeps only the
+    // corrected text, so it is both `raw_text` and `text`.
+    if let (true, Some(max_bytes)) = (has_text, sagascript_core::voice_samples::cap_for(&stored)) {
+        let sample = sagascript_core::voice_samples::NewSample {
+            audio: &audio,
+            language: language.id(),
+            model: model_id,
+            raw_text: &text,
+            text: &text,
+        };
+        match sagascript_core::voice_samples::record(
+            &sagascript_core::voice_samples::dir(),
+            &sample,
+            max_bytes,
+        ) {
+            Ok(Some(_)) => errln!(out, "Saved a voice sample."),
+            Ok(None) => {}
+            Err(error) => errln!(out, "Voice sample not saved: {}", error.code()),
+        }
+    }
+
     // Output
     if args.json {
         let json = serde_json::json!({

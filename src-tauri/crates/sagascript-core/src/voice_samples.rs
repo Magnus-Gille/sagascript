@@ -131,12 +131,18 @@ pub fn max_bytes(max_mb: u32) -> u64 {
     u64::from(max_mb) * 1024 * 1024
 }
 
+/// Whether `id` has the shape [`new_id`] generates: 17 digits (UTC time to the
+/// millisecond), `-`, 6 lowercase hex digits. Every operation, destructive
+/// cleanup included, only touches files named like this, so an unrelated file
+/// in a folder chosen through [`DIR_ENV`] is never taken for a sample.
 fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    let bytes = id.as_bytes();
+    bytes.len() == 24
+        && bytes[..17].iter().all(u8::is_ascii_digit)
+        && bytes[17] == b'-'
+        && bytes[18..]
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
 }
 
 fn json_path(dir: &Path, id: &str) -> PathBuf {
