@@ -152,7 +152,7 @@ pub async fn reveal_recording(
 }
 
 #[cfg(target_os = "macos")]
-fn reveal_in_file_manager(folder: &Path) -> Result<(), CommandError> {
+pub(super) fn reveal_in_file_manager(folder: &Path) -> Result<(), CommandError> {
     std::process::Command::new("open")
         .arg("-R")
         .arg(folder)
@@ -165,7 +165,7 @@ fn reveal_in_file_manager(folder: &Path) -> Result<(), CommandError> {
 }
 
 #[cfg(windows)]
-fn reveal_in_file_manager(folder: &Path) -> Result<(), CommandError> {
+pub(super) fn reveal_in_file_manager(folder: &Path) -> Result<(), CommandError> {
     use std::os::windows::process::CommandExt;
     // Explorer parses its own command line: `/select,"<path>"`, quoted as one
     // piece. (Its exit code is 1 even on success, so it is not waited for.)
@@ -180,7 +180,7 @@ fn reveal_in_file_manager(folder: &Path) -> Result<(), CommandError> {
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn reveal_in_file_manager(_folder: &Path) -> Result<(), CommandError> {
+pub(super) fn reveal_in_file_manager(_folder: &Path) -> Result<(), CommandError> {
     Err(CommandError::Unavailable(
         "Showing a recording in the file manager is not available on this system.".into(),
     ))

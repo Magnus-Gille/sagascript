@@ -143,7 +143,7 @@ async fn stop_and_transcribe_impl(
     whisper: State<'_, SharedWhisper>,
     allow_empty_not_recording: bool,
 ) -> Result<TrainingTranscript, CommandError> {
-    let (audio, language, effective_model, opts, glossary, use_pianissimo) = {
+    let (audio, language, effective_model, opts, glossary, use_pianissimo, voice_sample_cap) = {
         let mut ctrl = lock_controller(&controller);
         // A late/duplicate normal stop racing the hotkey path remains an
         // Ok-empty no-op so it cannot clobber an in-flight transcription.
@@ -178,6 +178,11 @@ async fn stop_and_transcribe_impl(
         opts.guard_prompt_echo = allow_empty_not_recording;
         let glossary =
             Glossary::parse(&ctrl.settings().effective_glossary_source(Some(&profile_id)));
+        // Teach (`!allow_empty_not_recording`) reads terms aloud; only ordinary
+        // dictation is kept as a voice sample (SAGA-616).
+        let voice_sample_cap = allow_empty_not_recording
+            .then(|| sagascript_core::voice_samples::cap_for(ctrl.settings()))
+            .flatten();
         (
             audio,
             language,
@@ -185,8 +190,10 @@ async fn stop_and_transcribe_impl(
             opts,
             glossary,
             use_pianissimo,
+            voice_sample_cap,
         )
     };
+    let voice_sample_audio = voice_sample_cap.map(|_| audio.clone());
 
     if audio.is_empty() {
         let error = DictationError::NoAudioCaptured;
@@ -272,6 +279,30 @@ async fn stop_and_transcribe_impl(
             }
         }
     };
+
+    if let (Some(max_bytes), Some(audio), Ok(raw_text)) =
+        (voice_sample_cap, voice_sample_audio, &result)
+    {
+        let text = apply_glossary(raw_text.clone(), &glossary);
+        if !text.trim().is_empty() {
+            sagascript_core::voice_samples::save_in_background(
+                sagascript_core::voice_samples::PendingSample {
+                    audio,
+                    language: language.id().to_string(),
+                    model: if use_pianissimo {
+                        sagascript_core::models::PianissimoModel::for_language(language)
+                            .map_or("Pianissimo", |model| model.display_name())
+                            .to_string()
+                    } else {
+                        effective_model.display_name().to_string()
+                    },
+                    raw_text: raw_text.clone(),
+                    text,
+                },
+                max_bytes,
+            );
+        }
+    }
 
     let training_result = result.map(|raw_text| TrainingTranscript {
         effective_text: apply_glossary(raw_text.clone(), &glossary),

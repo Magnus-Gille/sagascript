@@ -51,6 +51,10 @@ export interface Settings {
   beam_size: number;
   temperature_fallback: boolean;
   vad_enabled: boolean;
+  /** Keep each dictation's audio and text on this computer for later personal fine-tuning (SAGA-616). */
+  voice_samples_enabled: boolean;
+  /** Cap of the voice-sample folder in megabytes (0 saves nothing). */
+  voice_samples_max_mb: number;
   engine_prewarm: EnginePrewarm;
   engine_idle_unload_minutes: number;
   has_completed_onboarding: boolean;
@@ -242,6 +246,35 @@ export async function setEnginePrewarm(mode: EnginePrewarm): Promise<void> {
 
 export async function setEngineIdleUnloadMinutes(minutes: number): Promise<void> {
   return invoke("set_engine_idle_unload_minutes", { minutes });
+}
+
+export async function setVoiceSamplesEnabled(enabled: boolean): Promise<void> {
+  return invoke("set_voice_samples_enabled", { enabled });
+}
+
+export async function setVoiceSamplesMaxMb(megabytes: number): Promise<void> {
+  return invoke("set_voice_samples_max_mb", { megabytes });
+}
+
+/** Totals of the voice samples saved on this computer (SAGA-616). */
+export interface VoiceSamplesStatus {
+  count: number;
+  corrected: number;
+  total_seconds: number;
+  total_bytes: number;
+  folder: string;
+}
+
+export async function getVoiceSamplesStatus(): Promise<VoiceSamplesStatus> {
+  return invoke("get_voice_samples_status");
+}
+
+export async function revealVoiceSamples(): Promise<void> {
+  return invoke("reveal_voice_samples");
+}
+
+export async function deleteVoiceSamples(): Promise<void> {
+  return invoke("delete_voice_samples");
 }
 
 export interface EngineStatus {

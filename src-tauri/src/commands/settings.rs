@@ -490,6 +490,33 @@ pub async fn set_engine_idle_unload_minutes(
     Ok(())
 }
 
+/// Turn local voice-sample saving on or off (SAGA-616). Turning it off keeps
+/// the samples already saved.
+#[tauri::command]
+pub async fn set_voice_samples_enabled(
+    controller: State<'_, SharedController>,
+    enabled: bool,
+) -> Result<(), CommandError> {
+    persist_and_sync(&controller, |settings| {
+        settings.voice_samples_enabled = enabled;
+    })?;
+    info!("Voice samples: {enabled}");
+    Ok(())
+}
+
+/// Cap of the voice-sample folder in megabytes (0 saves nothing).
+#[tauri::command]
+pub async fn set_voice_samples_max_mb(
+    controller: State<'_, SharedController>,
+    megabytes: u32,
+) -> Result<(), CommandError> {
+    persist_and_sync(&controller, |settings| {
+        settings.voice_samples_max_mb = megabytes;
+    })?;
+    info!("Voice samples cap: {megabytes} MB");
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "settings_tests.rs"]
 mod tests;

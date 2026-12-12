@@ -24,6 +24,7 @@
 //! | `update_recovery` | Update-result guard, recovery drafts, update preparation. |
 //! | `permissions` | Accessibility and microphone onboarding queries. |
 //! | `recording` | The recorder (SAGA-564): the session, the library of recordings, folder info and the recorder's settings. |
+//! | `voice_samples` | Totals, "show folder" and "delete all" for the local voice samples (SAGA-616). |
 //! | `system` | Build info and host platform. |
 //! | `persist` | `persist_and_sync` and its siblings: the only way a command writes settings (file and controller together, one writer at a time). Not commands. |
 //! | `main_thread` | `await_main_thread`: a bounded, non-blocking wait for work handed to the main thread (macOS and tests). Not commands. |
@@ -48,6 +49,7 @@ mod system;
 mod transcribe;
 mod transcribe_file;
 mod update_recovery;
+mod voice_samples;
 
 #[cfg(test)]
 mod test_fixtures;
@@ -65,6 +67,7 @@ pub use system::*;
 pub use transcribe::*;
 pub use transcribe_file::*;
 pub use update_recovery::*;
+pub use voice_samples::*;
 
 /// Shared app state type — uses std::sync::Mutex (not tokio) because
 /// cpal::Stream is !Send and we need sync access from Tauri commands

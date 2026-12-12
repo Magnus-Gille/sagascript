@@ -125,6 +125,10 @@ pub fn isolated_cli_env<'a>(command: &'a mut Command, settings: &Path) -> &'a mu
             command.env(name, value);
         }
     }
+    // Voice samples (SAGA-616) live beside the isolated settings file too.
+    if let Some(parent) = settings.parent() {
+        command.env("SAGASCRIPT_VOICE_SAMPLES_DIR", parent.join("VoiceSamples"));
+    }
     command.env("SAGASCRIPT_SETTINGS_PATH", settings)
 }
 

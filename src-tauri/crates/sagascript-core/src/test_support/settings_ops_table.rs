@@ -442,6 +442,8 @@ pub fn customised() -> Settings {
         beam_size: 3,
         temperature_fallback: false,
         vad_enabled: true,
+        voice_samples_enabled: true,
+        voice_samples_max_mb: 512,
         engine_prewarm: EnginePrewarm::Off,
         engine_idle_unload_minutes: 7,
         recording_quality: RecordingQuality::Compact,

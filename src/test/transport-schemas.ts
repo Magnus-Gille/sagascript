@@ -31,6 +31,8 @@ export const settings = object(
     beam_size: number,
     temperature_fallback: boolean,
     vad_enabled: boolean,
+    voice_samples_enabled: boolean,
+    voice_samples_max_mb: number,
     engine_prewarm: literal("off", "on_app_start", "on_key_down"),
     engine_idle_unload_minutes: number,
     has_completed_onboarding: boolean,

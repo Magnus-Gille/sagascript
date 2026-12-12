@@ -1270,6 +1270,8 @@ fn every_field_set() -> serde_json::Map<String, serde_json::Value> {
         "beam_size": 5,
         "temperature_fallback": false,
         "vad_enabled": true,
+        "voice_samples_enabled": true,
+        "voice_samples_max_mb": 512,
         "has_completed_onboarding": true,
         "model_lineup_version": MODEL_LINEUP_VERSION,
         "engine_defaults_version": ENGINE_DEFAULTS_VERSION,

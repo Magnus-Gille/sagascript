@@ -344,6 +344,26 @@ pub(super) const KEYS: &[Key] = &[
         warning: no_warning,
     },
     Key {
+        name: "voice_samples_enabled",
+        note: None,
+        help: &["true, false (keep each dictation's audio and text on this computer for later personal fine-tuning; never uploaded)"],
+        get: |settings| settings.voice_samples_enabled.to_string(),
+        set: |settings, value| {
+            settings.voice_samples_enabled = parse_bool(value, "voice_samples_enabled")?;
+            Ok(Vec::new())
+        },
+        reset: |settings, defaults| {
+            settings.voice_samples_enabled = defaults.voice_samples_enabled;
+            Ok(Vec::new())
+        },
+        warning: no_warning,
+    },
+    count_key!(
+        "voice_samples_max_mb",
+        voice_samples_max_mb,
+        &["Integer >= 0 (default 2048; megabytes of voice samples kept, oldest first; 0 saves nothing)"]
+    ),
+    Key {
         name: "engine_prewarm",
         note: None,
         help: &["off, on_app_start, on_key_down (when the Pianissimo engine loads its model)"],

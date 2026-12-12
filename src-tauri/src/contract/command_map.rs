@@ -129,6 +129,7 @@ const TYPESCRIPT_NAMES: &[(&str, &str, Option<&str>)] = &[
     ("Settings", "Settings", Some("./api")),
     ("TrainingTranscript", "TrainingTranscript", Some("./api")),
     // The frontend passes model ids as strings; Rust rejects unknown ones.
+    ("VoiceSamplesStatus", "VoiceSamplesStatus", Some("./api")),
     ("WhisperModel", "string", None),
 ];
 

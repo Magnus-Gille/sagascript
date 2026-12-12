@@ -377,6 +377,10 @@ async fn run(
     let beam_size = if use_pianissimo { 0 } else { opts.beam_size };
     let temperature_fallback = !use_pianissimo && opts.temperature_fallback;
     let vad_enabled = !use_pianissimo && opts.vad_model_path.is_some();
+    // Opt-in local voice sample (SAGA-616): keep a copy of the audio, which the
+    // engine consumes, only when the user asked for it.
+    let voice_sample_cap = sagascript_core::voice_samples::cap_for(runtime.controller().settings());
+    let voice_sample_audio = voice_sample_cap.map(|_| audio.clone());
     let mut model_was_warm = runtime.model_is_warm(effective_model, use_pianissimo);
     info!(
         key_up_to_transcribe_ms = elapsed_ms(key_up_at, runtime.now()),
@@ -476,6 +480,7 @@ async fn run(
     let key_up_to_whisper_complete_ms =
         whisper_ms.and_then(|_| elapsed_ms_if_success(&result, key_up_at, runtime.now()));
     let postprocess_started = runtime.now();
+    let raw_text = result.as_ref().ok().cloned();
     let result = result.map(|text| commands::apply_glossary(text, &glossary));
     runtime.controller().record_phase(
         "postprocessing",
@@ -488,6 +493,23 @@ async fn run(
                 "transcription_result_ready",
                 serde_json::json!({ "keyUpToResultMs": elapsed_ms(key_up_at, runtime.now()) }),
             );
+
+            if let (Some(max_bytes), Some(audio), Some(raw_text)) =
+                (voice_sample_cap, voice_sample_audio, raw_text)
+            {
+                if !text.trim().is_empty() {
+                    sagascript_core::voice_samples::save_in_background(
+                        sagascript_core::voice_samples::PendingSample {
+                            audio,
+                            language: language.id().to_string(),
+                            model: model_name.clone(),
+                            raw_text,
+                            text: text.clone(),
+                        },
+                        max_bytes,
+                    );
+                }
+            }
 
             if text.trim().is_empty() {
                 session.finish(

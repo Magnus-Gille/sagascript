@@ -26,6 +26,7 @@ pub mod permissions;
 pub(crate) mod run_request;
 #[cfg(feature = "diarization")]
 pub mod speaker_args;
+pub mod voice_samples;
 // Live recording is optional (`record` feature, on by default) so a pure
 // batch-transcribe build (`--no-default-features`) carries no audio-capture
 // stack — on Linux, no cpal/ALSA.
@@ -628,6 +629,14 @@ EXAMPLES:
     )]
     Glossary(glossary::GlossaryArgs),
 
+    /// Manage the local voice samples saved for later personal fine-tuning
+    #[command(
+        name = "voice-samples",
+        long_about = "When `config set voice_samples_enabled true` is on, each successful dictation keeps its audio and text in one folder on this computer so a later local training run can adapt the model to your voice. Samples are never uploaded. Turning the setting off stops saving but keeps what is saved; delete explicitly. `correct` sets the right text of a sample; `export` copies WAV files and a manifest.jsonl to a folder you choose.",
+        after_long_help = "EXAMPLES:\n  sagascript config set voice_samples_enabled true\n  sagascript voice-samples status\n  sagascript voice-samples list\n  sagascript voice-samples correct <id> 'Rätt text'\n  sagascript voice-samples export ~/Desktop/my-voice\n  sagascript voice-samples delete <id>\n  sagascript voice-samples delete --all --yes"
+    )]
+    VoiceSamples(voice_samples::VoiceSamplesArgs),
+
     /// List supported audio/video file formats
     #[command(long_about = "\
 Print all audio and video file formats that Sagascript can decode \
@@ -787,6 +796,9 @@ fn json_output(command: &Command) -> Option<JsonOutput> {
             glossary::GlossaryAction::Suggest { json: true, .. } => Some(JsonOutput::Compact),
             _ => None,
         },
+        Command::VoiceSamples(args) if voice_samples::json_requested(&args.action) => {
+            Some(JsonOutput::Pretty)
+        }
         _ => None,
     }
 }
@@ -845,6 +857,7 @@ fn dispatch(
         Command::Acceptance(args) => return acceptance::run(args, out, build),
         Command::Engine(args) => return engine::run(args, out),
         Command::Glossary(args) => glossary::run(args, out)?,
+        Command::VoiceSamples(args) => voice_samples::run(args, out)?,
         Command::Formats => formats(out)?,
         Command::Completions { shell } => generate_completions(shell, out)?,
         Command::Manpages { dir } => generate_manpages(dir, out)?,
