@@ -18,7 +18,7 @@ break that promise; saving it never would make the training impossible.
    Settings > Advanced > "Save voice samples") is the explicit request ADR 0002 asks for.
 2. Samples are **local only**. No code path uploads, syncs or exports them on its own. `voice-samples
    export` copies to a folder the user names; the training run that reads them is a separate, local step.
-3. Storage: `<app data>/VoiceSamples/` (override: `SAGASCRIPT_VOICE_SAMPLES_DIR`), per sample one
+3. Storage: `<app data>/Sagascript/VoiceSamples/` (override: `SAGASCRIPT_VOICE_SAMPLES_DIR`), per sample one
    `<id>.wav` (16 kHz mono) and one `<id>.json` (language code, model, duration, `raw_text`, `text`,
    optional `corrected_text`). The WAV is published first and the JSON last, so the JSON is the commit
    marker and an interrupted save leaves nothing a reader trusts. Ids have one generated shape (UTC time + 6 hex digits) and only such files are ever deleted, so an

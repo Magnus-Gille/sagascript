@@ -291,7 +291,7 @@ the first dictation does not wait on a cold model.
 Off by default. With `voice_samples_enabled` on (Settings > Advanced > "Save voice samples", or
 `sagascript config set voice_samples_enabled true`), each successful dictation of 1 to 30 seconds
 is kept as a 16 kHz mono WAV plus a JSON file with its text in
-`~/Library/Application Support/ai.gille.sagascript/VoiceSamples/` (Windows: `%APPDATA%`). The folder
+`~/Library/Application Support/Sagascript/VoiceSamples/` (Windows: `%APPDATA%`). The folder
 is local only and capped by `voice_samples_max_mb` (default 2048); oldest uncorrected samples go first.
 Turning the setting off stops saving but keeps the samples. Manage them with
 `sagascript voice-samples status|list|correct|export|delete`; see

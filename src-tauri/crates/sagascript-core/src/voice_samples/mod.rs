@@ -25,7 +25,6 @@ use thiserror::Error;
 use crate::audio::wav::encode_wav;
 use crate::fsutil;
 use crate::path_scrub::scrub_paths;
-use crate::settings::store::app_data_dir;
 
 /// Environment variable that moves the folder (isolated CLI sessions, tests).
 pub const DIR_ENV: &str = "SAGASCRIPT_VOICE_SAMPLES_DIR";
@@ -113,11 +112,16 @@ pub struct Status {
     pub total_bytes: u64,
 }
 
-/// The folder in use: [`DIR_ENV`] if set, else `<app data>/VoiceSamples`.
+/// The folder in use: [`DIR_ENV`] if set, else `<app data>/Sagascript/VoiceSamples`.
 pub fn dir() -> PathBuf {
     match std::env::var_os(DIR_ENV) {
         Some(path) if !path.is_empty() => PathBuf::from(path),
-        _ => app_data_dir().join(DIR_NAME),
+        // Beside the models (`<data>/Sagascript/Models`); the layering test keeps
+        // the settings store out of this module.
+        _ => dirs::data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Sagascript")
+            .join(DIR_NAME),
     }
 }
 
@@ -424,5 +428,5 @@ pub fn save_in_background(sample: PendingSample, max_bytes: u64) {
 }
 
 #[cfg(test)]
-#[path = "voice_samples_tests.rs"]
+#[path = "tests.rs"]
 mod tests;
