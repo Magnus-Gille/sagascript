@@ -262,6 +262,34 @@ async fn perform_paste(
     })
 }
 
+/// Keep the dictation as a local voice sample when the user opted in (SAGA-616):
+/// `saved_under` is the byte cap and the audio copy taken before the engine
+/// consumed it. Saved on a short-lived thread, off the latency path.
+fn save_voice_sample(
+    saved_under: Option<(u64, Vec<f32>)>,
+    raw_text: Option<String>,
+    text: &str,
+    language: sagascript_core::models::Language,
+    model_name: &str,
+) {
+    let (Some((max_bytes, audio)), Some(raw_text)) = (saved_under, raw_text) else {
+        return;
+    };
+    if text.trim().is_empty() {
+        return;
+    }
+    sagascript_core::voice_samples::save_in_background(
+        sagascript_core::voice_samples::PendingSample {
+            audio,
+            language: language.id().to_string(),
+            model: model_name.to_string(),
+            raw_text,
+            text: text.to_string(),
+        },
+        max_bytes,
+    );
+}
+
 async fn run(
     runtime: impl DictationRuntime,
     remaining: Option<Duration>,
@@ -494,22 +522,13 @@ async fn run(
                 serde_json::json!({ "keyUpToResultMs": elapsed_ms(key_up_at, runtime.now()) }),
             );
 
-            if let (Some(max_bytes), Some(audio), Some(raw_text)) =
-                (voice_sample_cap, voice_sample_audio, raw_text)
-            {
-                if !text.trim().is_empty() {
-                    sagascript_core::voice_samples::save_in_background(
-                        sagascript_core::voice_samples::PendingSample {
-                            audio,
-                            language: language.id().to_string(),
-                            model: model_name.clone(),
-                            raw_text,
-                            text: text.clone(),
-                        },
-                        max_bytes,
-                    );
-                }
-            }
+            save_voice_sample(
+                voice_sample_cap.zip(voice_sample_audio),
+                raw_text,
+                &text,
+                language,
+                &model_name,
+            );
 
             if text.trim().is_empty() {
                 session.finish(
