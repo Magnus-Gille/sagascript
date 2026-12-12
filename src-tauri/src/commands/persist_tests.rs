@@ -355,6 +355,26 @@ const ROWS: &[Row] = &[
         landed: |s| s.engine_idle_unload_minutes == 11,
     },
     Row {
+        commands: &["set_voice_samples_enabled"],
+        mirror: Mirror::Field(&["voice_samples_enabled"]),
+        arrange: nothing,
+        run: |app, rt| {
+            rt.block_on(set_voice_samples_enabled(controller(app), true))
+                .map_err(text)
+        },
+        landed: |s| s.voice_samples_enabled,
+    },
+    Row {
+        commands: &["set_voice_samples_max_mb"],
+        mirror: Mirror::Field(&["voice_samples_max_mb"]),
+        arrange: nothing,
+        run: |app, rt| {
+            rt.block_on(set_voice_samples_max_mb(controller(app), 512))
+                .map_err(text)
+        },
+        landed: |s| s.voice_samples_max_mb == 512,
+    },
+    Row {
         commands: &["set_recording_quality"],
         mirror: Mirror::Field(&["recording_quality"]),
         arrange: nothing,

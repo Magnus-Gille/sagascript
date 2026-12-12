@@ -273,7 +273,7 @@ mockIPC(async (cmd, args = {}) => {
         { id: "swedish", name: "Swedish", language: "sv", shortcut: "Control+Shift+S" },
         { id: "english", name: "English", language: "en", shortcut: "Control+Shift+E" },
       ], profile_models: { ...profileModels }, profile_glossaries: {}, profile_glossary_migrated: true, initial_prompt: "", beam_size: 0,
-      temperature_fallback: true, vad_enabled: false, ...engineSettings, has_completed_onboarding: true, ...recorderSettings };
+      temperature_fallback: true, vad_enabled: false, voice_samples_enabled: false, voice_samples_max_mb: 2048, ...engineSettings, has_completed_onboarding: true, ...recorderSettings };
     // Mirrors the backend lineup where Pianissimo is supported: Pianissimo and
     // KB-Whisper Large only. `include` keeps a selected retired model listed.
     case "get_file_model_options": {
@@ -320,6 +320,7 @@ mockIPC(async (cmd, args = {}) => {
     case "engine_status": return { installed: pianissimoDownloaded, supported: true, host_path: "/fixture/sagascript-engine-host",
       host_version: "1.3.2", host_git_sha: "abcdef0123456789", warm: false };
     case "set_engine_prewarm": engineSettings.engine_prewarm = args.mode; return null;
+    case "get_voice_samples_status": return { count: 0, corrected: 0, total_seconds: 0, total_bytes: 0, folder: "/data/VoiceSamples" };
     case "set_engine_idle_unload_minutes": engineSettings.engine_idle_unload_minutes = args.minutes; return null;
     case "get_platform": return "macos";
     case "check_accessibility_permission": return true;

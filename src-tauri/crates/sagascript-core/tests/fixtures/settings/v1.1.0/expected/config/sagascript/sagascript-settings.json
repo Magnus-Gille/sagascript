@@ -45,5 +45,7 @@
   "show_overlay": true,
   "temperature_fallback": true,
   "vad_enabled": true,
+  "voice_samples_enabled": false,
+  "voice_samples_max_mb": 2048,
   "whisper_model": "kb-whisper-small"
 }

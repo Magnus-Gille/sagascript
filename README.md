@@ -14,7 +14,7 @@ update.
 - **Push-to-talk dictation** -- hold a global hotkey, speak, release to transcribe and paste into any app
 - **Local transcription** -- audio and transcripts are processed on-device with Metal/Core ML; they are not uploaded
 - **Nordic-grade accuracy** -- Swedish and Norwegian use [KB-Whisper](https://huggingface.co/KBLab) (Swedish National Library) and [NB-Whisper](https://huggingface.co/NbAiLab) (Norwegian National Library), fine-tuned on 50,000+ hours of Nordic speech with 47% fewer errors than generic Whisper
-- **Privacy by default** -- no telemetry, cloud transcription, or transcript upload; network access is limited to explicit speech-engine/model downloads and update checks
+- **Privacy by default** -- no telemetry, cloud transcription, or transcript upload; network access is limited to explicit speech-engine/model downloads and update checks. Optional, off by default: *Save voice samples* keeps your dictation audio and text in a local folder for later personal training; it is never uploaded ([ADR 0011](docs/adr/0011-local-voice-samples.md))
 - **No telemetry or tracking** -- no analytics, no usage sharing, no data collection of any kind
 - **Multi-language** -- English, Swedish, Norwegian and Danish with dedicated models (Danish: Klang AI's Pianissimo where it runs); Finnish uses generic multilingual Whisper models
 - **Language shortcuts** -- assign different global hotkeys to different languages and switch without opening Settings

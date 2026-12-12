@@ -3,7 +3,7 @@
 // `SAGASCRIPT_BLESS_CONTRACTS=1 cargo test -p sagascript contract` in src-tauri/.
 // The app crate's tests fail while this file is out of date.
 import type { PreflightReport } from "./acceptance";
-import type { AppState, BuildInfo, EngineLoadState, EngineStatus, GlossarySuggestion, HotkeyMode, HotkeyProfile, HotkeyStatus, Language, LoadedModelInfo, MeetingJobSnapshot, Settings, TrainingTranscript, WhisperModel } from "./api";
+import type { AppState, BuildInfo, EngineLoadState, EngineStatus, GlossarySuggestion, HotkeyMode, HotkeyProfile, HotkeyStatus, Language, LoadedModelInfo, MeetingJobSnapshot, Settings, TrainingTranscript, VoiceSamplesStatus, WhisperModel } from "./api";
 import type { MeetingReprocessingProposal, ProposalState, ReprocessingMode, ReprocessingRequest, SelectedReprocessingPlan } from "./meeting-reprocessing-types";
 import type { CorrectionFile, CorrectionOperation, MeetingAudioAttachment, MeetingExportFormat, MeetingReview, MeetingReviewState, MeetingTranscript } from "./meeting-types";
 import type { RecordSource, RecordingFinished, RecordingFolderInfo, RecordingQuality, RecordingSessionInfo, RecordingSummary, RecoveryNote } from "./record-types";
@@ -61,6 +61,8 @@ export interface CommandMap {
   create_meeting_review: { args: { transcript: MeetingTranscript }; result: MeetingReviewState; error: BackendError };
   /** `commands::delete_recording(folder_name: String) -> Result<(), CommandError>` */
   delete_recording: { args: { folderName: string }; result: void; error: BackendError };
+  /** `commands::delete_voice_samples() -> Result<(), CommandError>` */
+  delete_voice_samples: { args: NoArgs; result: void; error: BackendError };
   /** `meeting_media::detach_meeting_audio(token: String) -> Result<(), CommandError>` */
   detach_meeting_audio: { args: { token: string }; result: void; error: BackendError };
   /** `commands::download_model(whisper_model: WhisperModel) -> Result<(), CommandError>` */
@@ -111,6 +113,8 @@ export interface CommandMap {
   get_system_audio_unavailable: { args: NoArgs; result: string | null; error: BackendError };
   /** `commands::get_update_result_pending(result_id: String) -> Result<bool, CommandError>` */
   get_update_result_pending: { args: { resultId: string }; result: boolean; error: BackendError };
+  /** `commands::get_voice_samples_status() -> Result<VoiceSamplesStatus, CommandError>` */
+  get_voice_samples_status: { args: NoArgs; result: VoiceSamplesStatus; error: BackendError };
   /** `commands::hotkey_status() -> Result<HotkeyStatus, CommandError>` */
   hotkey_status: { args: NoArgs; result: HotkeyStatus; error: BackendError };
   /** `commands::is_model_downloaded(whisper_model: WhisperModel) -> Result<bool, CommandError>` */
@@ -155,6 +159,8 @@ export interface CommandMap {
   retry_hotkey_registration: { args: NoArgs; result: void; error: BackendError };
   /** `commands::reveal_recording(folder_name: String) -> Result<(), CommandError>` */
   reveal_recording: { args: { folderName: string }; result: void; error: BackendError };
+  /** `commands::reveal_voice_samples() -> Result<(), CommandError>` */
+  reveal_voice_samples: { args: NoArgs; result: void; error: BackendError };
   /** `meeting_jobs::save_meeting_export(transcript: MeetingTranscript, format: ExportFormat) -> Result<bool, CommandError>` */
   save_meeting_export: { args: { transcript: MeetingTranscript; format: MeetingExportFormat }; result: boolean; error: BackendError };
   /** `meeting_reprocessing_commands::save_meeting_proposal(proposal: MeetingReprocessingProposal) -> Result<bool, CommandError>` */
@@ -213,6 +219,10 @@ export interface CommandMap {
   set_update_result_pending: { args: { resultId: string; pending: boolean }; result: void; error: BackendError };
   /** `commands::set_vad_enabled(enabled: bool) -> Result<(), CommandError>` */
   set_vad_enabled: { args: { enabled: boolean }; result: void; error: BackendError };
+  /** `commands::set_voice_samples_enabled(enabled: bool) -> Result<(), CommandError>` */
+  set_voice_samples_enabled: { args: { enabled: boolean }; result: void; error: BackendError };
+  /** `commands::set_voice_samples_max_mb(megabytes: u32) -> Result<(), CommandError>` */
+  set_voice_samples_max_mb: { args: { megabytes: number }; result: void; error: BackendError };
   /** `commands::set_whisper_model(model: WhisperModel) -> Result<(), CommandError>` */
   set_whisper_model: { args: { model: string }; result: void; error: BackendError };
   /** `commands::start_recording() -> Result<(), CommandError>` */
@@ -262,6 +272,7 @@ export const COMMAND_NAMES = [
   "copy_transcription_text",
   "create_meeting_review",
   "delete_recording",
+  "delete_voice_samples",
   "detach_meeting_audio",
   "download_model",
   "download_pianissimo_model",
@@ -287,6 +298,7 @@ export const COMMAND_NAMES = [
   "get_supported_formats",
   "get_system_audio_unavailable",
   "get_update_result_pending",
+  "get_voice_samples_status",
   "hotkey_status",
   "is_model_downloaded",
   "is_model_ready",
@@ -309,6 +321,7 @@ export const COMMAND_NAMES = [
   "resolve_meeting_proposal",
   "retry_hotkey_registration",
   "reveal_recording",
+  "reveal_voice_samples",
   "save_meeting_export",
   "save_meeting_proposal",
   "save_meeting_review",
@@ -338,6 +351,8 @@ export const COMMAND_NAMES = [
   "set_temperature_fallback",
   "set_update_result_pending",
   "set_vad_enabled",
+  "set_voice_samples_enabled",
+  "set_voice_samples_max_mb",
   "set_whisper_model",
   "start_recording",
   "start_recording_session",
@@ -377,6 +392,7 @@ export const BACKEND_ERROR_COMMANDS = [
   "copy_transcription_text",
   "create_meeting_review",
   "delete_recording",
+  "delete_voice_samples",
   "detach_meeting_audio",
   "download_model",
   "download_pianissimo_model",
@@ -402,6 +418,7 @@ export const BACKEND_ERROR_COMMANDS = [
   "get_supported_formats",
   "get_system_audio_unavailable",
   "get_update_result_pending",
+  "get_voice_samples_status",
   "hotkey_status",
   "is_model_downloaded",
   "is_model_ready",
@@ -424,6 +441,7 @@ export const BACKEND_ERROR_COMMANDS = [
   "resolve_meeting_proposal",
   "retry_hotkey_registration",
   "reveal_recording",
+  "reveal_voice_samples",
   "save_meeting_export",
   "save_meeting_proposal",
   "save_meeting_review",
@@ -453,6 +471,8 @@ export const BACKEND_ERROR_COMMANDS = [
   "set_temperature_fallback",
   "set_update_result_pending",
   "set_vad_enabled",
+  "set_voice_samples_enabled",
+  "set_voice_samples_max_mb",
   "set_whisper_model",
   "start_recording",
   "start_recording_session",
@@ -497,6 +517,7 @@ export const COMMAND_ARGUMENTS: {
   copy_transcription_text: { required: ["text"], optional: [] },
   create_meeting_review: { required: ["transcript"], optional: [] },
   delete_recording: { required: ["folderName"], optional: [] },
+  delete_voice_samples: { required: [], optional: [] },
   detach_meeting_audio: { required: ["token"], optional: [] },
   download_model: { required: ["whisperModel"], optional: [] },
   download_pianissimo_model: { required: [], optional: ["model"] },
@@ -522,6 +543,7 @@ export const COMMAND_ARGUMENTS: {
   get_supported_formats: { required: [], optional: [] },
   get_system_audio_unavailable: { required: [], optional: [] },
   get_update_result_pending: { required: ["resultId"], optional: [] },
+  get_voice_samples_status: { required: [], optional: [] },
   hotkey_status: { required: [], optional: [] },
   is_model_downloaded: { required: ["whisperModel"], optional: [] },
   is_model_ready: { required: [], optional: [] },
@@ -544,6 +566,7 @@ export const COMMAND_ARGUMENTS: {
   resolve_meeting_proposal: { required: ["proposal", "expectedRevision", "index", "operations"], optional: [] },
   retry_hotkey_registration: { required: [], optional: [] },
   reveal_recording: { required: ["folderName"], optional: [] },
+  reveal_voice_samples: { required: [], optional: [] },
   save_meeting_export: { required: ["transcript", "format"], optional: [] },
   save_meeting_proposal: { required: ["proposal"], optional: [] },
   save_meeting_review: { required: ["review", "format"], optional: [] },
@@ -573,6 +596,8 @@ export const COMMAND_ARGUMENTS: {
   set_temperature_fallback: { required: ["enabled"], optional: [] },
   set_update_result_pending: { required: ["resultId", "pending"], optional: [] },
   set_vad_enabled: { required: ["enabled"], optional: [] },
+  set_voice_samples_enabled: { required: ["enabled"], optional: [] },
+  set_voice_samples_max_mb: { required: ["megabytes"], optional: [] },
   set_whisper_model: { required: ["model"], optional: [] },
   start_recording: { required: [], optional: [] },
   start_recording_session: { required: [], optional: ["title"] },

@@ -151,3 +151,46 @@ describe("while the settings are unconfirmed", () => {
     expect(controls()).toHaveLength(5);
   });
 });
+
+describe("the voice samples controls (SAGA-616)", () => {
+  const status = { count: 3, corrected: 1, total_seconds: 90, total_bytes: 3 * 1024 * 1024, folder: "/data/VoiceSamples" };
+
+  test("show the saved totals and where the folder is", async () => {
+    await openAdvanced({}, { get_voice_samples_status: () => status });
+
+    expect(await screen.findByText(/3 samples, 1\.5 min, 3\.0 MB/)).toBeInTheDocument();
+    expect(screen.getByText(/\/data\/VoiceSamples/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Save voice samples" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  test("deleting needs a second press and then asks for the totals again", async () => {
+    let deleted = 0;
+    const { user } = await openAdvanced(
+      {},
+      {
+        get_voice_samples_status: () => (deleted ? { ...status, count: 0, total_seconds: 0, total_bytes: 0 } : status),
+        delete_voice_samples: () => {
+          deleted += 1;
+        },
+      },
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Delete all voice samples" }));
+    expect(deleted).toBe(0);
+    await user.click(screen.getByRole("button", { name: "Press again to delete all" }));
+
+    await waitFor(() => expect(deleted).toBe(1));
+    expect(await screen.findByText(/0 samples/)).toBeInTheDocument();
+  });
+
+  test("read the totals again when the window regains focus", async () => {
+    let count = 0;
+    await openAdvanced({}, { get_voice_samples_status: () => ({ ...status, count }) });
+    expect(await screen.findByText(/^0 samples/)).toBeInTheDocument();
+
+    count = 5;
+    window.dispatchEvent(new Event("focus"));
+
+    expect(await screen.findByText(/^5 samples/)).toBeInTheDocument();
+  });
+});

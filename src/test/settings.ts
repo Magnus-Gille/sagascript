@@ -55,6 +55,8 @@ export function settingsValue(overrides: Partial<SettingsValue> = {}): SettingsV
     beam_size: 5,
     temperature_fallback: true,
     vad_enabled: true,
+    voice_samples_enabled: false,
+    voice_samples_max_mb: 2048,
     engine_prewarm: "on_key_down",
     engine_idle_unload_minutes: 10,
     has_completed_onboarding: true,
@@ -95,6 +97,7 @@ export function settingsBackend(overrides: CommandHandlers = {}): CommandHandler
     get_last_error: () => null,
     get_last_transcription: () => null,
     get_update_result_pending: () => false,
+    get_voice_samples_status: () => ({ count: 0, corrected: 0, total_seconds: 0, total_bytes: 0, folder: "/data/VoiceSamples" }),
     ...overrides,
   };
 }

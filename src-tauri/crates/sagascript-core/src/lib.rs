@@ -23,6 +23,7 @@ pub mod sync;
 pub mod testing;
 pub mod timestamp;
 pub mod transcription;
+pub mod voice_samples;
 
 /// Test fixtures made of core types (#363); see the module documentation.
 #[cfg(any(test, feature = "test-support"))]

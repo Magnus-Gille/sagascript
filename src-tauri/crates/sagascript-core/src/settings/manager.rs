@@ -361,6 +361,13 @@ pub struct Settings {
     /// Skip non-speech regions with Silero VAD (reduces silence hallucination
     /// and speeds up clips with leading/trailing silence). Needs the VAD model.
     pub vad_enabled: bool,
+    /// Keep a local copy of each dictation's audio and text as a voice sample
+    /// for later personal fine-tuning (SAGA-616, ADR 0011). Never uploaded.
+    /// Turning it off stops saving; it does not delete saved samples.
+    pub voice_samples_enabled: bool,
+    /// Cap of the voice-sample folder in megabytes; the oldest samples without
+    /// a correction go first. 0 saves nothing.
+    pub voice_samples_max_mb: u32,
     /// Whether the user has completed the first-launch onboarding
     #[serde(alias = "hasCompletedOnboarding")]
     pub has_completed_onboarding: bool,
@@ -416,6 +423,8 @@ impl Default for Settings {
             beam_size: 0,
             temperature_fallback: true,
             vad_enabled: false,
+            voice_samples_enabled: false,
+            voice_samples_max_mb: crate::voice_samples::DEFAULT_MAX_MB,
             has_completed_onboarding: false,
             model_lineup_version: MODEL_LINEUP_VERSION,
             engine_defaults_version: ENGINE_DEFAULTS_VERSION,

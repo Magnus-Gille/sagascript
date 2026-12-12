@@ -18,6 +18,8 @@ const backend = () =>
     set_temperature_fallback: () => undefined,
     set_engine_prewarm: () => undefined,
     set_engine_idle_unload_minutes: () => undefined,
+    set_voice_samples_enabled: () => undefined,
+    set_voice_samples_max_mb: () => undefined,
     set_language: () => [],
   });
 
@@ -46,6 +48,13 @@ const changes: Change[] = [
   { label: "Temperature fallback", command: "set_temperature_fallback", open: openAdvanced, act: toggle("Temperature fallback") },
   { label: "Prepare Pianissimo when", command: "set_engine_prewarm", open: openAdvanced, act: choose("Prepare Pianissimo when", "off") },
   { label: "Unload after idle", command: "set_engine_idle_unload_minutes", open: openAdvanced, act: choose("Unload after idle", "30") },
+  { label: "Save voice samples", command: "set_voice_samples_enabled", open: openAdvanced, act: toggle("Save voice samples") },
+  {
+    label: "Voice sample storage limit",
+    command: "set_voice_samples_max_mb",
+    open: openAdvanced,
+    act: choose("Voice sample storage limit", "512"),
+  },
 ];
 
 describe("a setting that no model depends on", () => {

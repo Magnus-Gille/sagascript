@@ -262,6 +262,34 @@ async fn perform_paste(
     })
 }
 
+/// Keep the dictation as a local voice sample when the user opted in (SAGA-616):
+/// `saved_under` is the byte cap and the audio copy taken before the engine
+/// consumed it. Saved on a short-lived thread, off the latency path.
+fn save_voice_sample(
+    saved_under: Option<(u64, Vec<f32>)>,
+    raw_text: Option<String>,
+    text: &str,
+    language: sagascript_core::models::Language,
+    model_name: &str,
+) {
+    let (Some((max_bytes, audio)), Some(raw_text)) = (saved_under, raw_text) else {
+        return;
+    };
+    if text.trim().is_empty() {
+        return;
+    }
+    sagascript_core::voice_samples::save_in_background(
+        sagascript_core::voice_samples::PendingSample {
+            audio,
+            language: language.id().to_string(),
+            model: model_name.to_string(),
+            raw_text,
+            text: text.to_string(),
+        },
+        max_bytes,
+    );
+}
+
 async fn run(
     runtime: impl DictationRuntime,
     remaining: Option<Duration>,
@@ -377,6 +405,10 @@ async fn run(
     let beam_size = if use_pianissimo { 0 } else { opts.beam_size };
     let temperature_fallback = !use_pianissimo && opts.temperature_fallback;
     let vad_enabled = !use_pianissimo && opts.vad_model_path.is_some();
+    // Opt-in local voice sample (SAGA-616): keep a copy of the audio, which the
+    // engine consumes, only when the user asked for it.
+    let voice_sample_cap = sagascript_core::voice_samples::cap_for(runtime.controller().settings());
+    let voice_sample_audio = voice_sample_cap.map(|_| audio.clone());
     let mut model_was_warm = runtime.model_is_warm(effective_model, use_pianissimo);
     info!(
         key_up_to_transcribe_ms = elapsed_ms(key_up_at, runtime.now()),
@@ -476,6 +508,7 @@ async fn run(
     let key_up_to_whisper_complete_ms =
         whisper_ms.and_then(|_| elapsed_ms_if_success(&result, key_up_at, runtime.now()));
     let postprocess_started = runtime.now();
+    let raw_text = result.as_ref().ok().cloned();
     let result = result.map(|text| commands::apply_glossary(text, &glossary));
     runtime.controller().record_phase(
         "postprocessing",
@@ -487,6 +520,14 @@ async fn run(
             runtime.focus_log(
                 "transcription_result_ready",
                 serde_json::json!({ "keyUpToResultMs": elapsed_ms(key_up_at, runtime.now()) }),
+            );
+
+            save_voice_sample(
+                voice_sample_cap.zip(voice_sample_audio),
+                raw_text,
+                &text,
+                language,
+                &model_name,
             );
 
             if text.trim().is_empty() {

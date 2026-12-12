@@ -5,17 +5,87 @@
     setVadEnabled,
     setEnginePrewarm,
     setEngineIdleUnloadMinutes,
+    setVoiceSamplesEnabled,
+    setVoiceSamplesMaxMb,
+    getVoiceSamplesStatus,
+    revealVoiceSamples,
+    deleteVoiceSamples,
     type EnginePrewarm,
+    type VoiceSamplesStatus,
   } from "../api";
   import type { SettingsWindow } from "./settingsWindow.svelte";
 
-  let { win }: { win: SettingsWindow; active: boolean } = $props();
+  let { win, active }: { win: SettingsWindow; active: boolean } = $props();
   // The window is one object for the life of the panel.
   // svelte-ignore state_referenced_locally
   const { session } = win;
 
   const settings = $derived(session.settings!); // the window renders panels only once the settings are loaded
   const engineIdleChoices = [5, 10, 30, 60, 0];
+  const voiceSampleCaps = [512, 1024, 2048, 5120, 10240];
+
+  // Local voice samples (SAGA-616): totals come from the folder, not the settings file.
+  let voiceSamples = $state<VoiceSamplesStatus | null>(null);
+  let confirmingDelete = $state(false);
+  let voiceSamplesError = $state("");
+
+  async function refreshVoiceSamples() {
+    try {
+      voiceSamples = await getVoiceSamplesStatus();
+    } catch {
+      voiceSamples = null;
+    }
+  }
+
+  // The window stays mounted while hidden or on another tab, and dictation adds
+  // samples meanwhile: read the totals again whenever the panel becomes active
+  // and whenever the window regains focus.
+  $effect(() => {
+    if (!active) return;
+    void refreshVoiceSamples();
+    const onFocus = () => void refreshVoiceSamples();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  });
+
+  function describeVoiceSamples(status: VoiceSamplesStatus | null): string {
+    if (!status) return "";
+    const minutes = (status.total_seconds / 60).toFixed(1);
+    const megabytes = (status.total_bytes / (1024 * 1024)).toFixed(1);
+    return `${status.count} samples, ${minutes} min, ${megabytes} MB. Folder: ${status.folder}`;
+  }
+
+  async function onVoiceSamplesToggle() {
+    if (!settings) return;
+    const next = !settings.voice_samples_enabled;
+    await session.applyScalar(() => setVoiceSamplesEnabled(next));
+  }
+
+  async function onVoiceSamplesCapChange(e: Event) {
+    const select = e.currentTarget as HTMLSelectElement;
+    const value = Number(select.value);
+    const saved = await session.applyScalar(() => setVoiceSamplesMaxMb(value));
+    if (!saved && settings) select.value = String(settings.voice_samples_max_mb);
+  }
+
+  async function runVoiceSamplesCommand(command: () => Promise<void>) {
+    voiceSamplesError = "";
+    try {
+      await command();
+    } catch (error) {
+      voiceSamplesError = (error as { message?: string })?.message ?? "That did not work.";
+    }
+    await refreshVoiceSamples();
+  }
+
+  async function onDeleteVoiceSamples() {
+    if (!confirmingDelete) {
+      confirmingDelete = true;
+      return;
+    }
+    confirmingDelete = false;
+    await runVoiceSamplesCommand(deleteVoiceSamples);
+  }
 
   async function onBeamSizeChange(e: Event) {
     const select = e.currentTarget as HTMLSelectElement;
@@ -121,6 +191,48 @@
       ></button>
     </div>
     <div class="hotkey-hint">Skip silence; downloads a small model on first enable.</div>
+
+    <div class="field-row advanced-toggle">
+      <span class="field-label">Save voice samples</span>
+      <button
+        type="button"
+        class="toggle"
+        class:active={settings.voice_samples_enabled}
+        onclick={onVoiceSamplesToggle}
+        role="switch"
+        aria-checked={settings.voice_samples_enabled}
+        aria-label="Save voice samples"
+        disabled={session.locked}
+      ></button>
+    </div>
+    <div class="hotkey-hint">
+      Keeps the audio and text of each dictation on this computer, for later training of your own voice model. Never uploaded. Turning this
+      off stops saving but keeps what is saved.
+    </div>
+    <div class="field advanced-field">
+      <label for="voice-samples-cap">Voice sample storage limit</label>
+      <select id="voice-samples-cap" value={settings.voice_samples_max_mb} onchange={onVoiceSamplesCapChange} disabled={session.locked}>
+        {#each voiceSampleCaps as megabytes (megabytes)}
+          <option value={megabytes}>{megabytes >= 1024 ? `${megabytes / 1024} GB` : `${megabytes} MB`}</option>
+        {/each}
+        {#if !voiceSampleCaps.includes(settings.voice_samples_max_mb)}
+          <option value={settings.voice_samples_max_mb}>{settings.voice_samples_max_mb} MB</option>
+        {/if}
+      </select>
+    </div>
+    <div class="hotkey-hint">The oldest samples are removed first; samples you have corrected are kept longest.</div>
+    {#if voiceSamples}
+      <div class="hotkey-hint" aria-live="polite">{describeVoiceSamples(voiceSamples)}</div>
+      <div class="advanced-actions">
+        <button type="button" onclick={() => runVoiceSamplesCommand(revealVoiceSamples)}>Show voice samples</button>
+        <button type="button" onclick={onDeleteVoiceSamples} disabled={voiceSamples.count === 0 && !confirmingDelete}>
+          {confirmingDelete ? "Press again to delete all" : "Delete all voice samples"}
+        </button>
+      </div>
+    {/if}
+    {#if voiceSamplesError}
+      <div class="hotkey-hint" role="alert">{voiceSamplesError}</div>
+    {/if}
   </div>
 </details>
 
@@ -141,6 +253,12 @@
 
   :global(.settings-locked) .toggle:disabled.active {
     background: var(--text-muted);
+  }
+
+  .advanced-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
   }
 
   .hotkey-hint {
