@@ -138,7 +138,7 @@ runs:
     # rust-toolchain.toml would make rustup download the toolchain just to compute the key.
     - if: ${{ inputs.rust != 'false' }}
       name: Cache Rust dependencies
-      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         # Only main saves (SAGA-546). A cache saved from refs/pull/N/merge or a tag is scoped to that
         # ref and no other run can restore it, yet one PR run saved 4 GB and evicted the main-branch
