@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "repository": "Magnus-Gille/sagascript",
-  "captured_at": "2026-12-16T01:14:01.000Z",
+  "captured_at": "2026-12-16T15:59:24.000Z",
   "snapshot_date": "2026-12-16",
   "totals": {
-    "all_assets": 1465,
-    "app_downloads": 741,
-    "dmg_downloads": 277,
+    "all_assets": 1473,
+    "app_downloads": 743,
+    "dmg_downloads": 279,
     "updater_downloads": 73,
     "windows_downloads": 391
   },
@@ -2239,13 +2239,13 @@
           "name": "SHA256SUMS",
           "content_type": "application/octet-stream",
           "size": 339,
-          "download_count": 3
+          "download_count": 5
         },
         {
           "name": "SHA256SUMS-Windows-arm64",
           "content_type": "application/octet-stream",
           "size": 503,
-          "download_count": 4
+          "download_count": 6
         },
         {
           "name": "Sagascript-Windows-arm64-CLI.exe",
@@ -2293,7 +2293,7 @@
           "name": "Sagascript.dmg",
           "content_type": "application/x-apple-diskimage",
           "size": 18447579,
-          "download_count": 4
+          "download_count": 6
         },
         {
           "name": "latest.json",
@@ -2330,7 +2330,7 @@
           "name": "SHA256SUMS-Windows-x64",
           "content_type": "application/octet-stream",
           "size": 391,
-          "download_count": 4
+          "download_count": 6
         },
         {
           "name": "Sagascript-Windows-x64-CLI.exe",
