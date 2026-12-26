@@ -138,7 +138,9 @@ unsafe fn set_temporary_text_on_pasteboard(
     let value = NSString::alloc(nil).init_str(text);
     let pasteboard_type = NSString::alloc(nil).init_str("public.utf8-plain-text");
     let item_ready: bool = msg_send![item, setString: value forType: pasteboard_type];
-    add_markers(item, &TEMPORARY_TEXT_MARKERS);
+    if item_ready {
+        add_markers(item, &TEMPORARY_TEXT_MARKERS);
+    }
 
     let items: id = msg_send![class!(NSMutableArray), arrayWithCapacity: 1usize];
     let _: () = msg_send![items, addObject: item];
@@ -196,7 +198,7 @@ pub(super) fn restore_if_unchanged(snapshot: Snapshot, expected_change_count: is
 
         let restored_items: id =
             msg_send![class!(NSMutableArray), arrayWithCapacity: snapshot.items.len()];
-        for (index, representations) in snapshot.items.into_iter().enumerate() {
+        for representations in snapshot.items {
             let item: id = msg_send![class!(NSPasteboardItem), new];
             for (name, contents) in representations {
                 let pasteboard_type = NSString::alloc(nil).init_str(&name);
@@ -204,9 +206,7 @@ pub(super) fn restore_if_unchanged(snapshot: Snapshot, expected_change_count: is
                 let _ok: bool = msg_send![item, setData: data forType: pasteboard_type];
                 let _: () = msg_send![pasteboard_type, release];
             }
-            if index == 0 {
-                add_markers(item, &RESTORE_MARKERS);
-            }
+            add_markers(item, &RESTORE_MARKERS);
             let _: () = msg_send![restored_items, addObject: item];
             let _: () = msg_send![item, release];
         }
