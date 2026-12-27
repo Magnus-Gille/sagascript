@@ -366,6 +366,19 @@ impl NativeTransaction {
     }
 }
 
+/// Documented format: its presence (any data) excludes the item from clipboard
+/// history and cloud sync.
+#[cfg(target_os = "windows")]
+const EXCLUDE_FROM_HISTORY_FORMAT: &str = "ExcludeClipboardContentFromMonitorProcessing";
+
+#[cfg(target_os = "windows")]
+fn mark_excluded_from_history() -> Result<(), String> {
+    let format = clipboard_win::register_format(EXCLUDE_FROM_HISTORY_FORMAT)
+        .ok_or_else(|| "RegisterClipboardFormat failed".to_owned())?;
+    clipboard_win::raw::set_without_clear(format.get(), &[0u8; 4])
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(target_os = "windows")]
 impl Transaction for NativeTransaction {
     fn text(&mut self) -> Result<Option<String>, String> {
@@ -382,7 +395,14 @@ impl Transaction for NativeTransaction {
     }
     fn set_text(&mut self, text: &str) -> Result<(), String> {
         clipboard_win::raw::set_string(text)
-            .map_err(|error| format!("Write clipboard failed: {error}"))
+            .map_err(|error| format!("Write clipboard failed: {error}"))?;
+        // Keep dictation (and our restore of the user's own text) out of Win+V
+        // history and cloud clipboard sync (SAGA-452). Best effort: the paste
+        // must still work if the marker cannot be written.
+        if let Err(error) = mark_excluded_from_history() {
+            tracing::warn!("Clipboard history exclusion marker failed: {error}");
+        }
+        Ok(())
     }
     fn generation(&mut self) -> Option<NonZeroU32> {
         clipboard_win::seq_num()
