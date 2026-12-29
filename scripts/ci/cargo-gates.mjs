@@ -171,7 +171,7 @@ export const GATES = [
 export const DEV_DEPS_OVERRIDE = 'profile.dev.package."*".opt-level=0';
 export const DEV_CODEC_OPT_OVERRIDES = [
   "profile.dev.package.flacenc.opt-level=2",
-  "profile.dev.package.symphonia-codec-flac.opt-level=2",
+  "profile.dev.package.symphonia-bundle-flac.opt-level=2",
   "profile.dev.package.symphonia-core.opt-level=2",
   "profile.dev.package.rubato.opt-level=2",
 ];
