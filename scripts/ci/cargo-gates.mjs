@@ -159,11 +159,22 @@ export const GATES = [
 
 // Cargo.toml sets `[profile.dev.package."*"] opt-level = 3` so `cargo tauri build --debug` has a usable
 // whisper.cpp locally (SAGA-399). That doubled the Rust caches of every lane that runs these gates
-// (test-linux 1.6 -> 3.0 GB, msrv-linux 0.7 -> 1.2 GB; SAGA-546) and CI has no use for fast dependencies.
-// So CI, and only CI, overrides it back to 0 on the command line; Cargo.toml and `npm run verify`
-// (scripts/verify.mjs, which spells out its own cargo commands) are untouched. The test profile inherits
-// dev. It is one argv element, never a shell string, so no quoting differs between runners.
+// (test-linux 1.6 -> 3.0 GB, msrv-linux 0.7 -> 1.2 GB; SAGA-546), so CI, and only CI, overrides it back
+// to 0 on the command line; Cargo.toml and `npm run verify` (scripts/verify.mjs, which spells out its
+// own cargo commands) are untouched. The test profile inherits dev.
+//
+// Exception: the recording memory/soak tests encode and decode several virtual minutes of FLAC audio in
+// four serial sagascript-core test passes on Linux (two on macOS/Windows). Optimizing only these four
+// pure-Rust audio codec crates at level 2 keeps the rest of the dependency graph unoptimized (small
+// caches) while cutting those tests by ~4x (SAGA-546). Applied only to main-profile gates in `src-tauri`
+// (not `engine-host/ort`, which does not depend on them, and not `msrv`, which only runs `cargo check`).
 export const DEV_DEPS_OVERRIDE = 'profile.dev.package."*".opt-level=0';
+export const DEV_CODEC_OPT_OVERRIDES = [
+  "profile.dev.package.flacenc.opt-level=2",
+  "profile.dev.package.symphonia-codec-flac.opt-level=2",
+  "profile.dev.package.symphonia-core.opt-level=2",
+  "profile.dev.package.rubato.opt-level=2",
+];
 // Subcommands that compile. `fmt` is exempt on purpose (cargo-fmt forwards `--config` to rustfmt, where
 // it means something else), and `deny` and `tree` compile nothing.
 export const COMPILING_SUBCOMMANDS = ["build", "check", "clippy", "test"];
@@ -171,10 +182,17 @@ export const COMPILING_SUBCOMMANDS = ["build", "check", "clippy", "test"];
 /** The command as the lanes and verify.mjs state it; scripts/test-verify-ci-parity.mjs compares this. */
 export const commandOf = (item) => ["cargo", ...item.args].join(" ");
 
-/** The argv CI really passes to cargo: `args` plus the override right after a compiling subcommand. */
+/** The argv CI really passes to cargo: `args` plus the dev-profile overrides right after a compiling subcommand. */
 export function cargoArgv(item) {
   const [subcommand, ...rest] = item.args;
-  return COMPILING_SUBCOMMANDS.includes(subcommand) ? [subcommand, "--config", DEV_DEPS_OVERRIDE, ...rest] : [...item.args];
+  if (!COMPILING_SUBCOMMANDS.includes(subcommand)) return [...item.args];
+  const configArgs = ["--config", DEV_DEPS_OVERRIDE];
+  if (item.cwd === APP && item.profile === "main") {
+    for (const override of DEV_CODEC_OPT_OVERRIDES) {
+      configArgs.push("--config", override);
+    }
+  }
+  return [subcommand, ...configArgs, ...rest];
 }
 
 const displayArgument = (argument) => (/[^\w@%+=:,./-]/.test(argument) ? `'${argument}'` : argument);
