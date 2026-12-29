@@ -7,7 +7,9 @@
     ReprocessingMode,
     ReprocessingResult,
     SelectedReprocessingPlan,
+    SpeakerCountHint,
   } from "./meeting-reprocessing-types";
+  import { formatSpeakerHint, parseSpeakerCountInput, speakerHintsEqual } from "./speaker-hint";
   import { proposalIsCurrent, proposalIsFullyApplied, proposalWasExported, selectedPlanIsCurrent } from "./meeting-reprocessing-state";
   import ProposalPanel from "./meeting-reprocessing/ProposalPanel.svelte";
 
@@ -19,7 +21,7 @@
     selected: SelectedReprocessingPlan | null;
     proposal: ProposalState | null;
     result: ReprocessingResult | null;
-    onPlan: (mode: ReprocessingMode, threshold: number, saveCache: boolean) => Promise<void>;
+    onPlan: (mode: ReprocessingMode, threshold: number, saveCache: boolean, speakerHint?: SpeakerCountHint | null) => Promise<void>;
     onExecute: () => Promise<void>;
     onResolve: (index: number, operations: CorrectionOperation[]) => Promise<void>;
     onAccept: () => Promise<void>;
@@ -47,6 +49,9 @@
 
   let mode = $state<ReprocessingMode>("recluster");
   let threshold = $state(0.34);
+  let speakerCountInput = $state("");
+  let forceSpeakerCount = $state(false);
+  let parsedSpeakerHint = $derived(parseSpeakerCountInput(speakerCountInput, forceSpeakerCount));
   let saveCache = $state(false);
   let pendingAction = $state<string | null>(null);
   let error = $state("");
@@ -116,8 +121,8 @@
   }
 
   async function plan(): Promise<void> {
-    if (draftDirty) return;
-    await runAction("plan", () => onPlan(mode, threshold, mode === "full" && saveCache));
+    if (draftDirty || parsedSpeakerHint.error) return;
+    await runAction("plan", () => onPlan(mode, threshold, mode === "full" && saveCache, parsedSpeakerHint.hint));
   }
 
   async function execute(): Promise<void> {
@@ -252,6 +257,27 @@
         <input type="number" min="0" max="2" step="0.01" value={threshold} disabled={isBusy()} oninput={updateThreshold} />
         <small>Must remain between 0 and 2.</small>
       </label>
+      <label class="field">
+        <span>Speakers (optional)</span>
+        <input
+          type="text"
+          inputmode="numeric"
+          placeholder="Auto (2, 2-4, 2+, -4)"
+          bind:value={speakerCountInput}
+          disabled={isBusy()}
+          aria-invalid={parsedSpeakerHint.error ? "true" : undefined}
+        />
+        <small>{parsedSpeakerHint.error ?? "Leave blank for automatic speaker count."}</small>
+      </label>
+      {#if parsedSpeakerHint.hint?.exact != null}
+        <label class="cache-option">
+          <input type="checkbox" bind:checked={forceSpeakerCount} disabled={isBusy()} />
+          <span>
+            <strong>Force exact speaker count</strong>
+            <small>Reach this count even if it merges clearly different voices.</small>
+          </span>
+        </label>
+      {/if}
       {#if mode === "full"}
         <label class="cache-option">
           <input type="checkbox" bind:checked={saveCache} disabled={isBusy()} />
@@ -274,14 +300,15 @@
         Apply or discard the unsaved edits in Meeting review before planning, executing, resolving, or accepting reprocessing.
       </p>
     {/if}
-    {#if selected && (mode !== selected.plan.mode || threshold !== selected.plan.threshold)}
+    {#if selected && (mode !== selected.plan.mode || threshold !== selected.plan.threshold || !speakerHintsEqual(parsedSpeakerHint.hint, selected.plan.speaker_hint))}
       <p class="selected-plan-note" role="status">
         Execution uses the selected plan below ({modeDescriptions[selected.plan.mode].label}, threshold {selected.plan.threshold.toFixed(
           2,
-        )}). Plan reprocessing to replace it with these settings.
+        )}{#if selected.plan.speaker_hint}, speakers {formatSpeakerHint(selected.plan.speaker_hint)}{/if}). Plan reprocessing to replace it
+        with these settings.
       </p>
     {/if}
-    <button type="button" class="primary" disabled={isBusy() || draftDirty} onclick={() => void plan()}>
+    <button type="button" class="primary" disabled={isBusy() || draftDirty || parsedSpeakerHint.error !== null} onclick={() => void plan()}>
       {pendingAction === "plan" ? "Planning…" : "Plan reprocessing"}
     </button>
   </section>
@@ -307,6 +334,10 @@
         <div>
           <dt>Speaker threshold</dt>
           <dd>{selected.plan.threshold.toFixed(2)}</dd>
+        </div>
+        <div>
+          <dt>Speakers</dt>
+          <dd>{formatSpeakerHint(selected.plan.speaker_hint)}</dd>
         </div>
         <div>
           <dt>Plan revision</dt>

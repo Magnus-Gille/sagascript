@@ -9,7 +9,13 @@ import {
   saveMeetingProposal,
   openMeetingProposal,
 } from "../meeting-reprocessing-api";
-import type { ReprocessingMode, SelectedReprocessingPlan, ProposalState, ReprocessingResult } from "../meeting-reprocessing-types";
+import type {
+  ReprocessingMode,
+  SelectedReprocessingPlan,
+  ProposalState,
+  ReprocessingResult,
+  SpeakerCountHint,
+} from "../meeting-reprocessing-types";
 import { acceptMeetingProposalForCurrentReview, executeMeetingPlan } from "../meeting-reprocessing-flow";
 import {
   setUpdateResultPending,
@@ -352,7 +358,7 @@ export class MeetingImport {
     try {
       await this.waitForMeetingActions();
       if (generation !== this.meetingPollGeneration) return;
-      const jobId = await beginMeetingFile(filePath, prompt, profileId);
+      const jobId = await beginMeetingFile(filePath, prompt, profileId, this.host.job.speakerHint ?? null);
       if (generation !== this.meetingPollGeneration) return;
       if (!jobId) throw new Error("Meeting import did not return a job ID.");
       this.meetingJobId = jobId;
@@ -505,13 +511,26 @@ export class MeetingImport {
     }
   };
 
-  planCurrentMeeting = async (mode: ReprocessingMode, threshold: number, saveCache: boolean): Promise<void> => {
+  planCurrentMeeting = async (
+    mode: ReprocessingMode,
+    threshold: number,
+    saveCache: boolean,
+    speakerHint?: SpeakerCountHint | null,
+  ): Promise<void> => {
     if (this.host.otherBusy || this.host.transcribing || this.meetingReprocessingBusy || this.meetingReviewDraftDirty) return;
     this.meetingReprocessingBusy = true;
     try {
       await this.enqueueMeetingAction(async (review, revision) => {
         const generation = this.meetingPollGeneration;
-        const selected = await planMeetingReprocessing(review, mode, threshold, saveCache, this.host.job.prompt, this.host.job.profileId);
+        const selected = await planMeetingReprocessing(
+          review,
+          mode,
+          threshold,
+          saveCache,
+          this.host.job.prompt,
+          this.host.job.profileId,
+          speakerHint ?? null,
+        );
         if (selected && revision === this.meetingDocumentRevision && generation === this.meetingPollGeneration) {
           this.meetingReprocessingPlan = selected;
         }

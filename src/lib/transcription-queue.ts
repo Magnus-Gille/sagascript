@@ -1,3 +1,5 @@
+import type { SpeakerCountHint } from "./meeting-reprocessing-types";
+
 export type FileJobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
 export interface FileJob {
@@ -6,6 +8,7 @@ export interface FileJob {
   diarize: boolean;
   prompt: string | null;
   profileId: string | null;
+  speakerHint?: SpeakerCountHint | null;
   status: FileJobStatus;
 }
 
@@ -13,6 +16,7 @@ export interface FileJobOptions {
   diarize: boolean;
   prompt: string | null;
   profileId: string | null;
+  speakerHint?: SpeakerCountHint | null;
 }
 
 export function createFileJobs(paths: readonly string[], options: FileJobOptions, idFactory: () => string): FileJob[] {
@@ -24,6 +28,7 @@ export function createFileJobs(paths: readonly string[], options: FileJobOptions
       diarize: options.diarize,
       prompt: options.prompt,
       profileId: options.profileId,
+      ...(options.diarize && options.speakerHint ? { speakerHint: options.speakerHint } : {}),
       status: "queued" as const,
     }));
 }

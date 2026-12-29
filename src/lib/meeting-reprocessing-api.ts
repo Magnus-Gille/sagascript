@@ -1,6 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { CorrectionOperation, MeetingReview, MeetingReviewState } from "./meeting-types";
-import type { MeetingReprocessingProposal, ProposalState, ReprocessingMode, SelectedReprocessingPlan } from "./meeting-reprocessing-types";
+import type {
+  MeetingReprocessingProposal,
+  ProposalState,
+  ReprocessingMode,
+  SelectedReprocessingPlan,
+  SpeakerCountHint,
+} from "./meeting-reprocessing-types";
 
 export function planMeetingReprocessing(
   previous: MeetingReview,
@@ -9,8 +15,14 @@ export function planMeetingReprocessing(
   saveCache: boolean,
   prompt: string | null,
   profileId: string | null,
+  speakerHint?: SpeakerCountHint | null,
 ): Promise<SelectedReprocessingPlan | null> {
-  return invoke("plan_meeting_reprocessing", { previous, mode, threshold, saveCache, prompt, profileId });
+  return invoke(
+    "plan_meeting_reprocessing",
+    speakerHint
+      ? { previous, mode, threshold, saveCache, prompt, profileId, speakerHint }
+      : { previous, mode, threshold, saveCache, prompt, profileId },
+  );
 }
 export function beginMeetingReprocessing(
   selected: SelectedReprocessingPlan,

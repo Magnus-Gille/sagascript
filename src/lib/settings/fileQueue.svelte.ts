@@ -7,6 +7,7 @@ import type { DragDropEvent } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { HotkeyProfile, Language } from "../api";
 import { rememberTranscription, type RecentTranscription } from "../recent-transcriptions";
+import { parseSpeakerCountInput } from "../speaker-hint";
 import { createFileJobs, nextQueuedFile, updateFileJob, type FileJob, type FileJobStatus } from "../transcription-queue";
 import type { SettingsWindow } from "./settingsWindow.svelte";
 
@@ -17,6 +18,9 @@ export class FileQueue {
   dragOver = $state(false);
   prompt = $state("");
   diarize = $state(false);
+  speakerCountInput = $state("");
+  forceSpeakerCount = $state(false);
+  speakerCount = $derived(parseSpeakerCountInput(this.speakerCountInput, this.forceSpeakerCount));
   profileId: string | null = $state(null);
   jobs = $state<FileJob[]>([]);
   selectedId = $state<string | null>(null);
@@ -48,12 +52,15 @@ export class FileQueue {
 
   addFiles(paths: string[], openReview = false): void {
     if (this.#win.recovery.preparing) return;
+    if (!openReview && this.diarize && this.speakerCount.error) return;
+    const speakerHint = !openReview && this.diarize ? this.speakerCount.hint : null;
     const jobs = createFileJobs(
       paths,
       {
         diarize: this.diarize,
         prompt: this.prompt.trim() || null,
         profileId: this.selectedProfile()?.id ?? null,
+        speakerHint,
       },
       () => crypto.randomUUID(),
     );
@@ -66,6 +73,7 @@ export class FileQueue {
           profileId: job.profileId,
           prompt: job.prompt ?? "",
           diarize: job.diarize,
+          ...(job.speakerHint ? { speakerHint: job.speakerHint } : {}),
         });
         this.selectedRerunPath = job.path;
       }
@@ -103,8 +111,10 @@ export class FileQueue {
     this.recent = rememberTranscription(this.recent, run);
     // A fresh queued job preserves every previous result and review. Only the
     // serial scheduler can start it; model/decoder settings apply at execution.
-    const jobs = createFileJobs([run.path], { profileId: run.profileId, prompt: run.prompt || null, diarize: run.diarize }, () =>
-      crypto.randomUUID(),
+    const jobs = createFileJobs(
+      [run.path],
+      { profileId: run.profileId, prompt: run.prompt || null, diarize: run.diarize, speakerHint: run.speakerHint ?? null },
+      () => crypto.randomUUID(),
     );
     this.jobs = [...this.jobs, ...jobs];
     this.selectedId = jobs[0].id;
@@ -119,7 +129,13 @@ export class FileQueue {
    */
   retryJob = (job: FileJob): boolean => {
     if (this.#win.recovery.preparing) return false;
-    const run = { path: job.path, profileId: job.profileId, prompt: job.prompt ?? "", diarize: job.diarize };
+    const run = {
+      path: job.path,
+      profileId: job.profileId,
+      prompt: job.prompt ?? "",
+      diarize: job.diarize,
+      ...(job.speakerHint ? { speakerHint: job.speakerHint } : {}),
+    };
     const refusal = this.rerunRefusal(run);
     if (refusal !== null) {
       this.retryRefusals = { ...this.retryRefusals, [job.id]: refusal };

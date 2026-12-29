@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { RecordingQuality, RecordSource } from "./record-types";
 import type { UpdateRecoveryPayload } from "./update-recovery";
 import type { PreflightReport } from "./acceptance";
+import type { SpeakerCountHint } from "./meeting-reprocessing-types";
 import type {
   CorrectionFile,
   MeetingAudioAttachment,
@@ -377,8 +378,13 @@ export async function completeUpdatePreparation(nonce: string, error: string | n
   return invoke("complete_update_preparation", { nonce, error });
 }
 
-export async function beginMeetingFile(filePath: string, prompt: string | null, profileId: string | null): Promise<string> {
-  return invoke("begin_meeting_file", { filePath, prompt, profileId });
+export async function beginMeetingFile(
+  filePath: string,
+  prompt: string | null,
+  profileId: string | null,
+  speakerHint?: SpeakerCountHint | null,
+): Promise<string> {
+  return invoke("begin_meeting_file", speakerHint ? { filePath, prompt, profileId, speakerHint } : { filePath, prompt, profileId });
 }
 
 export async function getMeetingJob(jobId: string): Promise<MeetingJobSnapshot> {

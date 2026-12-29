@@ -130,6 +130,28 @@
         }}>?</button
       >
     </div>
+    {#if queue.diarize && !isPianissimoId(settings.file_transcription_model)}
+      <label class="speaker-hint-field">
+        <span>Speakers (optional)</span>
+        <input
+          type="text"
+          inputmode="numeric"
+          placeholder="Auto (2, 2-4, 2+, -4)"
+          bind:value={queue.speakerCountInput}
+          disabled={queue.transcribing}
+          aria-invalid={queue.speakerCount.error ? "true" : undefined}
+        />
+      </label>
+      {#if queue.speakerCount.hint?.exact != null}
+        <label class="diarize-option">
+          <input type="checkbox" bind:checked={queue.forceSpeakerCount} disabled={queue.transcribing} />
+          Force exact count (may merge distinct voices)
+        </label>
+      {/if}
+      {#if queue.speakerCount.error}
+        <div class="transcribe-error" role="alert">{queue.speakerCount.error}</div>
+      {/if}
+    {/if}
     {#if showDiarizeInfo}
       <dialog
         bind:this={diarizeDialog}
@@ -157,7 +179,11 @@
   <div class="drop-zone" class:drag-over={queue.dragOver} class:transcribing={queue.transcribing}>
     <div class="drop-zone-icon">&#x1F4C1;</div>
     <div class="drop-zone-text">Drop audio or video files here</div>
-    <button class="primary open-file-btn" onclick={queue.pickFiles} disabled={updatePreparing}>Open Files...</button>
+    <button
+      class="primary open-file-btn"
+      onclick={queue.pickFiles}
+      disabled={updatePreparing || (queue.diarize && queue.speakerCount.error !== null)}>Open Files...</button
+    >
     {#if queue.recent.length}
       <div class="rerun-controls">
         <button
@@ -455,6 +481,24 @@
     color: var(--text);
     cursor: pointer;
     user-select: none;
+  }
+
+  .speaker-hint-field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .speaker-hint-field input {
+    width: 170px;
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 12px;
   }
 
   .diarize-option input[type="checkbox"] {

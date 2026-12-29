@@ -127,6 +127,11 @@ const TYPESCRIPT_NAMES: &[(&str, &str, Option<&str>)] = &[
         Some("./meeting-reprocessing-types"),
     ),
     ("Settings", "Settings", Some("./api")),
+    (
+        "SpeakerCountHint",
+        "SpeakerCountHint",
+        Some("./meeting-reprocessing-types"),
+    ),
     ("TrainingTranscript", "TrainingTranscript", Some("./api")),
     // The frontend passes model ids as strings; Rust rejects unknown ones.
     ("VoiceSamplesStatus", "VoiceSamplesStatus", Some("./api")),

@@ -1,6 +1,13 @@
 import type { CorrectionOperation, MeetingReview, MeetingTranscript } from "./meeting-types";
 
 export type ReprocessingMode = "recluster" | "rediarize" | "full";
+/** Optional speaker-count hint for diarization (Rust `SpeakerCountHint`, SAGA-305). */
+export interface SpeakerCountHint {
+  exact?: number | null;
+  min?: number | null;
+  max?: number | null;
+  force?: boolean;
+}
 export interface RequiredWork {
   decode_audio: boolean;
   transcription: boolean;
@@ -20,6 +27,7 @@ export interface ReprocessingPlan {
     cache_sha256: string | null;
   };
   threshold: number;
+  speaker_hint?: SpeakerCountHint | null;
   required_work: RequiredWork;
   revision: string;
 }

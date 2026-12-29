@@ -41,6 +41,35 @@ pub fn transcribe_meeting_file_with_control(
     control: &MeetingControl<'_>,
     build_revision: &str,
 ) -> Result<MeetingTranscript, DictationError> {
+    transcribe_meeting_file_with_control_and_hint(
+        file,
+        stored,
+        language,
+        model,
+        glossary,
+        backend,
+        control,
+        None,
+        build_revision,
+    )
+}
+
+/// [`transcribe_meeting_file_with_control`] with an optional speaker-count hint (SAGA-305).
+#[allow(clippy::too_many_arguments)]
+pub fn transcribe_meeting_file_with_control_and_hint(
+    file: &Path,
+    stored: &Settings,
+    language: Language,
+    model: WhisperModel,
+    glossary: &Glossary,
+    backend: &WhisperBackend,
+    control: &MeetingControl<'_>,
+    speaker_hint: Option<crate::diarization::speaker_hint::SpeakerCountHint>,
+    build_revision: &str,
+) -> Result<MeetingTranscript, DictationError> {
+    if let Some(hint) = speaker_hint {
+        hint.validate().map_err(DictationError::SettingsError)?;
+    }
     control.check()?;
     let canceller = Canceller::new();
     transcribe_meeting_file_inner(
@@ -51,7 +80,7 @@ pub fn transcribe_meeting_file_with_control(
         glossary,
         process_services(backend, &canceller, build_revision),
         Some(control),
-        &meeting_options(crate::diarization::DEFAULT_THRESHOLD, None, None),
+        &meeting_options(crate::diarization::DEFAULT_THRESHOLD, speaker_hint, None),
     )
 }
 

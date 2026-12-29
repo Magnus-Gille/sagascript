@@ -63,12 +63,21 @@ pub async fn plan_meeting_reprocessing(
     save_cache: bool,
     prompt: Option<String>,
     profile_id: Option<String>,
+    speaker_hint: Option<sagascript_core::diarization::speaker_hint::SpeakerCountHint>,
 ) -> Result<Option<SelectedReprocessingPlan>, CommandError> {
     require_settings(&window)?;
     #[cfg(not(feature = "diarization"))]
     {
         let _ = (
-            app, controller, previous, mode, threshold, save_cache, prompt, profile_id,
+            app,
+            controller,
+            previous,
+            mode,
+            threshold,
+            save_cache,
+            prompt,
+            profile_id,
+            speaker_hint,
         );
         Err(CommandError::Unavailable(
             "This build has no speaker diarization support.".into(),
@@ -76,6 +85,13 @@ pub async fn plan_meeting_reprocessing(
     }
     #[cfg(feature = "diarization")]
     {
+        let speaker_hint = match speaker_hint {
+            Some(hint) => {
+                hint.validate().map_err(CommandError::InvalidInput)?;
+                (!hint.is_empty()).then_some(hint)
+            }
+            None => None,
+        };
         let settings = crate::commands::lock_controller(&controller)
             .settings()
             .clone();
@@ -145,7 +161,9 @@ pub async fn plan_meeting_reprocessing(
             };
             let plan = sagascript_core::meeting::reprocess::orchestrate::plan_reprocessing(
                 &input, mode, threshold, None,
-            )?;
+            )?
+            .with_speaker_hint(speaker_hint)
+            .map_err(|error| CommandError::InvalidInput(error.to_string()))?;
             let path_string = |path: std::path::PathBuf| {
                 path.into_os_string().into_string().map_err(|_| {
                     CommandError::InvalidInput(

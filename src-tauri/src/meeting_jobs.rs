@@ -118,8 +118,19 @@ pub async fn begin_meeting_file(
     file_path: String,
     prompt: Option<String>,
     profile_id: Option<String>,
+    speaker_hint: Option<sagascript_core::diarization::speaker_hint::SpeakerCountHint>,
 ) -> Result<String, CommandError> {
-    begin_job(app, jobs, controller, file_path, prompt, profile_id, None).await
+    begin_job(
+        app,
+        jobs,
+        controller,
+        file_path,
+        prompt,
+        profile_id,
+        speaker_hint,
+        None,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -142,11 +153,13 @@ pub async fn begin_meeting_reprocessing(
         file_path,
         prompt,
         profile_id,
+        None,
         Some(request),
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn begin_job(
     app: tauri::AppHandle,
     jobs: State<'_, SharedMeetingJobs>,
@@ -154,12 +167,20 @@ async fn begin_job(
     file_path: String,
     prompt: Option<String>,
     profile_id: Option<String>,
+    speaker_hint: Option<sagascript_core::diarization::speaker_hint::SpeakerCountHint>,
     request: Option<ReprocessingRequest>,
 ) -> Result<String, CommandError> {
     #[cfg(not(feature = "diarization"))]
     {
         let _ = (
-            app, jobs, controller, file_path, prompt, profile_id, request,
+            app,
+            jobs,
+            controller,
+            file_path,
+            prompt,
+            profile_id,
+            speaker_hint,
+            request,
         );
         Err(CommandError::Unavailable(
             "This build has no speaker diarization support.".into(),
@@ -174,6 +195,7 @@ async fn begin_job(
             file_path,
             prompt,
             profile_id,
+            speaker_hint,
             request,
             |start| Box::new(NativeWork(start)),
         )
@@ -201,6 +223,7 @@ struct JobStart {
     file_path: String,
     settings: sagascript_core::settings::Settings,
     context: crate::commands::FileTranscriptionContext,
+    speaker_hint: Option<sagascript_core::diarization::speaker_hint::SpeakerCountHint>,
     request: Option<ReprocessingRequest>,
     backend: Arc<WhisperBackend>,
 }
@@ -220,7 +243,7 @@ struct NativeWork(JobStart);
 #[cfg(feature = "diarization")]
 impl JobWork for NativeWork {
     fn run(self: Box<Self>, control: &MeetingControl<'_>) -> Result<JobOutput, String> {
-        use sagascript_core::meeting::pipeline::entry::transcribe_meeting_file_with_control;
+        use sagascript_core::meeting::pipeline::entry::transcribe_meeting_file_with_control_and_hint;
         use sagascript_core::meeting::reprocess::native::execute_reprocessing;
         use sagascript_core::meeting::reprocess::orchestrate::ReprocessingInput;
 
@@ -228,6 +251,7 @@ impl JobWork for NativeWork {
             file_path,
             settings,
             context,
+            speaker_hint,
             request,
             backend,
         } = self.0;
@@ -253,7 +277,7 @@ impl JobWork for NativeWork {
             .map(|result| JobOutput::Reprocessing(Box::new(result)))
             .map_err(|error| error.to_string())
         } else {
-            transcribe_meeting_file_with_control(
+            transcribe_meeting_file_with_control_and_hint(
                 std::path::Path::new(&file_path),
                 &settings,
                 context.language,
@@ -261,6 +285,7 @@ impl JobWork for NativeWork {
                 &context.glossary,
                 &backend,
                 control,
+                speaker_hint,
                 env!("GIT_HASH"),
             )
             .map(|document| JobOutput::Import(Box::new(document)))
@@ -281,9 +306,17 @@ fn start_job<R: tauri::Runtime>(
     file_path: String,
     prompt: Option<String>,
     profile_id: Option<String>,
+    speaker_hint: Option<sagascript_core::diarization::speaker_hint::SpeakerCountHint>,
     request: Option<ReprocessingRequest>,
     make_work: impl FnOnce(JobStart) -> Box<dyn JobWork>,
 ) -> Result<(String, tauri::async_runtime::JoinHandle<()>), CommandError> {
+    let speaker_hint = match speaker_hint {
+        Some(hint) => {
+            hint.validate().map_err(CommandError::InvalidInput)?;
+            (!hint.is_empty()).then_some(hint)
+        }
+        None => None,
+    };
     let mut slot = jobs.0.lock().map_err(|_| lock_error())?;
     if slot.as_ref().is_some_and(|job| job.snapshot.status.busy()) {
         return Err(CommandError::Busy(
@@ -325,6 +358,7 @@ fn start_job<R: tauri::Runtime>(
         file_path,
         settings,
         context,
+        speaker_hint,
         request,
         backend: backend.clone(),
     });
