@@ -638,7 +638,7 @@ fn open_audio(
         )));
     }
 
-    let file = std::fs::File::open(path).map_err(|e| match e.kind() {
+    let mut file = std::fs::File::open(path).map_err(|e| match e.kind() {
         // Typed so callers (the GUI forgets a moved file) never match the text.
         std::io::ErrorKind::NotFound => DictationError::FileNotFound(e.to_string()),
         _ => DictationError::FileDecodeError(format!("Failed to open file: {e}")),
@@ -647,7 +647,8 @@ fn open_audio(
     // Byte-fraction denominator for progress. File size is always available,
     // unlike packet counts or durations the container may omit or misreport.
     // Zero (unstatable file) disables percent emission entirely.
-    let total_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let total_bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+    super::preflight::validate_media_container(&mut file, total_bytes)?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
 
     // Map format aliases: Symphonia doesn't know about .qta but decodes it as mov/isomp4

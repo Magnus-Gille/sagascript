@@ -8,6 +8,7 @@ pub mod devices;
 #[cfg(feature = "record")]
 mod follow;
 pub mod permission;
+mod preflight;
 pub mod resample;
 pub mod speech;
 pub mod wav;
