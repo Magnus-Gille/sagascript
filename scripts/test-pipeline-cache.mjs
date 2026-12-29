@@ -17,7 +17,7 @@ import {
   workflowFiles,
 } from "./lib/ci-workflow.mjs";
 
-const rustCacheRef = "Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6";
+const rustCacheRef = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0";
 
 const [testBuildWorkflow, windowsWorkflow] = await Promise.all([
   readFile(new URL("../.github/workflows/test-build.yml", import.meta.url), "utf8"),
