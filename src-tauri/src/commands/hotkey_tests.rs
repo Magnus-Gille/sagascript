@@ -584,10 +584,16 @@ fn a_refused_hotkey_change_rejects_with_the_code_and_text_of_its_settings_error(
 
     let cases: Vec<(&str, Settings, HotkeyChange, &str)> = vec![
         (
-            "a language change a personal dictionary blocks",
+            "a language change on an existing profile",
+            settings_with(vec![default_profile.clone()]),
+            HotkeyChange::Profiles(vec![english.clone()]),
+            "profile_language_locked",
+        ),
+        (
+            "a language change on an existing profile with a personal dictionary",
             blocked,
             HotkeyChange::Profiles(vec![english]),
-            "dictionary_blocks_language_change",
+            "profile_language_locked",
         ),
         (
             "an empty profile list",

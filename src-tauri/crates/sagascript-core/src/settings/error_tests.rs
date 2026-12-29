@@ -178,6 +178,15 @@ fn every_variant_keeps_its_text_and_has_a_stable_snake_case_code() {
             "profile_invalid",
         ),
         (
+            SettingsError::ProfileLanguageLocked {
+                profile_id: "default".into(),
+                language: crate::models::Language::Swedish,
+                requested_language: crate::models::Language::English,
+            },
+            "Profile 'default' language is locked to Swedish; create a new profile for English instead",
+            "profile_language_locked",
+        ),
+        (
             SettingsError::DictionaryBlocksLanguageChange {
                 profile_id: "default".into(),
             },

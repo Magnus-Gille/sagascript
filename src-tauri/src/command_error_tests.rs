@@ -470,6 +470,11 @@ fn command_error_fixture_matches_what_rust_sends() {
         "dictionary_blocks_language_change": wire(SettingsError::DictionaryBlocksLanguageChange {
             profile_id: "default".into()
         }),
+        "profile_language_locked": wire(SettingsError::ProfileLanguageLocked {
+            profile_id: "default".into(),
+            language: sagascript_core::models::Language::Swedish,
+            requested_language: sagascript_core::models::Language::English,
+        }),
         "unknown_profile": wire(SettingsError::UnknownDictationProfile { id: "x".into() }),
         "invalid_input": wire(CommandError::InvalidInput("Invalid transcription result ID.".into())),
         "export_exists": wire(CommandError::ExportExists(

@@ -107,6 +107,7 @@ describe("the dictionary conflict", () => {
 // text as before, once, and no other recovery opens.
 describe("a refused profile-editor save", () => {
   const refusals = [
+    backendError("profile_language_locked", "Profile 'default' language is locked to Swedish; create a new profile for English instead"),
     backendError(
       "dictionary_blocks_language_change",
       "Profile 'default' has a personal dictionary; clear it before changing the profile language",
@@ -120,7 +121,7 @@ describe("a refused profile-editor save", () => {
     backendError("hotkey_invalid", "Duplicate hotkey 'Ctrl+Shift+Space'"),
   ];
 
-  test.each(refusals)("$code shows its message and puts the language back", async (refusal) => {
+  test.each(refusals)("$code shows its message and puts the name back", async (refusal) => {
     const { ipc } = await renderSettings(
       settingsBackend({
         set_hotkey_profiles: () => {
@@ -129,14 +130,16 @@ describe("a refused profile-editor save", () => {
       }),
     );
     const user = userEvent.setup();
-    const language = await screen.findByRole("combobox", { name: "Svenska language" });
+    const name = await screen.findByRole("textbox", { name: "Profile name" });
 
-    await user.selectOptions(language, "English");
+    await user.clear(name);
+    await user.type(name, "Renamed");
+    await user.tab();
 
     await waitFor(() => expect(ipc.callsTo("set_hotkey_profiles")).toHaveLength(1));
     const shown = await screen.findAllByText(refusal.message);
     expect(shown.length).toBeGreaterThan(0);
-    expect(language).toHaveValue("sv");
+    expect(name).toHaveValue("Svenska");
     // The window recovers from a blocked change of the default language (the
     // `set_language` setter); a profile save has no such panel.
     expect(screen.queryByRole("button", { name: /Clear default dictionary/ })).toBeNull();

@@ -21,6 +21,7 @@ import {
 } from "../hotkey";
 import { requestAccessibility } from "../permissions";
 import { allProfileShortcutValues, profileWithShortcut, suggestedProfileShortcuts } from "../profile-shortcuts";
+import { languageLabel } from "./languageLabel";
 import type { SettingsWindow } from "./settingsWindow.svelte";
 
 export type ExplicitShortcutSlot = "push_to_talk_shortcut" | "toggle_shortcut";
@@ -49,6 +50,7 @@ export class HotkeyProfiles {
   recordingShortcutSlot: ExplicitShortcutSlot | null = $state(null);
   #hotkeyCaptureGeneration = 0;
   draftProfileId: string | null = $state(null);
+  #draftUsesDefaultName = false;
   hotkeyError: string = $state("");
 
   // Hotkey registration health — is the saved hotkey actually bound right
@@ -293,6 +295,7 @@ export class HotkeyProfiles {
         this.recordingProfileId = null;
         this.recordingShortcutSlot = null;
         this.draftProfileId = null;
+        this.#draftUsesDefaultName = false;
       },
     );
     if (!outcome.saved) this.hotkeyError = toErrorMessage(outcome.error, "Failed to set hotkey");
@@ -333,14 +336,30 @@ export class HotkeyProfiles {
 
   async onLanguageChange(event: Event, profile: HotkeyProfile) {
     const select = event.currentTarget as HTMLSelectElement;
-    const saved = await this.update(profile.id, { language: select.value as Language });
+    // Language is locked at creation and only selectable on an unsaved draft profile (SAGA-295).
+    if (profile.id !== this.draftProfileId) {
+      select.value = profile.language;
+      return;
+    }
+    const language = select.value as Language;
+    const changes: Partial<HotkeyProfile> = this.#draftUsesDefaultName ? { language, name: languageLabel(language) } : { language };
+    const saved = await this.update(profile.id, changes);
     if (!saved) select.value = this.#win.session.profileForId(profile.id)?.language ?? profile.language;
+  }
+
+  onNameInput(event: Event, profile: HotkeyProfile) {
+    if (profile.id !== this.draftProfileId) return;
+    const input = event.currentTarget as HTMLInputElement;
+    this.#draftUsesDefaultName = input.value === languageLabel(profile.language);
   }
 
   async onNameBlur(event: Event, profile: HotkeyProfile) {
     const input = event.currentTarget as HTMLInputElement;
     // Leaving an untouched field sends nothing while the window cannot confirm what is saved.
     if (this.#win.session.unconfirmed && input.value === profile.name) return;
+    if (profile.id === this.draftProfileId) {
+      this.#draftUsesDefaultName = input.value === languageLabel(profile.language);
+    }
     const saved = await this.update(profile.id, { name: input.value });
     if (!saved) input.value = this.#win.session.profileForId(profile.id)?.name ?? profile.name;
   }
@@ -358,17 +377,19 @@ export class HotkeyProfiles {
       this.#win.session.settings.hotkey,
       this.#win.platform,
     );
+    const language: Language = this.#win.session.settings.language === "sv" ? "en" : "sv";
     const profile: HotkeyProfile = {
       id: `profile-${suffix}`,
-      name: `Profile ${suffix}`,
+      name: languageLabel(language),
       ...suggested,
-      language: this.#win.session.settings.language === "sv" ? "en" : "sv",
+      language,
     };
     this.#win.session.settings = {
       ...this.#win.session.settings,
       hotkey_profiles: [...this.#win.session.settings.hotkey_profiles, profile],
     };
     this.draftProfileId = profile.id;
+    this.#draftUsesDefaultName = true;
     this.beginCapture(profile.id, "push_to_talk_shortcut");
     void this.#win.profileModels.refresh(this.#win.session.settings.hotkey_profiles);
   };
@@ -381,6 +402,7 @@ export class HotkeyProfiles {
         hotkey_profiles: this.#win.session.settings.hotkey_profiles.filter((profile) => profile.id !== profileId),
       };
       this.draftProfileId = null;
+      this.#draftUsesDefaultName = false;
       this.recordingProfileId = null;
       this.recordingShortcutSlot = null;
       return;

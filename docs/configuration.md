@@ -32,21 +32,27 @@ hint source is copied into the profiles while the original file is retained
 for rollback; it no longer participates in dictation. Auto-detect profiles
 use their dictionary as hints only, without deterministic alias replacement.
 
-**Model rule.** The model belongs to the profile, not to a global setting.
+**Model rule.** Each dictation profile's **language is locked at creation** —
+it is the profile's identity and cannot be changed in place in Settings,
+`sagascript config profiles update`, or `Settings::apply_profiles_change`. To
+dictate in another language, create a new profile for that language (you can
+create multiple profiles per language, each with its own shortcut, model and
+dictionary). The **model belongs to the profile**, not to a global setting, and
+stays freely selectable among models that support the profile's language.
 `auto` (the default) resolves to the recommended model for the profile's
 language; each Pianissimo model serves only its own language (`pianissimo-sv`
-Swedish, `pianissimo-da` Danish, `pianissimo-no` Norwegian). When a profile's
-language changes (in Settings, `config profiles update ID --language ...`,
-`config set language ...`) and its explicit model does not support the new
-language, that profile's model is reset to `auto` instead of the change being
-rejected. Settings shows a notice and the CLI prints one to stderr, for example
-`Model for profile 'Svenska' changed to Recommended (Whisper Base (EN)) because
-Pianissimo only supports Swedish.` Other profiles are never changed, and an
-explicit model that still supports the new language is kept. File transcription
-keeps its own separate model choice (`file_transcription_model`).
+Swedish, `pianissimo-da` Danish, `pianissimo-no` Norwegian). The **dictionary
+belongs to the profile** and therefore always matches its language. File
+transcription keeps its own separate model choice (`file_transcription_model`).
 
-Decision record: 2026-10-02 (#260) - the model is per profile; a language change
-resets only that profile's incompatible model to Auto and says so (GUI and CLI).
+The legacy `config set language` / `set_language` commands still update the
+default profile and retain the #260 reset-to-`auto` safety net (resetting only
+that profile's incompatible model to `auto` with a notice) for older settings
+files and imports.
+
+Decision records: 2026-10-02 (#260) - the model is per profile and file
+transcription is separate; 2026-10-02 (SAGA-295) - the profile language is
+locked at creation while the model stays selectable within that language.
 
 The file still carries the older global `whisper_model`, `auto_select_model`
 and `pianissimo_dictation` so that a downgrade finds something sensible; they

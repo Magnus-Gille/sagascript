@@ -31,6 +31,26 @@
   const configuredInput = $derived(settings.input_device);
   const missingInput = $derived(configuredInput !== "" && !inputDevices.includes(configuredInput));
 
+  /** Count unique dictionary entries the same way core's Glossary::parse does. */
+  function dictionarySizeLabel(source: string | undefined): string {
+    const trimmed = (source ?? "").trim();
+    const seen: Record<string, true> = Object.create(null);
+    let count = 0;
+    if (trimmed) {
+      for (const rawItem of trimmed.split(/[,\n]/)) {
+        const item = rawItem.trim();
+        if (!item) continue;
+        const eq = item.indexOf("=");
+        const canonical = (eq === -1 ? item : item.slice(0, eq)).trim().toLowerCase();
+        if (canonical && !seen[canonical]) {
+          seen[canonical] = true;
+          count += 1;
+        }
+      }
+    }
+    return count === 1 ? "Dictionary: 1 entry" : `Dictionary: ${count} entries`;
+  }
+
   async function onInputDeviceChange(e: Event) {
     const select = e.currentTarget as HTMLSelectElement;
     const saved = await session.applyScalar(() => setInputDevice(select.value));
@@ -80,22 +100,35 @@
           class="profile-name"
           aria-label="Profile name"
           value={profile.name}
+          oninput={(event) => profiles.onNameInput(event, profile)}
           onblur={(event) => profiles.onNameBlur(event, profile)}
           disabled={session.locked}
         />
-        <select
-          aria-label={`${profile.name} language`}
-          value={profile.language}
-          onchange={(event) => profiles.onLanguageChange(event, profile)}
-          disabled={session.locked}
-        >
-          <option value="en">English</option>
-          <option value="sv">Swedish</option>
-          <option value="no">Norwegian</option>
-          <option value="fi">Finnish</option>
-          <option value="da">Danish</option>
-          <option value="auto">Auto-detect</option>
-        </select>
+        {#if profile.id === profiles.draftProfileId}
+          <select
+            aria-label={`${profile.name} language`}
+            value={profile.language}
+            onchange={(event) => profiles.onLanguageChange(event, profile)}
+            disabled={session.locked}
+          >
+            <option value="en">English</option>
+            <option value="sv">Swedish</option>
+            <option value="no">Norwegian</option>
+            <option value="fi">Finnish</option>
+            <option value="da">Danish</option>
+            <option value="auto">Auto-detect</option>
+          </select>
+        {:else}
+          <output class="profile-language-locked" aria-label={`${profile.name} language`} title="Language is locked after creation">
+            {languageLabel(profile.language)}
+          </output>
+        {/if}
+      </div>
+      <div class="profile-meta">
+        <span>{dictionarySizeLabel(settings.profile_glossaries[profile.id])}</span>
+        {#if profile.id !== profiles.draftProfileId}
+          <span>Language locked</span>
+        {/if}
       </div>
       <label class="profile-model-field">
         Speech model for {profile.name}
@@ -413,6 +446,27 @@
     min-width: 0;
     width: auto;
     flex: 1 1 48%;
+  }
+
+  .profile-language-locked {
+    min-width: 0;
+    flex: 0 0 auto;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg);
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .profile-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--text-muted);
+    font-size: 11px;
   }
 
   .profile-model-field {

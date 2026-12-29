@@ -161,7 +161,7 @@ describe("Dictate: profiles and recording shortcuts", () => {
     await waitFor(() => expect(defaultLanguage).toHaveValue("fi"));
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Dictate" }));
-    expect(screen.getByRole("combobox", { name: "Svenska language" })).toHaveValue("fi");
+    expect(screen.getByLabelText("Svenska language")).toHaveTextContent("Finnish");
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Transcribe" }));
     const profile = screen.getByRole("combobox", { name: "Profile (optional)" });
@@ -201,9 +201,7 @@ describe("Dictate: profiles and recording shortcuts", () => {
     await waitFor(() => expect(defaultLanguage).toHaveValue("da"));
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Dictate" }));
-    const profileLanguage = screen.getByRole("combobox", { name: "Svenska language" });
-    expect(profileLanguage).toHaveValue("da");
-    expect(optionLabels(profileLanguage)).toContain("Danish");
+    expect(screen.getByLabelText("Svenska language")).toHaveTextContent("Danish");
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Transcribe" }));
     const profile = screen.getByRole("combobox", { name: "Profile (optional)" });

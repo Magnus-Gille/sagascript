@@ -285,47 +285,88 @@ fn pianissimo_dictation_needs_the_platform_and_a_swedish_profile() {
 // -- apply_profiles_change --
 
 #[test]
-fn profile_change_resets_a_model_the_new_language_cannot_use_with_a_notice() {
+fn profile_change_refuses_changing_an_existing_profiles_language() {
     let mut settings = swedish_with_explicit_model();
+    let before = as_json(&settings);
     let mut profiles = settings.resolved_hotkey_profiles();
     profiles[0].language = Language::English;
-    let notices = settings
+
+    let error = settings
+        .apply_profiles_change_gated(profiles.clone(), None, true)
+        .unwrap_err();
+    assert_eq!(
+        error,
+        SettingsError::ProfileLanguageLocked {
+            profile_id: "default".into(),
+            language: Language::Swedish,
+            requested_language: Language::English,
+        }
+    );
+    assert_eq!(error.code(), "profile_language_locked");
+    assert_eq!(as_json(&settings), before);
+
+    // Even with a compatible explicit model, changing an existing profile's language is refused.
+    let error = settings
+        .apply_profiles_change_gated(
+            profiles.clone(),
+            Some((
+                "default",
+                FileModelPreference::Whisper(WhisperModel::BaseEn),
+            )),
+            true,
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), "profile_language_locked");
+    assert_eq!(as_json(&settings), before);
+
+    // And with a personal dictionary, the lock error takes precedence over the dictionary block.
+    settings
+        .profile_glossaries
+        .insert("default".into(), "merge = merch".into());
+    let before = as_json(&settings);
+    let error = settings
         .apply_profiles_change_gated(profiles, None, true)
-        .unwrap();
-    assert_eq!(notices.len(), 1, "{notices:?}");
-    assert_eq!(
-        settings.profile_models["default"],
-        FileModelPreference::Auto
-    );
-    assert_eq!(
-        settings.whisper_model,
-        WhisperModel::KbWhisperLarge,
-        "a profile operation leaves the legacy fields to the default-profile operations"
-    );
+        .unwrap_err();
+    assert_eq!(error.code(), "profile_language_locked");
+    assert_eq!(as_json(&settings), before);
 }
 
 #[test]
-fn profile_change_with_an_explicit_model_checks_it_against_the_new_language() {
+fn profile_change_allows_same_language_and_new_profiles_with_any_language() {
     let mut settings = swedish_with_explicit_model();
     let mut profiles = settings.resolved_hotkey_profiles();
-    profiles[0].language = Language::English;
-    let choice = FileModelPreference::Whisper(WhisperModel::SmallEn);
+    profiles[0].name = "Svenska snabb".into();
     let notices = settings
-        .apply_profiles_change_gated(profiles.clone(), Some(("default", choice)), true)
+        .apply_profiles_change_gated(profiles.clone(), None, true)
         .unwrap();
-    assert!(
-        notices.is_empty(),
-        "no notice for the profile given a model"
+    assert!(notices.is_empty());
+    assert_eq!(settings.default_profile().name, "Svenska snabb");
+    assert_eq!(
+        settings.profile_models["default"],
+        FileModelPreference::Whisper(WhisperModel::KbWhisperLarge)
     );
-    assert_eq!(settings.profile_models["default"], choice);
 
+    // Creating a new profile in another language with an explicit compatible model succeeds.
+    profiles.push(profile("fi", "Super+F", Language::Finnish));
+    let choice = FileModelPreference::Whisper(WhisperModel::Base);
+    let notices = settings
+        .apply_profiles_change_gated(profiles, Some(("fi", choice)), true)
+        .unwrap();
+    assert!(notices.is_empty());
+    assert_eq!(settings.profile_models["fi"], choice);
+}
+
+#[test]
+fn profile_change_with_an_explicit_model_checks_new_profile_language() {
     let mut settings = swedish_with_explicit_model();
+    let mut profiles = settings.resolved_hotkey_profiles();
+    profiles.push(profile("en2", "Super+E", Language::English));
     let before = as_json(&settings);
     let error = settings
         .apply_profiles_change_gated(
             profiles,
             Some((
-                "default",
+                "en2",
                 FileModelPreference::Pianissimo(PianissimoModel::Swedish),
             )),
             true,
@@ -338,38 +379,6 @@ fn profile_change_with_an_explicit_model_checks_it_against_the_new_language() {
         before,
         "a refused change changes nothing"
     );
-}
-
-#[test]
-fn profile_change_keeps_the_notice_of_every_other_profile() {
-    let mut settings = Settings {
-        hotkey_profiles: vec![
-            profile("a", "Super+J", Language::Swedish),
-            profile("b", "Super+K", Language::Swedish),
-        ],
-        ..Settings::default()
-    };
-    for id in ["a", "b"] {
-        settings
-            .set_profile_model_gated(
-                id,
-                FileModelPreference::Pianissimo(PianissimoModel::Swedish),
-                true,
-            )
-            .unwrap();
-    }
-    let mut profiles = settings.resolved_hotkey_profiles();
-    for profile in &mut profiles {
-        profile.language = Language::English;
-    }
-    let choice = FileModelPreference::Whisper(WhisperModel::BaseEn);
-    let notices = settings
-        .apply_profiles_change_gated(profiles, Some(("a", choice)), true)
-        .unwrap();
-    assert_eq!(notices.len(), 1, "{notices:?}");
-    assert_eq!(notices[0].profile_id, "b");
-    assert_eq!(settings.profile_models["a"], choice);
-    assert_eq!(settings.profile_models["b"], FileModelPreference::Auto);
 }
 
 #[test]
