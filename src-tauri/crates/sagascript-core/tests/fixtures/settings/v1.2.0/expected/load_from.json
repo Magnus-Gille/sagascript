@@ -30,6 +30,7 @@
   "language": "sv",
   "model_lineup_version": 0,
   "pianissimo_dictation": false,
+  "pianissimo_glossary_boost": false,
   "profile_glossaries": {
     "default": "Sagascript",
     "suomi": "Helsinki\nTampere\nSagascript"

@@ -28,6 +28,7 @@
   "language": "sv",
   "model_lineup_version": 1,
   "pianissimo_dictation": false,
+  "pianissimo_glossary_boost": false,
   "profile_glossaries": {
     "default": "Sagascript = saga script"
   },
