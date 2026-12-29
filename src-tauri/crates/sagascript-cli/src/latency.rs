@@ -14,9 +14,14 @@ use crate::exit::CliError;
 use crate::output::{ignore_closed, outln, Out};
 use crate::transcribe::model_id_string;
 
+mod human;
 mod percentile;
+mod pianissimo;
 
+use human::{format_human_report, BudgetSummary};
 use percentile::percentile_ms;
+use pianissimo::{optional_engine, optional_pianissimo, PianissimoAccumulator, PianissimoSample};
+pub use pianissimo::{CountStats, EncodeOutlier, EncodeOutlierReport, PianissimoGroupStats};
 
 const MAX_INPUT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 1024 * 1024;
@@ -84,6 +89,9 @@ pub struct Report {
 pub struct Group {
     pub model: Option<String>,
     pub language: Option<String>,
+    /// `pianissimo` or `whisper`; `None` for log rows written before PR #639.
+    /// Engines are never pooled together (SAGA-398).
+    pub engine: Option<String>,
     /// `release` or `debug`; `None` for log rows written before the field existed.
     /// Debug builds are never pooled with release builds (SAGA-399).
     #[serde(rename = "buildProfile")]
@@ -103,6 +111,10 @@ pub struct Group {
     pub length_bucket: LengthBucket,
     pub samples: usize,
     pub phases: PhaseStatsSet,
+    /// Pianissimo engine-host timing breakdown and encode-outlier summary (SAGA-398).
+    /// Omitted for legacy and Whisper groups without breakdown objects.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pianissimo: Option<PianissimoGroupStats>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Default)]
@@ -142,6 +154,7 @@ pub struct MetricStats {
 struct GroupKey {
     model: Option<String>,
     language: Option<String>,
+    engine: Option<String>,
     build_profile: Option<String>,
     model_was_warm: Option<bool>,
     beam_size: Option<u32>,
@@ -156,10 +169,11 @@ struct GroupKey {
 struct GroupAccumulator {
     samples: usize,
     metrics: [MetricAccumulator; 7],
+    pianissimo: PianissimoAccumulator,
 }
 
 #[derive(Debug, Default)]
-struct MetricAccumulator {
+pub(crate) struct MetricAccumulator {
     count: usize,
     numeric_count: usize,
     null_count: usize,
@@ -177,6 +191,7 @@ struct PhaseRecord {
     key: CorrelationKey,
     config: PhaseConfig,
     metrics: [MetricValue; 7],
+    pianissimo: Option<PianissimoSample>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
@@ -189,6 +204,7 @@ struct CorrelationKey {
 struct PhaseConfig {
     model: Option<String>,
     language: Option<String>,
+    engine: Option<String>,
     build_profile: Option<String>,
     model_was_warm: Option<bool>,
     beam_size: Option<u32>,
@@ -199,7 +215,7 @@ struct PhaseConfig {
 }
 
 #[derive(Debug, Clone)]
-enum MetricValue {
+pub(crate) enum MetricValue {
     Missing,
     Null,
     Numeric(f64),
@@ -247,6 +263,14 @@ pub struct LatencyReportArgs {
     /// Minimum numeric paste-call samples required per eligible group.
     #[arg(long, default_value_t = 20, requires = "budget_length")]
     pub min_samples: usize,
+
+    /// Emit JSON output (default; accepted explicitly for discoverability).
+    #[arg(long, conflicts_with = "human")]
+    pub json: bool,
+
+    /// Emit a human-readable summary including Pianissimo breakdown and encode outliers.
+    #[arg(long, conflicts_with = "json")]
+    pub human: bool,
 }
 
 /// Summarize explicitly supplied JSONL without consulting app state, settings,
@@ -309,6 +333,24 @@ pub fn summarize_reader<R: BufRead>(mut reader: R) -> Result<Report, String> {
         .keys()
         .filter(|key| !phases.contains_key(*key))
         .count();
+    let groups = build_groups(&captures, &phases)?;
+
+    Ok(Report {
+        schema_version: 1,
+        reporter_version: crate::LONG_VERSION,
+        metric_boundary: METRIC_BOUNDARY,
+        source_build: None,
+        input_records,
+        phase_records: phases.len(),
+        capture_without_phases,
+        groups,
+    })
+}
+
+fn build_groups(
+    captures: &HashMap<CorrelationKey, CaptureRecord>,
+    phases: &HashMap<CorrelationKey, PhaseRecord>,
+) -> Result<Vec<Group>, String> {
     let mut groups = BTreeMap::<GroupKey, GroupAccumulator>::new();
 
     for phase in phases.values() {
@@ -319,6 +361,7 @@ pub fn summarize_reader<R: BufRead>(mut reader: R) -> Result<Report, String> {
         let key = GroupKey {
             model: phase.config.model.clone(),
             language: phase.config.language.clone(),
+            engine: phase.config.engine.clone(),
             build_profile: phase.config.build_profile.clone(),
             model_was_warm: phase.config.model_was_warm,
             beam_size: phase.config.beam_size,
@@ -333,14 +376,27 @@ pub fn summarize_reader<R: BufRead>(mut reader: R) -> Result<Report, String> {
         for (index, value) in phase.metrics.iter().enumerate() {
             accumulator.metrics[index].add(value);
         }
+        let total_ms = match phase.metrics[6] {
+            MetricValue::Numeric(value) => Some(value),
+            MetricValue::Missing | MetricValue::Null => None,
+        };
+        accumulator
+            .pianissimo
+            .add(phase.pianissimo.as_ref(), total_ms);
     }
 
-    let groups = groups
+    groups
         .into_iter()
         .map(|(key, accumulator)| {
+            let pianissimo = if accumulator.pianissimo.should_emit(key.engine.as_deref()) {
+                Some(accumulator.pianissimo.finish()?)
+            } else {
+                None
+            };
             Ok(Group {
                 model: key.model,
                 language: key.language,
+                engine: key.engine,
                 build_profile: key.build_profile,
                 model_was_warm: key.model_was_warm,
                 beam_size: key.beam_size,
@@ -351,20 +407,10 @@ pub fn summarize_reader<R: BufRead>(mut reader: R) -> Result<Report, String> {
                 length_bucket: key.length_bucket,
                 samples: accumulator.samples,
                 phases: PhaseStatsSet::from_accumulators(accumulator.metrics)?,
+                pianissimo,
             })
         })
-        .collect::<Result<Vec<_>, String>>()?;
-
-    Ok(Report {
-        schema_version: 1,
-        reporter_version: crate::LONG_VERSION,
-        metric_boundary: METRIC_BOUNDARY,
-        source_build: None,
-        input_records,
-        phase_records: phases.len(),
-        capture_without_phases,
-        groups,
-    })
+        .collect()
 }
 
 impl PhaseStatsSet {
@@ -422,6 +468,8 @@ fn parse_phase(
     }
 
     let paste_outcome = optional_paste_outcome(data, line)?;
+    let engine = optional_engine(data, line)?;
+    let pianissimo = optional_pianissimo(data, line)?;
     let build_profile = optional_build_profile(data, line)?;
     let has_config = CONFIG_FIELDS.iter().any(|field| data.contains_key(*field));
     let config = if outcome == "no_speech" && !has_config {
@@ -433,6 +481,7 @@ fn parse_phase(
         PhaseConfig {
             model: None,
             language: None,
+            engine,
             build_profile,
             model_was_warm: None,
             beam_size: None,
@@ -461,6 +510,7 @@ fn parse_phase(
         PhaseConfig {
             model: Some(model),
             language: Some(language),
+            engine,
             build_profile,
             model_was_warm: Some(model_was_warm),
             beam_size: Some(beam_size),
@@ -489,6 +539,7 @@ fn parse_phase(
         key,
         config,
         metrics: parsed,
+        pianissimo,
     })
 }
 
@@ -842,42 +893,46 @@ fn write_report(args: LatencyReportArgs, out: &Out) -> Result<Option<bool>, Dict
     let report = summarize_reader(BufReader::new(file)).map_err(DictationError::FileDecodeError)?;
 
     let budget = match (args.budget_length, args.max_warm_p95_ms) {
-        (Some(length), Some(threshold)) => Some((
+        (Some(length), Some(threshold)) => Some(BudgetSummary {
             length,
             threshold,
-            args.min_samples,
-            budget_passes(&report, length, threshold, args.min_samples),
-            excluded_warm_success_samples(&report, length),
-            excluded_debug_samples(&report, length),
-        )),
+            min_samples: args.min_samples,
+            passed: budget_passes(&report, length, threshold, args.min_samples),
+            excluded_warm: excluded_warm_success_samples(&report, length),
+            excluded_debug: excluded_debug_samples(&report, length),
+        }),
         (None, None) => None,
         _ => unreachable!("budget arguments validated above"),
     };
 
-    let mut output = serde_json::to_value(&report).map_err(|_| {
-        DictationError::TranscriptionFailed("latency report serialization failed".to_string())
-    })?;
-    if let Some((length, threshold, min_samples, passed, excluded_samples, excluded_debug)) = budget
-    {
-        output["budget"] = serde_json::json!({
-            "lengthBucket": length,
-            "maxWarmP95Ms": threshold,
-            "minSamples": min_samples,
-            "passed": passed,
-            "excludedWarmSuccessSamples": excluded_samples,
-            "excludedDebugSamples": excluded_debug,
-        });
-    }
-    let encoded = serde_json::to_string(&output).map_err(|_| {
-        DictationError::TranscriptionFailed("latency report serialization failed".to_string())
-    })?;
-    // The verdict does not depend on a reader: a closed stdout keeps exit 3.
-    ignore_closed(outln!(out, "{encoded}"))?;
+    let passed = budget.as_ref().map(|b| b.passed);
 
-    Ok(output
-        .get("budget")
-        .and_then(|budget| budget.get("passed"))
-        .and_then(Value::as_bool))
+    if args.human {
+        let rendered = format_human_report(&report, budget.as_ref());
+        // The verdict does not depend on a reader: a closed stdout keeps exit 3.
+        ignore_closed(out.bytes(rendered.as_bytes()))?;
+    } else {
+        let mut output = serde_json::to_value(&report).map_err(|_| {
+            DictationError::TranscriptionFailed("latency report serialization failed".to_string())
+        })?;
+        if let Some(budget) = budget {
+            output["budget"] = serde_json::json!({
+                "lengthBucket": budget.length,
+                "maxWarmP95Ms": budget.threshold,
+                "minSamples": budget.min_samples,
+                "passed": budget.passed,
+                "excludedWarmSuccessSamples": budget.excluded_warm,
+                "excludedDebugSamples": budget.excluded_debug,
+            });
+        }
+        let encoded = serde_json::to_string(&output).map_err(|_| {
+            DictationError::TranscriptionFailed("latency report serialization failed".to_string())
+        })?;
+        // The verdict does not depend on a reader: a closed stdout keeps exit 3.
+        ignore_closed(outln!(out, "{encoded}"))?;
+    }
+
+    Ok(passed)
 }
 
 #[cfg(test)]
