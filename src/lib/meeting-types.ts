@@ -108,6 +108,7 @@ export interface MeetingTranscript {
     recording_id: string;
     segment_tracks: Record<string, "mic" | "system">;
     echo_dropped: number;
+    echo_cancelled?: boolean;
   } | null;
   /** Original acoustic activity and provenance; edits never duplicate its text. */
   diarization?: DiarizationReport | null;
