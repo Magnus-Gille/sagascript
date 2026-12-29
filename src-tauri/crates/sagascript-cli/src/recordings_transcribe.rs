@@ -766,6 +766,7 @@ mod tests {
             recording_id: "rec-1".into(),
             model: "base".into(),
             language: "en".into(),
+            detected_language: None,
             tracks: vec!["mic".into(), "system".into()],
             echo_dropped: 0,
             echo_cancelled: false,
