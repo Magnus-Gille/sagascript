@@ -739,6 +739,11 @@ impl TwoPathPbfdaf {
             cov_d_efg += d * ef;
         }
 
+        if e_d <= EPS {
+            out_block.copy_from_slice(d_block);
+            return;
+        }
+
         let far_active = e_x >= active_thresh;
         let mut is_double_talk = false;
         let mut fell_back = false;
@@ -824,6 +829,12 @@ impl TwoPathPbfdaf {
                 0.45
             };
             self.update_background(step);
+        }
+
+        // Enforce per-block linear fallback across both far-active and tail blocks:
+        // never emit audio louder than the raw microphone block.
+        if e_fg > e_d {
+            fell_back = true;
         }
 
         if fell_back {
@@ -1346,6 +1357,32 @@ mod tests {
         let echo = convolve_rir(&far, 25.0, gain_from_db(-6.0));
         let res = cancel_echo_cancellable(&echo, &far, &AecConfig::default(), &|| Err("cancelled"));
         assert_eq!(res.unwrap_err(), "cancelled");
+    }
+
+    #[test]
+    fn muted_mic_stretch_with_active_far_end_stays_silent() {
+        let far = synthetic_speech(6.0, 1414, 140.0);
+        let mut near = convolve_rir(&far, 25.0, gain_from_db(-6.0));
+        // Mute the mic for a block-aligned stretch (~3.0s to ~4.5s) after convergence.
+        let mute_start = 188 * BLOCK_SIZE;
+        let mute_end = 280 * BLOCK_SIZE;
+        near[mute_start..mute_end].fill(0.0);
+
+        let res = cancel_echo_default(&near, &far);
+        let cleaned = res
+            .cleaned
+            .as_deref()
+            .expect("expected AEC to apply on converged echo");
+        assert!(res.report.applied);
+        let max_muted_sample = cleaned[mute_start..mute_end]
+            .iter()
+            .copied()
+            .map(f32::abs)
+            .fold(0.0_f32, f32::max);
+        assert_eq!(
+            max_muted_sample, 0.0,
+            "muted mic stretch must stay digital zero, got peak {max_muted_sample}"
+        );
     }
 
     #[test]
