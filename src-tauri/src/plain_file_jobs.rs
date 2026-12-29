@@ -160,7 +160,7 @@ pub async fn transcribe_pianissimo(
     input: PlainInput,
     model: sagascript_core::models::PianissimoModel,
     glossary: Glossary,
-    glossary_boost: bool,
+    boost: Option<sagascript_core::transcription::engine_host::BoostSpec>,
 ) -> Result<PlainOutput, CommandError> {
     let lease = jobs.begin(run_id)?;
     let worker_lease = lease.clone();
@@ -201,12 +201,7 @@ pub async fn transcribe_pianissimo(
                 &settings,
                 model,
             )?);
-            backend.set_boost(
-                sagascript_core::transcription::engine_host::BoostSpec::from_glossary(
-                    glossary_boost,
-                    &glossary,
-                ),
-            );
+            backend.set_boost(boost);
             *lock_or_recover(
                 &worker_lease.jobs.pianissimo_backend,
                 PIANISSIMO_BACKEND_LOCK,

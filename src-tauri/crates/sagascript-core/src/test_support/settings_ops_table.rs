@@ -988,6 +988,13 @@ pub fn cases() -> Vec<Case> {
     ] {
         add(&format!("reset {key}"), customised(), Op::Reset(key));
     }
+    let mut with_boost = customised();
+    with_boost.pianissimo_glossary_boost = true;
+    add(
+        "reset pianissimo_glossary_boost",
+        with_boost,
+        Op::Reset("pianissimo_glossary_boost"),
+    );
     add(
         "reset language, swedish profile on a chosen model",
         swedish_pinned(),

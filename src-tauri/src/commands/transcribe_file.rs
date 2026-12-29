@@ -124,20 +124,17 @@ pub(crate) async fn transcribe_input(
                     profile_id.as_deref(),
                     prompt.as_deref(),
                 )),
-                settings.pianissimo_glossary_boost,
+                sagascript_core::transcription::engine_host::BoostSpec::from_glossary(
+                    settings.pianissimo_glossary_boost,
+                    &Glossary::parse(&settings.effective_glossary_source(profile_id.as_deref())),
+                ),
             )),
             FileModel::Whisper(_) => None,
         }
     };
-    if let Some((model, glossary, glossary_boost)) = pianissimo {
+    if let Some((model, glossary, boost)) = pianissimo {
         crate::plain_file_jobs::transcribe_pianissimo(
-            app,
-            jobs,
-            run_id,
-            input,
-            model,
-            glossary,
-            glossary_boost,
+            app, jobs, run_id, input, model, glossary, boost,
         )
         .await
     } else {
