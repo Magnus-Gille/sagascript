@@ -126,7 +126,8 @@ pub struct TranscribeArgs {
 
     /// Pianissimo only: steer decoding with the profile glossary terms (context
     /// biasing). The value is the logit bonus for dictionary-continuing tokens
-    /// (try 1-5; 0 or absent = off).
+    /// (try 1-5; 0 disables it; omitting inherits the saved
+    /// `pianissimo_glossary_boost` setting).
     #[arg(long, value_name = "WEIGHT")]
     pub glossary_boost: Option<f32>,
 

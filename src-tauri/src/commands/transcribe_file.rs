@@ -124,13 +124,22 @@ pub(crate) async fn transcribe_input(
                     profile_id.as_deref(),
                     prompt.as_deref(),
                 )),
+                settings.pianissimo_glossary_boost,
             )),
             FileModel::Whisper(_) => None,
         }
     };
-    if let Some((model, glossary)) = pianissimo {
-        crate::plain_file_jobs::transcribe_pianissimo(app, jobs, run_id, input, model, glossary)
-            .await
+    if let Some((model, glossary, glossary_boost)) = pianissimo {
+        crate::plain_file_jobs::transcribe_pianissimo(
+            app,
+            jobs,
+            run_id,
+            input,
+            model,
+            glossary,
+            glossary_boost,
+        )
+        .await
     } else {
         let context = {
             let ctrl = lock_controller(controller);

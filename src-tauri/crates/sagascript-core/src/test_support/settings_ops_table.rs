@@ -133,6 +133,7 @@ pub enum Op {
     WhisperModel(WhisperModel),
     AutoSelectModel(bool),
     PianissimoDictation(bool),
+    PianissimoGlossaryBoost(bool),
     /// `permission` is what the app's probe finds; the CLI never asks.
     AutoPaste {
         enabled: bool,
@@ -200,6 +201,9 @@ pub fn reset_as_op(key: &str) -> Op {
         "vad_enabled" => Op::VadEnabled(defaults.vad_enabled),
         "beam_size" => Op::BeamSize(defaults.beam_size),
         "temperature_fallback" => Op::TemperatureFallback(defaults.temperature_fallback),
+        "pianissimo_glossary_boost" => {
+            Op::PianissimoGlossaryBoost(defaults.pianissimo_glossary_boost)
+        }
         "engine_prewarm" => Op::EnginePrewarm(defaults.engine_prewarm),
         "engine_idle_unload_minutes" => {
             Op::EngineIdleUnloadMinutes(defaults.engine_idle_unload_minutes)
@@ -666,6 +670,11 @@ pub fn cases() -> Vec<Case> {
         Op::TemperatureFallback(true),
     );
     add(
+        "pianissimo_glossary_boost true",
+        customised(),
+        Op::PianissimoGlossaryBoost(true),
+    );
+    add(
         "engine_prewarm on_key_down",
         customised(),
         Op::EnginePrewarm(EnginePrewarm::OnKeyDown),
@@ -1118,6 +1127,7 @@ fn apply(
         Op::WhisperModel(model) => settings.set_whisper_model(*model)?,
         Op::AutoSelectModel(enabled) => settings.set_auto_select_model(*enabled)?,
         Op::PianissimoDictation(enabled) => settings.set_pianissimo_dictation(*enabled)?,
+        Op::PianissimoGlossaryBoost(enabled) => settings.pianissimo_glossary_boost = *enabled,
         Op::AutoPaste {
             enabled,
             permission,

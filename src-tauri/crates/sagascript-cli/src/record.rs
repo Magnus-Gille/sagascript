@@ -302,7 +302,7 @@ pub(crate) fn transcribe_samples(
                 errln!(out, "Pianissimo does not use Whisper decoder hints; aliases in the selected profile still correct the transcript after inference.");
             }
             errln!(out, "Loading model: Pianissimo...");
-            let text = transcribe_pianissimo_record(audio, duration, pianissimo, out)?;
+            let text = transcribe_pianissimo_record(audio, duration, pianissimo, glossary, out)?;
             (text, pianissimo.id())
         }
     };
@@ -507,13 +507,19 @@ fn transcribe_pianissimo_record(
     audio: &[f32],
     duration: f64,
     model: PianissimoModel,
+    glossary: &Glossary,
     out: &Out,
 ) -> Result<String, DictationError> {
+    let boost = sagascript_core::transcription::engine_host::BoostSpec::from_glossary(
+        sagascript_core::machine::load().pianissimo_glossary_boost,
+        glossary,
+    );
     let backend = LiveDictationBackend::new(
         Arc::new(WhisperBackend::new()),
         true,
         sagascript_core::machine::load,
-    );
+    )
+    .with_boost(boost);
     transcribe_pianissimo_with_progress(duration, out, |progress| {
         progress(0);
         let result = backend.transcribe(
@@ -710,7 +716,8 @@ mod tests {
                     &audio,
                     0.1,
                     PianissimoModel::Swedish,
-                    &Out::capture().0
+                    &super::Glossary::default(),
+                    &Out::capture().0,
                 )
                 .unwrap(),
                 ""
