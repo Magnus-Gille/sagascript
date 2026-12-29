@@ -35,7 +35,7 @@ use std::time::Instant;
 
 use sagascript_core::error::DictationError;
 use sagascript_core::glossary::Glossary;
-use sagascript_core::meeting::pipeline::language_routing::detect_and_route_file_model;
+use sagascript_core::meeting::pipeline::language_routing::detect_and_route_file_model_cancellable;
 use sagascript_core::models::{FileModel, Language, WhisperModel};
 use sagascript_core::settings::Settings;
 use sagascript_core::transcription::WhisperBackend;
@@ -258,8 +258,14 @@ fn run_auto_routed_batch(
                 sagascript_core::audio::decoder::decode_audio_file_with_control(file, &|| {
                     services.canceller.check()
                 })?;
-            let decision =
-                detect_and_route_file_model(out, stored, Language::Auto, &audio, allow_pianissimo)?;
+            let decision = detect_and_route_file_model_cancellable(
+                out,
+                stored,
+                Language::Auto,
+                &audio,
+                allow_pianissimo,
+                &|| services.canceller.check(),
+            )?;
             match decision.model {
                 FileModel::Pianissimo(model) => run_pianissimo_file(
                     RoutedPianissimoFile {

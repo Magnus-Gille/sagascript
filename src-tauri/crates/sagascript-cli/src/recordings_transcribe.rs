@@ -160,44 +160,37 @@ pub(crate) fn run(
         && args.model.is_none()
         && has_ready_language_detector();
 
-    let mut meeting_input = args
-        .meeting_json
-        .then(sagascript_core::recording::meeting::RecordingMeetingInput::default);
-    let mut loaded_tracks = Vec::with_capacity(roles.len());
-    for (role, source) in &roles {
-        crate::cancel::check()?;
-        errln!(out, "Reading the {role} track...");
-        let samples = track_samples(&folder, role, &crate::cancel::check)?;
-        if let Some(meeting_input) = &mut meeting_input {
-            meeting_input.add_track(*source, &samples, &crate::cancel::check)?;
-        }
-        let signal = has_signal(&samples)?;
-        loaded_tracks.push((*role, *source, samples, signal));
-    }
-
     let (model, effective_language, detected_language) = if should_auto_route {
-        if let Some((_, _, first_samples, _)) =
-            loaded_tracks.iter().find(|(_, _, _, signal)| *signal)
-        {
-            let allow_pianissimo =
-                !args.diarize && args.prompt.is_none() && args.prompt_file.is_none();
-            let decision = detect_and_route_file_model_cancellable(
-                out,
-                stored,
-                Language::Auto,
-                first_samples,
-                allow_pianissimo,
-                &crate::cancel::check,
-            )?;
-            let model = match decision.model {
-                FileModel::Whisper(model) => RecordModel::Whisper(model),
-                FileModel::Pianissimo(model) => RecordModel::Pianissimo(model),
-            };
-            (
-                model,
-                decision.effective_language,
-                decision.detected_language,
-            )
+        let mut probed = None;
+        for (role, _) in &roles {
+            crate::cancel::check()?;
+            let samples = track_samples(&folder, role, &crate::cancel::check)?;
+            if has_signal(&samples)? {
+                let preview_len = samples.len().min(5 * 60 * TARGET_SAMPLE_RATE as usize);
+                let allow_pianissimo =
+                    !args.diarize && args.prompt.is_none() && args.prompt_file.is_none();
+                let decision = detect_and_route_file_model_cancellable(
+                    out,
+                    stored,
+                    Language::Auto,
+                    &samples[..preview_len],
+                    allow_pianissimo,
+                    &crate::cancel::check,
+                )?;
+                let model = match decision.model {
+                    FileModel::Whisper(model) => RecordModel::Whisper(model),
+                    FileModel::Pianissimo(model) => RecordModel::Pianissimo(model),
+                };
+                probed = Some((
+                    model,
+                    decision.effective_language,
+                    decision.detected_language,
+                ));
+                break;
+            }
+        }
+        if let Some(routed) = probed {
+            routed
         } else {
             #[expect(
                 clippy::expect_used,
@@ -224,11 +217,19 @@ pub(crate) fn run(
         out,
     )?;
 
+    let mut meeting_input = args
+        .meeting_json
+        .then(sagascript_core::recording::meeting::RecordingMeetingInput::default);
     let mut mic: Vec<SourceSegment> = Vec::new();
     let mut system: Vec<SourceSegment> = Vec::new();
-    for (role, source, samples, signal) in loaded_tracks {
+    for (role, source) in &roles {
         crate::cancel::check()?;
-        let segments = if signal {
+        errln!(out, "Reading the {role} track...");
+        let samples = track_samples(&folder, role, &crate::cancel::check)?;
+        if let Some(meeting_input) = &mut meeting_input {
+            meeting_input.add_track(*source, &samples, &crate::cancel::check)?;
+        }
+        let segments = if has_signal(&samples)? {
             engine.track_segments(&samples, role, args.diarize, out)?
         } else {
             errln!(out, "The {role} track is silent; skipped.");

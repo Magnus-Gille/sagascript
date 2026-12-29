@@ -128,6 +128,9 @@ pub(crate) async fn transcribe_input(
         let ctrl = lock_controller(controller);
         let settings = ctrl.settings();
         let explicit_auto = language_override == Some(Language::Auto);
+        if let Some(id) = profile_id.as_deref() {
+            settings.dictation_profile(id)?;
+        }
         if should_auto_route_file(settings, profile_id.as_deref(), explicit_auto)
             && has_ready_language_detector()
         {
