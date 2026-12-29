@@ -314,22 +314,22 @@ impl PianissimoAccumulator {
     }
 
     pub(crate) fn finish(self) -> Result<PianissimoGroupStats, String> {
-        let mut durations = self.durations.into_iter();
-        let preprocess_ms = durations.next().expect("fixed duration count").finish()?;
-        let encode_ms_sum = durations.next().expect("fixed duration count").finish()?;
-        let encode_ms_max = durations.next().expect("fixed duration count").finish()?;
-        let decode_ms_sum = durations.next().expect("fixed duration count").finish()?;
-        let decode_ms_max = durations.next().expect("fixed duration count").finish()?;
-        let round_trip_ms_sum = durations.next().expect("fixed duration count").finish()?;
-        let round_trip_ms_max = durations.next().expect("fixed duration count").finish()?;
-        let wait_beyond_longest_window_ms =
-            durations.next().expect("fixed duration count").finish()?;
+        let [preprocess, encode_sum, encode_max, decode_sum, decode_max, round_trip_sum, round_trip_max, wait_beyond] =
+            self.durations;
+        let preprocess_ms = preprocess.finish()?;
+        let encode_ms_sum = encode_sum.finish()?;
+        let encode_ms_max = encode_max.finish()?;
+        let decode_ms_sum = decode_sum.finish()?;
+        let decode_ms_max = decode_max.finish()?;
+        let round_trip_ms_sum = round_trip_sum.finish()?;
+        let round_trip_ms_max = round_trip_max.finish()?;
+        let wait_beyond_longest_window_ms = wait_beyond.finish()?;
 
-        let mut counts = self.counts.into_iter();
-        let windows = counts.next().expect("fixed count field").finish();
-        let tokens = counts.next().expect("fixed count field").finish();
-        let load_count_delta = counts.next().expect("fixed count field").finish();
-        let spawn_count_delta = counts.next().expect("fixed count field").finish();
+        let [windows, tokens, load_count_delta, spawn_count_delta] = self.counts;
+        let windows = windows.finish();
+        let tokens = tokens.finish();
+        let load_count_delta = load_count_delta.finish();
+        let spawn_count_delta = spawn_count_delta.finish();
 
         let encode_outliers = detect_encode_outliers(self.candidates)?;
 
