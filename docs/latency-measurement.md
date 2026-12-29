@@ -35,12 +35,25 @@ eligible samples.
 
 ## Cohorts and statistics
 
-Never combine different model, language, warm state, beam size, temperature
+Never combine different model, language, engine, warm state, beam size, temperature
 fallback, VAD setting, build profile, outcome or paste outcome. A debug build is
 unoptimized and not representative for latency (SAGA-399); rows from before the field
-existed report `buildProfile: null` and are never pooled with either profile. Normalize known producer
+existed report `buildProfile: null` and are never pooled with either profile. Likewise,
+rows from before PR #639 report `engine: null` and are never pooled with `"whisper"`
+or `"pianissimo"` rows. Normalize known producer
 display names to existing model IDs and language codes; reject unknown names.
 Missing configuration in early no-speech events remains null, not a default.
+
+For Pianissimo groups (or any row carrying a `pianissimo` object), the report
+aggregates `windows`, `tokens`, `preprocess_ms`, `encode_ms_sum`/`encode_ms_max`,
+`decode_ms_sum`/`decode_ms_max`, `round_trip_ms_sum`/`round_trip_ms_max`,
+`wait_beyond_longest_window_ms`, `load_count_delta`, and `spawn_count_delta`.
+Count fields report `sum`, `max`, and `nonzeroCount` so rare reloads or host
+restarts are never hidden by p50/p95. When a group has at least 3 numeric
+`encode_ms_max` samples, sessions with `encode_ms_max` at least 5× the group
+median and at least 1,000 ms are flagged under `pianissimo.encodeOutliers`
+without session identifiers or timestamps. Pass `--human` for a readable
+summary (JSON remains the default; `--json` is accepted explicitly).
 
 Join capture and phase events only by the pair `(appSession, dictationSession)`.
 Those identifiers are internal correlation keys and never appear in output.
@@ -69,8 +82,12 @@ Both budget selectors are required together; counts must be positive and the
 threshold finite/non-negative.
 
 Only successful, warm, successfully auto-pasted samples of the selected length
-are eligible. Every eligible configuration group must have at least the
-requested numeric samples and p95 at or below the explicit threshold. No
+are eligible. Every eligible configuration group (grouped separately by model,
+language, `engine`, `buildProfile`, decoder flags, outcome, and paste outcome)
+must independently have at least the requested numeric samples and p95 at or
+below the explicit threshold — samples from `engine: null`, `"whisper"`, and
+`"pianissimo"` are never pooled to satisfy `--min-samples` (same rule as
+`buildProfile`). No
 eligible groups or incomplete eligible metrics fails the check. Emit the JSON
 report even on a budget failure, then exit 3 (a failed check). The budget object also
 reports `excludedWarmSuccessSamples`: the number of selected-length samples

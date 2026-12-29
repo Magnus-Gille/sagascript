@@ -493,3 +493,221 @@ fn a_debug_only_log_has_no_eligible_group_and_fails_the_budget() {
     let report = assert_budget(&output, false);
     assert_eq!(report["budget"]["excludedDebugSamples"], 20);
 }
+
+fn pianissimo_events(
+    entries: &mut Vec<Value>,
+    session: &str,
+    encode_ms: u64,
+    loads: u64,
+    spawns: u64,
+) {
+    let decode_ms = 50;
+    let round_trip_ms = encode_ms + decode_ms + 20;
+    let wait_beyond_ms = 10;
+    entries.push(json!({
+        "ts": "2026-12-29T12:00:00Z",
+        "level": "info",
+        "appSession": "SECRET_CLI_APP",
+        "dictationSession": session,
+        "category": "Performance",
+        "event": "capture_stopped",
+        "data": {
+            "audioDurationMs": 3_000,
+        },
+    }));
+    entries.push(json!({
+        "ts": "2026-12-29T12:00:00Z",
+        "level": "info",
+        "appSession": "SECRET_CLI_APP",
+        "dictationSession": session,
+        "category": "Performance",
+        "event": "dictation_phase_timings",
+        "data": {
+            "outcome": "success",
+            "model": "KB-Whisper Base",
+            "language": "Swedish",
+            "engine": "pianissimo",
+            "buildProfile": "release",
+            "modelWasWarm": true,
+            "beamSize": 1,
+            "temperatureFallback": false,
+            "vadEnabled": false,
+            "keyUpToCaptureStoppedMs": 10,
+            "modelLoadMs": 0,
+            "keyUpToModelReadyMs": 12,
+            "whisperMs": round_trip_ms + wait_beyond_ms,
+            "keyUpToWhisperCompleteMs": round_trip_ms + wait_beyond_ms + 12,
+            "pasteOutcome": "succeeded",
+            "keyUpToPasteCompletedMs": round_trip_ms + wait_beyond_ms + 30,
+            "totalMs": round_trip_ms + wait_beyond_ms + 30,
+            "pianissimo": {
+                "windows": 1,
+                "tokens": 10,
+                "preprocess_ms": 5,
+                "encode_ms_sum": encode_ms,
+                "encode_ms_max": encode_ms,
+                "decode_ms_sum": decode_ms,
+                "decode_ms_max": decode_ms,
+                "round_trip_ms_sum": round_trip_ms,
+                "round_trip_ms_max": round_trip_ms,
+                "wait_beyond_longest_window_ms": wait_beyond_ms,
+                "load_count_delta": loads,
+                "spawn_count_delta": spawns,
+            },
+        },
+    }));
+}
+
+#[test]
+fn human_and_json_modes_render_pianissimo_breakdown_and_outliers() {
+    let mut entries = Vec::new();
+    for (session, encode_ms, loads, spawns) in [
+        ("SECRET_P1", 190, 0, 0),
+        ("SECRET_P2", 200, 0, 0),
+        ("SECRET_P3", 210, 0, 0),
+        ("SECRET_OUT", 14_000, 1, 1),
+    ] {
+        pianissimo_events(&mut entries, session, encode_ms, loads, spawns);
+    }
+    let piani_fixture = fixture(entries);
+
+    let default_out = run_report(&piani_fixture.input, &[]);
+    assert!(
+        default_out.status.success(),
+        "stderr={:?}",
+        default_out.stderr
+    );
+    let default_json = parse_report(&default_out);
+
+    let explicit_json_out = run_report(&piani_fixture.input, &["--json"]);
+    assert!(
+        explicit_json_out.status.success(),
+        "stderr={:?}",
+        explicit_json_out.stderr
+    );
+    let explicit_json = parse_report(&explicit_json_out);
+    assert_eq!(default_json, explicit_json);
+    assert_eq!(
+        explicit_json["groups"][0]["pianissimo"]["encodeOutliers"]["count"],
+        1
+    );
+
+    let human_out = run_report(&piani_fixture.input, &["--human"]);
+    assert!(human_out.status.success(), "stderr={:?}", human_out.stderr);
+    let text = String::from_utf8(human_out.stdout).expect("UTF-8 human report");
+    for expected in [
+        "engine=pianissimo",
+        "encode_ms:",
+        "decode_ms:",
+        "round_trip_ms:",
+        "wait_beyond_longest_window_ms:",
+        "load_count_delta: sum=1 max=1 nonzero=1/4",
+        "spawn_count_delta: sum=1 max=1 nonzero=1/4",
+        "encode outliers: 1 flagged",
+        "14000ms",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+    }
+    for secret in ["SECRET_CLI_APP", "SECRET_P1", "SECRET_OUT"] {
+        assert!(!text.contains(secret), "human report leaked {secret}");
+    }
+
+    let failing_human = run_report(
+        &piani_fixture.input,
+        &[
+            "--human",
+            "--budget-length",
+            "short",
+            "--max-warm-p95-ms",
+            "500",
+            "--min-samples",
+            "4",
+        ],
+    );
+    assert_eq!(failing_human.status.code(), Some(3));
+    let failing_text = String::from_utf8(failing_human.stdout).expect("UTF-8 failing report");
+    assert!(failing_text.contains("FAIL"), "output:\n{failing_text}");
+
+    let conflict = run_report(&piani_fixture.input, &["--human", "--json"]);
+    assert_eq!(conflict.status.code(), Some(2));
+
+    // Missing engine renders as `engine=none` (not `engine=legacy`).
+    let mut missing_engine = Vec::new();
+    sample_events(&mut missing_engine, 0, 1_000, 100, true, "succeeded");
+    let missing_engine_fixture = fixture(missing_engine);
+    let missing_human = run_report(&missing_engine_fixture.input, &["--human"]);
+    assert!(missing_human.status.success());
+    let missing_text = String::from_utf8(missing_human.stdout).expect("UTF-8 human report");
+    assert!(
+        missing_text.contains("engine=none"),
+        "expected engine=none in:\n{missing_text}"
+    );
+    assert!(
+        !missing_text.contains("engine=legacy"),
+        "unexpected engine=legacy in:\n{missing_text}"
+    );
+}
+
+#[test]
+fn mixed_engine_groups_are_evaluated_independently_against_min_samples() {
+    // 10 null + 10 whisper + 10 pianissimo = 30 total warm short samples,
+    // which must fail `--min-samples 20` because engines are never pooled.
+    let mut entries = Vec::new();
+    for index in 0..10 {
+        sample_events(&mut entries, index, 1_000, 100, true, "succeeded");
+    }
+    for index in 10..20 {
+        sample_events(&mut entries, index, 1_000, 100, true, "succeeded");
+        entries.last_mut().expect("whisper phase")["data"]["engine"] = json!("whisper");
+    }
+    for index in 20..30 {
+        sample_events(&mut entries, index, 1_000, 100, true, "succeeded");
+        entries.last_mut().expect("pianissimo phase")["data"]["engine"] = json!("pianissimo");
+    }
+    let mixed = fixture(entries);
+    let output = run_report(
+        &mixed.input,
+        &[
+            "--budget-length",
+            "short",
+            "--max-warm-p95-ms",
+            "200",
+            "--min-samples",
+            "20",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3));
+    assert_budget(&output, false);
+
+    // 20 per engine passes when every engine group independently meets the threshold.
+    let mut passing = Vec::new();
+    for index in 0..20 {
+        sample_events(&mut passing, index, 1_000, 100, true, "succeeded");
+    }
+    for index in 20..40 {
+        sample_events(&mut passing, index, 1_000, 100, true, "succeeded");
+        passing.last_mut().expect("whisper phase")["data"]["engine"] = json!("whisper");
+    }
+    for index in 40..60 {
+        sample_events(&mut passing, index, 1_000, 100, true, "succeeded");
+        passing.last_mut().expect("pianissimo phase")["data"]["engine"] = json!("pianissimo");
+    }
+    let passing_fixture = fixture(passing);
+    let passing_out = run_report(
+        &passing_fixture.input,
+        &[
+            "--budget-length",
+            "short",
+            "--max-warm-p95-ms",
+            "200",
+            "--min-samples",
+            "20",
+        ],
+    );
+    assert!(
+        passing_out.status.success(),
+        "stderr={:?}",
+        passing_out.stderr
+    );
+    assert_budget(&passing_out, true);
+}
