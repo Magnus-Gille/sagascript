@@ -2,7 +2,7 @@
 // user sees and can do, driven through roles and text. The pure decisions are
 // tested in record-state.test.ts.
 import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
-import { render, screen, waitFor, within } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import Record from "./Record.svelte";
@@ -684,9 +684,40 @@ describe("playback", () => {
     await user.click(await screen.findByRole("button", { name: "Play: Playable" }));
     const player = await screen.findByLabelText("Recording audio: Playable");
     expect(player.tagName).toBe("AUDIO");
+    expect(player).toHaveAttribute("preload", "metadata");
+    expect(player).toHaveAttribute("controls");
     expect(player).toHaveAttribute("src", expect.stringContaining("recording-audio"));
     await user.click(screen.getByRole("button", { name: "Hide player: Playable" }));
     expect(screen.queryByLabelText("Recording audio: Playable")).not.toBeInTheDocument();
+  });
+
+  test("built-in playback is enabled by default for both lossless and compact recordings", async () => {
+    const compact = summary({ folder_name: "compact-1", title: "Compact clip", quality: "compact", playable: true });
+    const backend = recorderBackend({ list_recordings: () => [playable, compact] });
+    const user = await renderRecord(backend);
+    mockConvertFileSrc("windows");
+    await user.click(await screen.findByRole("button", { name: "Play: Compact clip" }));
+    const player = await screen.findByLabelText("Recording audio: Compact clip");
+    expect(player).toHaveAttribute("src", expect.stringContaining("recording-audio.localhost"));
+  });
+
+  test("shows a clear alert keeping Reveal intact when audio fails, and clears it on retry", async () => {
+    const backend = recorderBackend({ list_recordings: () => [playable] });
+    const user = await renderRecord(backend);
+    mockConvertFileSrc("macos");
+    await user.click(await screen.findByRole("button", { name: "Play: Playable" }));
+    const player = await screen.findByLabelText("Recording audio: Playable");
+    await fireEvent.error(player);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/could not be played/i);
+    expect(alert).toHaveTextContent(/Reveal in Finder/i);
+    expect(screen.getByRole("button", { name: /Reveal in Finder: Playable/ })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Hide player: Playable" }));
+    await user.click(screen.getByRole("button", { name: "Play: Playable" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(await screen.findByLabelText("Recording audio: Playable")).toBeInTheDocument();
   });
 
   test("a recording that is not playable has no player and no fallback note", async () => {

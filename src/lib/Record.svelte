@@ -435,6 +435,7 @@
       await deleteRecording(recording.folder_name);
       recordings = recordings.filter((other) => other.folder_name !== recording.folder_name);
       if (playing === recording.folder_name) playing = null;
+      delete playbackFailed[recording.folder_name];
       if (finished?.summary.folder_name === recording.folder_name) dispatch({ type: "dismiss" });
       statusMessage = `Moved “${nameOf(recording)}” to the ${trashName(platform)}.`;
     });
@@ -451,7 +452,12 @@
   }
 
   function togglePlayback(recording: RecordingSummary) {
-    playing = playing === recording.folder_name ? null : recording.folder_name;
+    if (playing === recording.folder_name) {
+      playing = null;
+    } else {
+      delete playbackFailed[recording.folder_name];
+      playing = recording.folder_name;
+    }
   }
 
   const earlyText = $derived(finished ? endedEarlyText(finished.ended_early) : null);
@@ -512,7 +518,9 @@
       </button>
       {#if playing === recording.folder_name}
         {#if playbackFailed[recording.folder_name]}
-          <p class="muted">This recording could not be played here. Use Reveal instead.</p>
+          <p class="muted" role="alert">
+            This recording could not be played here (the file may be missing, incomplete, or unsupported). Use {reveal} instead.
+          </p>
         {:else}
           <audio
             controls

@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::error::RecordingError;
+use super::io::{open_member, Open};
 use super::manifest::{is_plain_file_name, Manifest, Quality, RecordingState, MANIFEST_FILE};
 use super::store::{load_manifest, lock_folder, LOCK_FILE};
 
@@ -199,7 +200,7 @@ fn remove_all_but_the_lock(dir: &Path) -> Result<(), RecordingError> {
     Ok(())
 }
 
-/// The FLAC file of track `track_id`, for playback and export.
+/// The audio file of track `track_id`, for playback and export.
 pub fn audio_track_path(
     folder: &Path,
     manifest: &Manifest,
@@ -217,6 +218,37 @@ pub fn audio_track_path(
         });
     }
     Ok(path)
+}
+
+/// Open a track file of `manifest` for read-only playback without following
+/// links or special files.
+pub fn open_track_file(
+    folder: &Path,
+    manifest: &Manifest,
+    track_id: &str,
+) -> Result<fs::File, RecordingError> {
+    let track = manifest
+        .track(track_id)
+        .ok_or(RecordingError::UnknownTrack)?;
+    open_member(&folder.join(&track.file), Open::Read, "open a track file")
+}
+
+/// Open the primary playable track (`mic` when present, otherwise the first
+/// track) of a completed recording folder without following links or special
+/// files.
+pub fn open_primary_track(folder: &Path) -> Result<fs::File, RecordingError> {
+    let manifest = load_manifest(folder)?;
+    if manifest.state != RecordingState::Complete {
+        return Err(RecordingError::RecoveryNeeded);
+    }
+    let track_id = manifest
+        .tracks
+        .iter()
+        .find(|track| track.role == "mic")
+        .or_else(|| manifest.tracks.first())
+        .map(|track| track.id.as_str())
+        .ok_or(RecordingError::UnknownTrack)?;
+    open_track_file(folder, &manifest, track_id)
 }
 
 fn invalid(reason: &'static str) -> RecordingError {

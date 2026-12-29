@@ -105,7 +105,7 @@ pub fn detach_meeting_audio(
     Ok(())
 }
 
-fn empty_response(status: u16) -> http::Response<Vec<u8>> {
+pub(crate) fn empty_response(status: u16) -> http::Response<Vec<u8>> {
     let mut response = http::Response::new(Vec::new());
     *response.status_mut() =
         http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);

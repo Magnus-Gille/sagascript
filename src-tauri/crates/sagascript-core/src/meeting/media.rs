@@ -55,6 +55,25 @@ fn read_digest_and_header<R: Read>(reader: &mut R) -> Result<(Vec<u8>, String, u
     Ok((header, digest.finish_hex(), total))
 }
 
+/// Detect a browser-playable audio container MIME type from the first bytes of a file.
+pub fn detect_audio_mime(header: &[u8]) -> Option<&'static str> {
+    if header.starts_with(b"RIFF") && header.get(8..12) == Some(b"WAVE") {
+        Some("audio/wav")
+    } else if header.starts_with(b"fLaC") {
+        Some("audio/flac")
+    } else if header.starts_with(b"OggS") {
+        Some("audio/ogg")
+    } else if header.get(4..8) == Some(b"ftyp") {
+        Some("audio/mp4")
+    } else if header.starts_with(b"ID3")
+        || (header.len() >= 2 && header[0] == 0xff && header[1] & 0xe0 == 0xe0)
+    {
+        Some("audio/mpeg")
+    } else {
+        None
+    }
+}
+
 impl MeetingAudio {
     pub fn open(path: &Path, source_sha256: &str) -> Result<Self, MediaError> {
         if source_sha256.len() != 64
@@ -83,21 +102,7 @@ impl MeetingAudio {
         if digest != source_sha256 {
             return Err(MediaError::SourceMismatch);
         }
-        let mime = if header.starts_with(b"RIFF") && header.get(8..12) == Some(b"WAVE") {
-            "audio/wav"
-        } else if header.starts_with(b"fLaC") {
-            "audio/flac"
-        } else if header.starts_with(b"OggS") {
-            "audio/ogg"
-        } else if header.get(4..8) == Some(b"ftyp") {
-            "audio/mp4"
-        } else if header.starts_with(b"ID3")
-            || (header.len() >= 2 && header[0] == 0xff && header[1] & 0xe0 == 0xe0)
-        {
-            "audio/mpeg"
-        } else {
-            return Err(MediaError::Unsupported);
-        };
+        let mime = detect_audio_mime(&header).ok_or(MediaError::Unsupported)?;
         Ok(Self {
             file,
             length,
