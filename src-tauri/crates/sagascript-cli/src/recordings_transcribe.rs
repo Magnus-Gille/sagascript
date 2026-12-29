@@ -14,14 +14,17 @@ use serde::Serialize;
 use sagascript_core::audio::resample::TARGET_SAMPLE_RATE;
 use sagascript_core::error::DictationError;
 use sagascript_core::glossary::Glossary;
-use sagascript_core::models::{Language, PianissimoModel};
+use sagascript_core::meeting::pipeline::language_detection::neutral_language_detection_model;
+use sagascript_core::meeting::pipeline::language_routing::detect_and_route_file_model;
+use sagascript_core::models::{FileModel, Language, PianissimoModel};
 use sagascript_core::recording::transcribe::{has_signal, track_samples, transcribable_roles};
 use sagascript_core::recording::{
     merge_by_source, read_recording, render_labelled, segments_from_words, Source, SourceSegment,
     TimedWord, Turn,
 };
-use sagascript_core::settings::Settings;
-use sagascript_core::transcription::diagnostics::without_prompt_echo;
+use sagascript_core::settings::{FileModelPreference, Settings};
+use sagascript_core::transcription::diagnostics::{without_prompt_echo, LanguageDetection};
+use sagascript_core::transcription::model as whisper_model_files;
 use sagascript_core::transcription::pianissimo_backend::PianissimoBackend;
 use sagascript_core::transcription::{
     ContextProfile, TranscribeOptions, TranscribeRequest, WhisperBackend,
@@ -107,6 +110,9 @@ struct TranscriptJson {
     recording_id: String,
     model: String,
     language: String,
+    /// Raw local language detection metadata when `--language auto` ran routing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detected_language: Option<LanguageDetection>,
     /// The roles that were transcribed, in the order `mic`, `system`.
     tracks: Vec<String>,
     /// Microphone segments dropped as echo of the system track.
@@ -131,42 +137,41 @@ pub(crate) fn run(
             "The recording has no microphone or system audio track".into(),
         ));
     }
+    let request = RunRequest {
+        profile: args.profile.as_deref(),
+        language: args.language.as_deref(),
+        prompt: args.prompt.as_deref(),
+        prompt_file: args.prompt_file.as_deref(),
+    };
     let prepared = prepare_with(
-        RunRequest {
-            profile: args.profile.as_deref(),
-            language: args.language.as_deref(),
-            prompt: args.prompt.as_deref(),
-            prompt_file: args.prompt_file.as_deref(),
-        },
+        request,
         args.model.as_deref(),
         args.prompt.is_some() || args.prompt_file.is_some(),
         stored,
         false,
     )?;
-    #[expect(
-        clippy::expect_used,
-        reason = "prepare without save_only always resolves the model"
-    )]
-    let model = prepared.model.expect("the transcription model is resolved");
     if args.diarize && !sagascript_core::diarization::model::all_models_downloaded() {
         return Err(DictationError::DiarizationError(
             "Diarization models not found. Run: sagascript download-model diarization".into(),
         ));
     }
-    let engine = Engine::open(
-        model,
-        prepared.language,
-        &prepared.glossary,
-        stored,
-        args.diarize,
-        out,
-    )?;
+    let profile_model_is_auto = request.select(stored).ok().is_some_and(|selection| {
+        selection.language_overridden()
+            || stored
+                .profile_models
+                .get(&selection.profile.id)
+                .is_none_or(|pref| *pref == FileModelPreference::Auto)
+    });
+    let should_auto_route = prepared.language == Language::Auto
+        && args.model.is_none()
+        && stored.file_transcription_model == FileModelPreference::Auto
+        && profile_model_is_auto
+        && neutral_language_detection_model(whisper_model_files::is_model_downloaded).is_some();
 
     let mut meeting_input = args
         .meeting_json
         .then(sagascript_core::recording::meeting::RecordingMeetingInput::default);
-    let mut mic: Vec<SourceSegment> = Vec::new();
-    let mut system: Vec<SourceSegment> = Vec::new();
+    let mut loaded_tracks = Vec::with_capacity(roles.len());
     for (role, source) in &roles {
         crate::cancel::check()?;
         errln!(out, "Reading the {role} track...");
@@ -174,7 +179,55 @@ pub(crate) fn run(
         if let Some(meeting_input) = &mut meeting_input {
             meeting_input.add_track(*source, &samples, &crate::cancel::check)?;
         }
-        let segments = if has_signal(&samples)? {
+        let signal = has_signal(&samples)?;
+        loaded_tracks.push((*role, *source, samples, signal));
+    }
+
+    let (model, effective_language, detected_language) = if should_auto_route {
+        let Some((_, _, first_samples, _)) = loaded_tracks.iter().find(|(_, _, _, signal)| *signal)
+        else {
+            return Err(DictationError::NoAudioCaptured);
+        };
+        let allow_pianissimo = args.prompt.is_none() && args.prompt_file.is_none();
+        let decision = detect_and_route_file_model(
+            out,
+            stored,
+            Language::Auto,
+            first_samples,
+            allow_pianissimo,
+        )?;
+        let model = match decision.model {
+            FileModel::Whisper(model) => RecordModel::Whisper(model),
+            FileModel::Pianissimo(model) => RecordModel::Pianissimo(model),
+        };
+        (
+            model,
+            decision.effective_language,
+            decision.detected_language,
+        )
+    } else {
+        #[expect(
+            clippy::expect_used,
+            reason = "prepare without save_only always resolves the model"
+        )]
+        let model = prepared.model.expect("the transcription model is resolved");
+        (model, prepared.language, None)
+    };
+
+    let engine = Engine::open(
+        model,
+        effective_language,
+        &prepared.glossary,
+        stored,
+        args.diarize,
+        out,
+    )?;
+
+    let mut mic: Vec<SourceSegment> = Vec::new();
+    let mut system: Vec<SourceSegment> = Vec::new();
+    for (role, source, samples, signal) in loaded_tracks {
+        crate::cancel::check()?;
+        let segments = if signal {
             engine.track_segments(&samples, role, args.diarize, out)?
         } else {
             errln!(out, "The {role} track is silent; skipped.");
@@ -201,7 +254,7 @@ pub(crate) fn run(
     if let Some(meeting_input) = meeting_input {
         let transcript = meeting_input.into_transcript(
             manifest.recording_id,
-            prepared.language.id(),
+            effective_language.id(),
             engine.model_id(),
             sagascript_core::recording::Merged {
                 turns,
@@ -227,7 +280,8 @@ pub(crate) fn run(
         out.json(&TranscriptJson {
             recording_id: manifest.recording_id.clone(),
             model: engine.model_id().to_string(),
-            language: prepared.language.id().to_string(),
+            language: effective_language.id().to_string(),
+            detected_language,
             tracks: roles.iter().map(|(role, _)| (*role).to_string()).collect(),
             echo_dropped: merged.echo_dropped,
             text,

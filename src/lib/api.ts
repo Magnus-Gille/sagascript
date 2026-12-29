@@ -324,7 +324,7 @@ export async function acceptancePreflight(expectRevision: string): Promise<Prefl
 
 export async function transcribeFile(
   filePath: string,
-  options?: { prompt?: string; diarize?: boolean; profileId?: string; runId?: string },
+  options?: { prompt?: string; diarize?: boolean; profileId?: string; runId?: string; language?: Language },
 ): Promise<string> {
   return invoke("transcribe_file", {
     filePath,
@@ -335,6 +335,7 @@ export async function transcribeFile(
     // File imports have explicit Copy/Save actions. A queued completion must
     // not paste into another file's review draft or another application.
     autoPaste: false,
+    ...(options?.language != null ? { language: options.language } : {}),
   });
 }
 

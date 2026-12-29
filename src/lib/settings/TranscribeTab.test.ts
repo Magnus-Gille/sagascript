@@ -76,6 +76,28 @@ describe("the profile", () => {
     expect(screen.getByRole("button", { name: /Language English/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Language Swedish/ })).toBeNull();
   });
+  test("choosing Auto (detect) overrides the profile language for file transcription without changing profiles", async () => {
+    const { ipc, win } = await renderPanel(
+      TranscribeTab,
+      backend({
+        get_settings: () => settingsValue({ hotkey_profiles: [swedishProfile, englishProfile] }),
+        transcribe_file: () => "Detected transcript",
+      }),
+    );
+    const user = userEvent.setup();
+    const langSelect = screen.getByRole("combobox", { name: "File language" });
+    expect(langSelect).toHaveValue("");
+
+    await user.selectOptions(langSelect, "auto");
+    expect(screen.getByRole("button", { name: /Language Auto-detect/ })).toBeInTheDocument();
+    expect(screen.getByText(/Detects the spoken language locally/)).toBeInTheDocument();
+
+    win.queue.addFiles(["/audio/mixed.wav"]);
+    await waitFor(() => expect(ipc.callsTo("transcribe_file")).toHaveLength(1));
+    expect(ipc.callsTo("transcribe_file")[0].language).toBe("auto");
+    expect(ipc.callsTo("transcribe_file")[0].profileId).toBe(swedishProfile.id);
+    expect(win.session.settings?.hotkey_profiles[0].language).toBe("sv");
+  });
 });
 
 describe("the file transcription model", () => {

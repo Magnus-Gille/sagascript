@@ -21,6 +21,7 @@ pub mod entry;
 pub mod inference;
 pub mod language_detection;
 pub mod language_regions;
+pub mod language_routing;
 pub mod narrate;
 pub mod outcome;
 pub mod plan;

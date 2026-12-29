@@ -241,10 +241,10 @@ export interface CommandMap {
   stop_recording_session: { args: NoArgs; result: RecordingFinished; error: BackendError };
   /** `commands::suggest_training_glossary(heard: String, corrected: String, profile_id: String) -> Result<Vec<GlossarySuggestion>, CommandError>` */
   suggest_training_glossary: { args: { heard: string; corrected: string; profileId: string }; result: GlossarySuggestion[]; error: BackendError };
-  /** `commands::transcribe_file(file_path: String, prompt: Option<String>, diarize: Option<bool>, profile_id: Option<String>, run_id: Option<String>, auto_paste: Option<bool>) -> Result<String, CommandError>` */
-  transcribe_file: { args: { filePath: string; prompt?: string | null; diarize?: boolean | null; profileId?: string | null; runId?: string | null; autoPaste?: boolean | null }; result: string; error: BackendError };
-  /** `commands::transcribe_recording(folder_name: String) -> Result<Option<String>, CommandError>` */
-  transcribe_recording: { args: { folderName: string }; result: string | null; error: BackendError };
+  /** `commands::transcribe_file(file_path: String, prompt: Option<String>, diarize: Option<bool>, profile_id: Option<String>, run_id: Option<String>, auto_paste: Option<bool>, language: Option<Language>) -> Result<String, CommandError>` */
+  transcribe_file: { args: { filePath: string; prompt?: string | null; diarize?: boolean | null; profileId?: string | null; runId?: string | null; autoPaste?: boolean | null; language?: Language | null }; result: string; error: BackendError };
+  /** `commands::transcribe_recording(folder_name: String, language: Option<Language>) -> Result<Option<String>, CommandError>` */
+  transcribe_recording: { args: { folderName: string; language?: Language | null }; result: string | null; error: BackendError };
   /** `commands::transcribe_recording_meeting(folder_name: String, run_id: String) -> Result<crate::meeting_review_commands::ReviewState, CommandError>` */
   transcribe_recording_meeting: { args: { folderName: string; runId: string }; result: MeetingReviewState; error: BackendError };
   /** `commands::transcribe_training_file(file_path: String, profile_id: String) -> Result<TrainingTranscript, CommandError>` */
@@ -611,8 +611,8 @@ export const COMMAND_ARGUMENTS: {
   stop_and_transcribe_training: { required: [], optional: [] },
   stop_recording_session: { required: [], optional: [] },
   suggest_training_glossary: { required: ["heard", "corrected", "profileId"], optional: [] },
-  transcribe_file: { required: ["filePath"], optional: ["prompt", "diarize", "profileId", "runId", "autoPaste"] },
-  transcribe_recording: { required: ["folderName"], optional: [] },
+  transcribe_file: { required: ["filePath"], optional: ["prompt", "diarize", "profileId", "runId", "autoPaste", "language"] },
+  transcribe_recording: { required: ["folderName"], optional: ["language"] },
   transcribe_recording_meeting: { required: ["folderName", "runId"], optional: [] },
   transcribe_training_file: { required: ["filePath", "profileId"], optional: [] },
   undo_meeting_review: { required: ["review", "expectedRevision"], optional: [] },

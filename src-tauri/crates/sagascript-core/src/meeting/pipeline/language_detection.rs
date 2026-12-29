@@ -56,7 +56,7 @@ pub trait DetectorLoader {
 
 /// The detectors of an installed copy: models that `download-model` put in the
 /// models directory, loaded as they are.
-struct InstalledDetectors;
+pub(super) struct InstalledDetectors;
 
 impl DetectorLoader for InstalledDetectors {
     fn load(

@@ -232,6 +232,7 @@
       path: filePath,
       prompt: prompt ?? undefined,
       profileId: profileId ?? undefined,
+      ...(job.language != null ? { language: job.language } : {}),
       runId: job.id,
     });
   }

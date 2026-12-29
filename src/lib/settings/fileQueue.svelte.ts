@@ -22,6 +22,7 @@ export class FileQueue {
   forceSpeakerCount = $state(false);
   speakerCount = $derived(parseSpeakerCountInput(this.speakerCountInput, this.forceSpeakerCount));
   profileId: string | null = $state(null);
+  languageOverride: Language | null = $state(null);
   jobs = $state<FileJob[]>([]);
   selectedId = $state<string | null>(null);
   busy = $state<Record<string, boolean>>({});
@@ -60,6 +61,7 @@ export class FileQueue {
         diarize: this.diarize,
         prompt: this.prompt.trim() || null,
         profileId: this.selectedProfile()?.id ?? null,
+        language: this.languageOverride,
         speakerHint,
       },
       () => crypto.randomUUID(),
@@ -193,8 +195,13 @@ export class FileQueue {
   }
 
   language(): Language {
-    return this.selectedProfile()?.language ?? "auto";
+    return this.languageOverride ?? this.selectedProfile()?.language ?? "auto";
   }
+
+  onLanguageOverrideChange = (e: Event) => {
+    const next = (e.target as HTMLSelectElement).value;
+    this.languageOverride = next === "auto" ? "auto" : null;
+  };
 
   // Settings can be reloaded after hotkey/profile changes. Never leave a
   // removed profile selected for file transcription.

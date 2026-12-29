@@ -49,7 +49,16 @@ pub(crate) fn file_transcription_context(
     profile_id: Option<&str>,
     prompt: Option<&str>,
 ) -> Result<FileTranscriptionContext, CommandError> {
-    let selection = file_transcription_selection(settings, profile_id)?;
+    file_transcription_context_with_language(settings, profile_id, prompt, None)
+}
+
+pub(crate) fn file_transcription_context_with_language(
+    settings: &Settings,
+    profile_id: Option<&str>,
+    prompt: Option<&str>,
+    language_override: Option<Language>,
+) -> Result<FileTranscriptionContext, CommandError> {
+    let selection = file_transcription_selection(settings, profile_id, language_override)?;
     // Meetings and diarization need Whisper: an Auto preference uses the
     // recommended Whisper model rather than Pianissimo.
     let model = match settings.effective_whisper_file_model_for(selection.language)? {
@@ -74,11 +83,21 @@ pub(crate) fn file_transcription_context(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn file_transcription_language(
     settings: &Settings,
     profile_id: Option<&str>,
 ) -> Result<Language, CommandError> {
-    file_transcription_selection(settings, profile_id).map(|selection| selection.language)
+    file_transcription_language_with_override(settings, profile_id, None)
+}
+
+pub(crate) fn file_transcription_language_with_override(
+    settings: &Settings,
+    profile_id: Option<&str>,
+    language_override: Option<Language>,
+) -> Result<Language, CommandError> {
+    file_transcription_selection(settings, profile_id, language_override)
+        .map(|selection| selection.language)
 }
 
 /// The profile a file run uses and its language. The resolver's settings error
@@ -86,12 +105,13 @@ pub(crate) fn file_transcription_language(
 fn file_transcription_selection(
     settings: &Settings,
     profile_id: Option<&str>,
+    language_override: Option<Language>,
 ) -> Result<RunSelection, CommandError> {
     RunSelection::resolve(
         settings,
         RunOverrides {
             profile: profile_id,
-            language: None,
+            language: language_override,
         },
     )
     .map_err(|error| match error {

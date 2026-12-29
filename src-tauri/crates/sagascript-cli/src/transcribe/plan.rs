@@ -9,9 +9,10 @@ use std::path::PathBuf;
 
 use sagascript_core::error::DictationError;
 use sagascript_core::glossary::Glossary;
+use sagascript_core::meeting::pipeline::language_detection::neutral_language_detection_model;
 use sagascript_core::models::{FileModel, Language, PianissimoModel, WhisperModel};
 use sagascript_core::run_context::RunContext;
-use sagascript_core::settings::Settings;
+use sagascript_core::settings::{FileModelPreference, Settings};
 
 #[cfg(feature = "diarization")]
 use super::args::speaker_hint_from_args;
@@ -46,6 +47,14 @@ pub(super) enum EnginePlan {
         model: WhisperModel,
         /// The single-word hint items `--correct-hints` may repair a miss to;
         /// empty without the flag.
+        correction_vocabulary: Vec<String>,
+    },
+    /// Defer model selection per file until local language detection runs on
+    /// decoded audio (SAGA-610). Used only when `--language auto`, no `--model`,
+    /// `file_transcription_model == Auto`, and a neutral multilingual Whisper
+    /// model is installed.
+    AutoRoute {
+        allow_pianissimo: bool,
         correction_vocabulary: Vec<String>,
     },
 }
@@ -114,6 +123,31 @@ pub(super) fn plan_run_with(
         || args.correct_hints
         || args.prompt.is_some()
         || args.prompt_file.is_some();
+
+    #[cfg(feature = "diarization")]
+    let has_diarize_cache = args.diarize && args.diarize_cache.is_some();
+    #[cfg(not(feature = "diarization"))]
+    let has_diarize_cache = false;
+
+    if language == Language::Auto
+        && args.model.is_none()
+        && stored.file_transcription_model == FileModelPreference::Auto
+        && !has_diarize_cache
+        && neutral_language_detection_model(|model| backend.is_downloaded(model)).is_some()
+    {
+        let correction_vocabulary = correction_vocabulary(args, &glossary)?;
+        return Ok(RunPlan {
+            stored,
+            language,
+            glossary,
+            files,
+            engine: EnginePlan::AutoRoute {
+                allow_pianissimo: !needs_whisper,
+                correction_vocabulary,
+            },
+        });
+    }
+
     let selected_model =
         resolve_file_model_for_run(args.model.as_deref(), language, &stored, needs_whisper)?;
 

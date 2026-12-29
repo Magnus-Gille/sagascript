@@ -2069,6 +2069,89 @@ mod assembling_the_plain_result {
     }
 }
 
+// ---- auto language-to-model routing planning (SAGA-610) ----------------------
+
+#[test]
+fn auto_language_plans_per_file_routing_when_a_neutral_model_is_installed() {
+    let backend = ScriptedBackend::new(Vec::new());
+    let plan = plan_for(&["--language", "auto"], &backend).expect("auto routes when ready");
+    assert!(matches!(
+        plan.engine,
+        EnginePlan::AutoRoute {
+            allow_pianissimo: true,
+            ..
+        }
+    ));
+
+    // Whisper-only flags forbid Pianissimo during auto-routing.
+    let whisper_only =
+        plan_for(&["--language", "auto", "--beam", "2"], &backend).expect("whisper-only routes");
+    assert!(matches!(
+        whisper_only.engine,
+        EnginePlan::AutoRoute {
+            allow_pianissimo: false,
+            ..
+        }
+    ));
+
+    // Explicit --model bypasses auto-routing completely.
+    let explicit_model = plan_for(&["--language", "auto", "--model", "base"], &backend)
+        .expect("explicit model bypasses auto-route");
+    assert!(matches!(
+        explicit_model.engine,
+        EnginePlan::Whisper {
+            model: WhisperModel::Base,
+            ..
+        }
+    ));
+
+    // Explicit --language bypasses auto-routing completely.
+    let explicit_lang = plan_for(
+        &["--language", "sv", "--model", "kb-whisper-base"],
+        &backend,
+    )
+    .expect("explicit language bypasses auto-route");
+    assert!(matches!(
+        explicit_lang.engine,
+        EnginePlan::Whisper {
+            model: WhisperModel::KbWhisperBase,
+            ..
+        }
+    ));
+
+    // Explicit saved file_transcription_model bypasses auto-routing completely.
+    let settings = Settings {
+        file_transcription_model: sagascript_core::settings::FileModelPreference::Whisper(
+            WhisperModel::Small,
+        ),
+        ..Settings::default()
+    };
+    let explicit_pref = plan_run_with(&args_for(&["--language", "auto"]), settings, &backend)
+        .expect("explicit file preference bypasses auto-route");
+    assert!(matches!(
+        explicit_pref.engine,
+        EnginePlan::Whisper {
+            model: WhisperModel::Small,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn auto_language_without_a_neutral_model_keeps_the_not_downloaded_preflight_error() {
+    let mut backend = ScriptedBackend::new(Vec::new());
+    backend.installed = false;
+
+    let error = plan_for(&["--language", "auto"], &backend)
+        .err()
+        .expect("missing neutral model fails preflight");
+    assert_eq!(
+        error.to_string(),
+        "Transcription failed: Model 'Whisper Base' is not downloaded. \
+         Run: sagascript download-model base"
+    );
+}
+
 // ---- the diarized path --------------------------------------------------------
 
 #[cfg(feature = "diarization")]
