@@ -136,12 +136,18 @@
         <input
           type="text"
           inputmode="numeric"
-          placeholder="Auto (e.g. 2 or 2-4)"
+          placeholder="Auto (2, 2-4, 2+, -4)"
           bind:value={queue.speakerCountInput}
           disabled={queue.transcribing}
           aria-invalid={queue.speakerCount.error ? "true" : undefined}
         />
       </label>
+      {#if queue.speakerCount.hint?.exact != null}
+        <label class="diarize-option">
+          <input type="checkbox" bind:checked={queue.forceSpeakerCount} disabled={queue.transcribing} />
+          Force exact count (may merge distinct voices)
+        </label>
+      {/if}
       {#if queue.speakerCount.error}
         <div class="transcribe-error" role="alert">{queue.speakerCount.error}</div>
       {/if}

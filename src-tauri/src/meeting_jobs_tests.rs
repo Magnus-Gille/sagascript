@@ -974,6 +974,31 @@ mod running_jobs {
         );
     }
 
+    #[test]
+    fn valid_speaker_hint_is_forwarded_to_job_start() {
+        let app = App::new();
+        let expected = sagascript_core::diarization::speaker_hint::SpeakerCountHint::exact(3);
+        let seen = Arc::new(Mutex::new(None));
+        let seen_clone = seen.clone();
+        let (_id, supervisor) = start_job(
+            app.app.handle(),
+            &app.jobs,
+            &app.app.state::<SharedController>(),
+            "recording.wav".into(),
+            None,
+            None,
+            Some(expected),
+            None,
+            move |start| {
+                *seen_clone.lock().expect("seen lock") = start.speaker_hint;
+                Box::new(Scripted(Box::new(|_| Err("done".into()))))
+            },
+        )
+        .expect("valid speaker hint is accepted");
+        let _ = app.finished(supervisor);
+        assert_eq!(*seen.lock().expect("seen lock"), Some(expected));
+    }
+
     fn reprocessing_request() -> ReprocessingRequest {
         let sha = "a".repeat(64);
         let plan = ReprocessingPlan::new(

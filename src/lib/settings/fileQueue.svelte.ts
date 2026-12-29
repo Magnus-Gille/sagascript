@@ -19,7 +19,8 @@ export class FileQueue {
   prompt = $state("");
   diarize = $state(false);
   speakerCountInput = $state("");
-  speakerCount = $derived(parseSpeakerCountInput(this.speakerCountInput));
+  forceSpeakerCount = $state(false);
+  speakerCount = $derived(parseSpeakerCountInput(this.speakerCountInput, this.forceSpeakerCount));
   profileId: string | null = $state(null);
   jobs = $state<FileJob[]>([]);
   selectedId = $state<string | null>(null);
@@ -51,8 +52,8 @@ export class FileQueue {
 
   addFiles(paths: string[], openReview = false): void {
     if (this.#win.recovery.preparing) return;
-    if (this.diarize && this.speakerCount.error) return;
-    const speakerHint = this.diarize ? this.speakerCount.hint : null;
+    if (!openReview && this.diarize && this.speakerCount.error) return;
+    const speakerHint = !openReview && this.diarize ? this.speakerCount.hint : null;
     const jobs = createFileJobs(
       paths,
       {

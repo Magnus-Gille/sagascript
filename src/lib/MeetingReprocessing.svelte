@@ -50,7 +50,8 @@
   let mode = $state<ReprocessingMode>("recluster");
   let threshold = $state(0.34);
   let speakerCountInput = $state("");
-  let parsedSpeakerHint = $derived(parseSpeakerCountInput(speakerCountInput));
+  let forceSpeakerCount = $state(false);
+  let parsedSpeakerHint = $derived(parseSpeakerCountInput(speakerCountInput, forceSpeakerCount));
   let saveCache = $state(false);
   let pendingAction = $state<string | null>(null);
   let error = $state("");
@@ -261,13 +262,22 @@
         <input
           type="text"
           inputmode="numeric"
-          placeholder="Auto (e.g. 2 or 2-4)"
+          placeholder="Auto (2, 2-4, 2+, -4)"
           bind:value={speakerCountInput}
           disabled={isBusy()}
           aria-invalid={parsedSpeakerHint.error ? "true" : undefined}
         />
         <small>{parsedSpeakerHint.error ?? "Leave blank for automatic speaker count."}</small>
       </label>
+      {#if parsedSpeakerHint.hint?.exact != null}
+        <label class="cache-option">
+          <input type="checkbox" bind:checked={forceSpeakerCount} disabled={isBusy()} />
+          <span>
+            <strong>Force exact speaker count</strong>
+            <small>Reach this count even if it merges clearly different voices.</small>
+          </span>
+        </label>
+      {/if}
       {#if mode === "full"}
         <label class="cache-option">
           <input type="checkbox" bind:checked={saveCache} disabled={isBusy()} />
