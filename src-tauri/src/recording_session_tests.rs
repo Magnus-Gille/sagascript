@@ -796,6 +796,96 @@ fn deleting_moves_the_folder_to_the_trash_and_nothing_else() {
     assert!(root.path().join("one").is_dir());
 }
 
+fn logged_json_lines(work: impl FnOnce()) -> String {
+    use std::io::Write;
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<Mutex<Vec<u8>>>);
+    impl Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("log buffer").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let buffer = Buffer::default();
+    let writer = buffer.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    tracing::subscriber::with_default(subscriber, work);
+    let logged = buffer.0.lock().expect("log buffer").clone();
+    String::from_utf8_lossy(&logged).into_owned()
+}
+
+struct FailingTrash(&'static str);
+
+impl RecordingTrash for FailingTrash {
+    fn move_to_trash(&self, _folder: &Path) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable(self.0.into()))
+    }
+}
+
+#[test]
+fn deleting_logs_structured_outcome_without_paths_or_titles() {
+    let root = TempDir::new();
+    let secret_name = "2026-12-29 Secret Board Meeting";
+    make_recording(root.path(), secret_name);
+    let root_text = root.path().to_string_lossy().into_owned();
+
+    let ok_log = logged_json_lines(|| {
+        delete_recording_in(root.path(), secret_name, None, &FakeTrash::default()).expect("moved");
+    });
+    assert!(
+        !ok_log.contains(&root_text) && !ok_log.contains(secret_name),
+        "privacy leak in ok log: {ok_log}"
+    );
+    let ok_event: serde_json::Value =
+        serde_json::from_str(ok_log.trim()).expect("valid json log event");
+    assert_eq!(ok_event["level"], "INFO");
+    assert_eq!(ok_event["fields"]["outcome"], "ok");
+    assert!(ok_event["fields"].get("error_code").is_none());
+
+    let err_log = logged_json_lines(|| {
+        let error = delete_recording_in(
+            root.path(),
+            secret_name,
+            None,
+            &FailingTrash("Recycle Bin is off"),
+        )
+        .expect_err("refused");
+        assert_eq!(error.code(), "unavailable");
+    });
+    assert!(
+        !err_log.contains(&root_text) && !err_log.contains(secret_name),
+        "privacy leak in err log: {err_log}"
+    );
+    let err_event: serde_json::Value =
+        serde_json::from_str(err_log.trim()).expect("valid json log event");
+    assert_eq!(err_event["level"], "WARN");
+    assert_eq!(err_event["fields"]["outcome"], "error");
+    assert_eq!(err_event["fields"]["error_code"], "unavailable");
+
+    let missing_name = "2026-12-29 Missing Private Call";
+    let missing_log = logged_json_lines(|| {
+        let error = delete_recording_in(root.path(), missing_name, None, &FakeTrash::default())
+            .expect_err("missing");
+        assert_eq!(error.code(), "not_found");
+    });
+    assert!(
+        !missing_log.contains(&root_text) && !missing_log.contains(missing_name),
+        "privacy leak in missing log: {missing_log}"
+    );
+    let missing_event: serde_json::Value =
+        serde_json::from_str(missing_log.trim()).expect("valid json log event");
+    assert_eq!(missing_event["level"], "WARN");
+    assert_eq!(missing_event["fields"]["outcome"], "error");
+    assert_eq!(missing_event["fields"]["error_code"], "not_found");
+}
+
 #[test]
 fn deleting_refuses_what_is_not_a_recording_of_this_folder() {
     let root = TempDir::new();

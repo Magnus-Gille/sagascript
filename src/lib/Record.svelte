@@ -69,8 +69,9 @@
     /** See RECORDING_PLAYBACK_FALLBACK; a prop so a test can exercise both. */
     playbackFallback?: boolean;
     updatePreparing?: boolean;
+    visible?: boolean;
   }
-  let { playbackFallback = RECORDING_PLAYBACK_FALLBACK, updatePreparing = false }: Props = $props();
+  let { playbackFallback = RECORDING_PLAYBACK_FALLBACK, updatePreparing = false, visible = true }: Props = $props();
 
   const QUALITIES: { id: RecordingQuality; label: string }[] = [
     { id: "lossless", label: "Lossless" },
@@ -149,13 +150,53 @@
     actionError = toRecorderError(error);
   }
 
-  async function refreshRecordings() {
-    try {
-      recordings = await listRecordings();
-    } catch (error) {
-      fail(error);
-    }
+  let disposed = false;
+  let refreshInFlight: Promise<void> | null = null;
+  let refreshQueued = false;
+  let listVersion = 0;
+
+  function canRefreshForFocus(): boolean {
+    if (disposed || !visible || isSessionActive(recorder.phase)) return false;
+    return !Object.values(busy).includes("trash");
   }
+
+  function refreshRecordings(): Promise<void> {
+    if (disposed) return Promise.resolve();
+    if (refreshInFlight) {
+      refreshQueued = true;
+      return refreshInFlight;
+    }
+    const run = async () => {
+      try {
+        do {
+          refreshQueued = false;
+          const version = ++listVersion;
+          try {
+            const listed = await listRecordings();
+            if (!disposed && version === listVersion) recordings = listed;
+          } catch (error) {
+            if (!disposed && version === listVersion) fail(error);
+          }
+        } while (refreshQueued && !disposed);
+      } finally {
+        refreshInFlight = null;
+      }
+    };
+    refreshInFlight = run();
+    return refreshInFlight;
+  }
+
+  function refreshRecordingsOnFocus(): void {
+    if (!canRefreshForFocus() || refreshInFlight) return;
+    void refreshRecordings();
+  }
+
+  let wasVisible: boolean | undefined;
+  $effect(() => {
+    const nowVisible = visible;
+    if (nowVisible && wasVisible === false) refreshRecordingsOnFocus();
+    wasVisible = nowVisible;
+  });
 
   async function refreshFolder() {
     try {
@@ -179,7 +220,7 @@
   });
 
   onMount(() => {
-    let disposed = false;
+    disposed = false;
     const initial = async () => {
       await Promise.all([recoveredEvents.ready, sessionEvents.ready]).catch(() => undefined);
       if (disposed) return;
@@ -227,16 +268,20 @@
     };
     void initial();
     // The window is only hidden when closed, and a recording can change under it
-    // (restored from the Recycle Bin, removed in Explorer): list again on focus.
-    const onFocus = () => {
-      if (!isSessionActive(recorder.phase)) void refreshRecordings();
+    // (restored from the Recycle Bin, removed in Explorer): list again on focus
+    // or when the document becomes visible again.
+    const onFocus = () => refreshRecordingsOnFocus();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refreshRecordingsOnFocus();
     };
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       disposed = true;
       reviewProgress?.dispose();
       reviewProgress = undefined;
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   });
 
@@ -433,6 +478,7 @@
   const trashIt = (recording: RecordingSummary) =>
     run(recording, "trash", async () => {
       await deleteRecording(recording.folder_name);
+      listVersion++;
       recordings = recordings.filter((other) => other.folder_name !== recording.folder_name);
       if (playing === recording.folder_name) playing = null;
       if (finished?.summary.folder_name === recording.folder_name) dispatch({ type: "dismiss" });

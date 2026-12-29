@@ -334,6 +334,102 @@ describe("the list", () => {
 
     await waitFor(() => expect(backend.callsTo("list_recordings").length).toBe(before + 1));
   });
+
+  test("is read again when the document becomes visible again", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    try {
+      const backend = recorderBackend();
+      await renderRecord(backend);
+      const before = backend.callsTo("list_recordings").length;
+
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(backend.callsTo("list_recordings").length).toBe(before);
+
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await waitFor(() => expect(backend.callsTo("list_recordings").length).toBe(before + 1));
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  test("does not overlap refreshes when focus and visibilitychange fire back to back", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      let releaseRefresh: (() => void) | undefined;
+      let calls = 0;
+      const backend = recorderBackend({
+        list_recordings: () => {
+          calls += 1;
+          if (calls === 1) return [];
+          return new Promise((resolve) => {
+            releaseRefresh = () => resolve([summary({ folder_name: "restored", title: "Restored" })]);
+          });
+        },
+      });
+      await renderRecord(backend);
+      const before = backend.callsTo("list_recordings").length;
+
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+
+      await waitFor(() => expect(backend.callsTo("list_recordings").length).toBe(before + 1));
+      releaseRefresh?.();
+      expect(await screen.findByText("Restored")).toBeInTheDocument();
+      // Only one refresh ran; no queued follow-up call fired afterwards.
+      expect(backend.callsTo("list_recordings").length).toBe(before + 1);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  test("does not refresh on focus while recording or after unmounting", async () => {
+    const backend = recorderBackend();
+    const view = render(Record);
+    await waitFor(() => expect(backend.listenerCount("recording-session-changed")).toBe(1));
+    await waitFor(() => expect(backend.callsTo("list_recordings").length).toBeGreaterThan(0));
+    const user = userEvent.setup();
+    await startedRecording(backend, user);
+    const whileRecording = backend.callsTo("list_recordings").length;
+
+    window.dispatchEvent(new Event("focus"));
+    expect(backend.callsTo("list_recordings").length).toBe(whileRecording);
+
+    view.unmount();
+    window.dispatchEvent(new Event("focus"));
+    expect(backend.callsTo("list_recordings").length).toBe(whileRecording);
+  });
+
+  test("a stale focus refresh does not restore a recording that was just moved to Trash", async () => {
+    const talk = summary({ folder_name: "2026-11-05 15.30 Talk", title: "Talk", recording_id: "talk-1" });
+    let finishStaleRefresh: (() => void) | undefined;
+    let calls = 0;
+    const backend = recorderBackend({
+      list_recordings: () => {
+        calls += 1;
+        if (calls === 1) return [talk];
+        return new Promise((resolve) => {
+          finishStaleRefresh = () => resolve([talk]);
+        });
+      },
+    });
+    const user = await renderRecord(backend);
+    expect(await screen.findByText("Talk")).toBeInTheDocument();
+
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(finishStaleRefresh).toBeDefined());
+
+    await user.click(screen.getByRole("button", { name: /Move to Trash: Talk/ }));
+    expect(await screen.findByText("No recordings yet.")).toBeInTheDocument();
+
+    finishStaleRefresh?.();
+    // Flush microtasks/renders and confirm the deleted recording stays gone.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.getByText("No recordings yet.")).toBeInTheDocument();
+  });
 });
 
 describe("failures", () => {
