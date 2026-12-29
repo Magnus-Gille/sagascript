@@ -138,12 +138,61 @@ fn not_recording_result(allow_empty: bool) -> Result<TrainingTranscript, Command
     }
 }
 
-async fn stop_and_transcribe_impl(
-    controller: State<'_, SharedController>,
-    whisper: State<'_, SharedWhisper>,
+struct PreparedStop {
+    audio: Vec<f32>,
+    language: sagascript_core::models::Language,
+    effective_model: sagascript_core::models::WhisperModel,
+    opts: TranscribeOptions,
+    glossary: Glossary,
+    use_pianissimo: bool,
+    voice_sample_cap: Option<u64>,
+    pianissimo_boost: Option<sagascript_core::transcription::engine_host::BoostSpec>,
+}
+
+fn prepare_stop_transcription(
+    ctrl: &mut crate::app_controller::AppController,
     allow_empty_not_recording: bool,
-) -> Result<TrainingTranscript, CommandError> {
-    let (
+) -> Result<Option<PreparedStop>, CommandError> {
+    // A late/duplicate normal stop racing the hotkey path remains an
+    // Ok-empty no-op so it cannot clobber an in-flight transcription.
+    // Teach owns its recording lifecycle, so a missing recording there is
+    // an actionable UI error instead of a silently accepted empty result.
+    let audio = match ctrl.stop_recording_guarded() {
+        StopRecordingOutcome::NotRecording => return Ok(None),
+        // Capture/resample failure (finding 4): the controller already
+        // recorded the error and returned to Idle; surface the real error.
+        StopRecordingOutcome::Failed(error) => return Err(error.into()),
+        StopRecordingOutcome::Stopped(audio) => audio,
+    };
+    let language = ctrl.language();
+    let profile_id = ctrl
+        .active_hotkey_profile()
+        .map(|profile| profile.id.clone())
+        .unwrap_or_else(|| ctrl.settings().default_profile().id);
+    let (effective_model, use_pianissimo) =
+        match ctrl.settings().live_model_for_profile(&profile_id) {
+            Ok(choice) => choice,
+            Err(error) => {
+                // The controller hands back the text it was given.
+                let _ = ctrl.finish_transcription(Err(error.to_string()));
+                return Err(error.into());
+            }
+        };
+    let mut opts = build_transcribe_options_for_profile(ctrl.settings(), Some(&profile_id));
+    // Dictionary training is the user reading their own terms aloud; only
+    // ordinary dictation (`allow_empty_not_recording`) guards the prompt.
+    opts.guard_prompt_echo = allow_empty_not_recording;
+    let glossary = Glossary::parse(&ctrl.settings().effective_glossary_source(Some(&profile_id)));
+    // Teach (`!allow_empty_not_recording`) reads terms aloud; only ordinary
+    // dictation is kept as a voice sample (SAGA-616).
+    let voice_sample_cap = allow_empty_not_recording
+        .then(|| sagascript_core::voice_samples::cap_for(ctrl.settings()))
+        .flatten();
+    let pianissimo_boost = sagascript_core::transcription::engine_host::BoostSpec::from_glossary(
+        use_pianissimo && allow_empty_not_recording && ctrl.settings().pianissimo_glossary_boost,
+        &glossary,
+    );
+    Ok(Some(PreparedStop {
         audio,
         language,
         effective_model,
@@ -152,63 +201,26 @@ async fn stop_and_transcribe_impl(
         use_pianissimo,
         voice_sample_cap,
         pianissimo_boost,
-    ) = {
-        let mut ctrl = lock_controller(&controller);
-        // A late/duplicate normal stop racing the hotkey path remains an
-        // Ok-empty no-op so it cannot clobber an in-flight transcription.
-        // Teach owns its recording lifecycle, so a missing recording there is
-        // an actionable UI error instead of a silently accepted empty result.
-        let audio = match ctrl.stop_recording_guarded() {
-            StopRecordingOutcome::NotRecording => {
-                return not_recording_result(allow_empty_not_recording)
-            }
-            // Capture/resample failure (finding 4): the controller already
-            // recorded the error and returned to Idle; surface the real error.
-            StopRecordingOutcome::Failed(error) => return Err(error.into()),
-            StopRecordingOutcome::Stopped(audio) => audio,
-        };
-        let language = ctrl.language();
-        let profile_id = ctrl
-            .active_hotkey_profile()
-            .map(|profile| profile.id.clone())
-            .unwrap_or_else(|| ctrl.settings().default_profile().id);
-        let (effective_model, use_pianissimo) =
-            match ctrl.settings().live_model_for_profile(&profile_id) {
-                Ok(choice) => choice,
-                Err(error) => {
-                    // The controller hands back the text it was given.
-                    let _ = ctrl.finish_transcription(Err(error.to_string()));
-                    return Err(error.into());
-                }
-            };
-        let mut opts = build_transcribe_options_for_profile(ctrl.settings(), Some(&profile_id));
-        // Dictionary training is the user reading their own terms aloud; only
-        // ordinary dictation (`allow_empty_not_recording`) guards the prompt.
-        opts.guard_prompt_echo = allow_empty_not_recording;
-        let glossary =
-            Glossary::parse(&ctrl.settings().effective_glossary_source(Some(&profile_id)));
-        // Teach (`!allow_empty_not_recording`) reads terms aloud; only ordinary
-        // dictation is kept as a voice sample (SAGA-616).
-        let voice_sample_cap = allow_empty_not_recording
-            .then(|| sagascript_core::voice_samples::cap_for(ctrl.settings()))
-            .flatten();
-        let pianissimo_boost =
-            sagascript_core::transcription::engine_host::BoostSpec::from_glossary(
-                use_pianissimo
-                    && allow_empty_not_recording
-                    && ctrl.settings().pianissimo_glossary_boost,
-                &glossary,
-            );
-        (
-            audio,
-            language,
-            effective_model,
-            opts,
-            glossary,
-            use_pianissimo,
-            voice_sample_cap,
-            pianissimo_boost,
-        )
+    }))
+}
+
+async fn stop_and_transcribe_impl(
+    controller: State<'_, SharedController>,
+    whisper: State<'_, SharedWhisper>,
+    allow_empty_not_recording: bool,
+) -> Result<TrainingTranscript, CommandError> {
+    let Some(PreparedStop {
+        audio,
+        language,
+        effective_model,
+        opts,
+        glossary,
+        use_pianissimo,
+        voice_sample_cap,
+        pianissimo_boost,
+    }) = prepare_stop_transcription(&mut lock_controller(&controller), allow_empty_not_recording)?
+    else {
+        return not_recording_result(allow_empty_not_recording);
     };
     let voice_sample_audio = voice_sample_cap.map(|_| audio.clone());
 

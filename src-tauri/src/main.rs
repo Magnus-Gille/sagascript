@@ -127,6 +127,18 @@ fn main() -> std::process::ExitCode {
 
 /// Build the Tauri application: plugins, the setup hook, window events and the
 /// command table. Running it is `main`'s job.
+fn global_shortcut_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri_plugin_global_shortcut::Builder::new()
+        .with_handler(move |app, shortcut, event| {
+            let state = match event.state {
+                ShortcutState::Pressed => hotkey::BareHotkeyState::Pressed,
+                ShortcutState::Released => hotkey::BareHotkeyState::Released,
+            };
+            handle_hotkey_event(app, &shortcut.to_string(), state);
+        })
+        .build()
+}
+
 fn build_app(gui_launch_mode: GuiLaunchMode) -> tauri::App {
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
@@ -134,17 +146,7 @@ fn build_app(gui_launch_mode: GuiLaunchMode) -> tauri::App {
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             handle_second_instance(app, args);
         }))
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(move |app, shortcut, event| {
-                    let state = match event.state {
-                        ShortcutState::Pressed => hotkey::BareHotkeyState::Pressed,
-                        ShortcutState::Released => hotkey::BareHotkeyState::Released,
-                    };
-                    handle_hotkey_event(app, &shortcut.to_string(), state);
-                })
-                .build(),
-        )
+        .plugin(global_shortcut_plugin())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![sagascript_cli::open::GUI_BACKGROUND_ARG]),
