@@ -371,7 +371,69 @@ fn separates_legacy_whisper_and_pianissimo_engine_groups() {
     assert_eq!(piani_group["pianissimo"]["sessionsWithBreakdown"], 1);
     assert_eq!(piani_group["pianissimo"]["encodeMsMax"]["p50Ms"], 200.0);
     assert_eq!(piani_group["pianissimo"]["encodeOutliers"]["count"], 0);
+    assert!(piani_group["pianissimo"]["encodeOutliers"]["medianEncodeMsMax"].is_null());
     assert!(piani_group["pianissimo"]["encodeOutliers"]["thresholdMs"].is_null());
+}
+
+#[test]
+fn encode_outlier_boundaries_baseline_size_and_null_pianissimo() {
+    // 2 samples: no baseline median or threshold yet.
+    let mut two = Vec::new();
+    for (session, enc) in [("t1", 200), ("t2", 14_000)] {
+        two.push(capture("app", session, 2_000));
+        two.push(pianissimo_phase("app", session, enc, 40, 5, 0, 0));
+    }
+    let two_report = summarize_rows(&two).expect("two-sample pianissimo report");
+    let two_outliers = &two_report["groups"][0]["pianissimo"]["encodeOutliers"];
+    assert_eq!(two_outliers["baselineSamples"], 2);
+    assert!(two_outliers["medianEncodeMsMax"].is_null());
+    assert!(two_outliers["thresholdMs"].is_null());
+    assert_eq!(two_outliers["count"], 0);
+
+    // 3 samples: baseline active, threshold = max(200 * 5, 1000) = 1000; exact 1000 is flagged.
+    let mut three = Vec::new();
+    for (session, enc) in [("th1", 200), ("th2", 200), ("th3", 1_000)] {
+        three.push(capture("app", session, 2_000));
+        three.push(pianissimo_phase("app", session, enc, 40, 5, 0, 0));
+    }
+    let three_report = summarize_rows(&three).expect("three-sample boundary report");
+    let three_outliers = &three_report["groups"][0]["pianissimo"]["encodeOutliers"];
+    assert_eq!(three_outliers["baselineSamples"], 3);
+    assert_eq!(three_outliers["medianEncodeMsMax"], 200.0);
+    assert_eq!(three_outliers["thresholdMs"], 1_000.0);
+    assert_eq!(three_outliers["count"], 1);
+    assert_eq!(three_outliers["sessions"][0]["encodeMsMax"], 1_000.0);
+
+    // Exact 5x median boundary above the 1000 ms floor: 1499 is not flagged, 1500 is.
+    let mut five_x = Vec::new();
+    for (session, enc) in [
+        ("f1", 300),
+        ("f2", 300),
+        ("f3", 300),
+        ("f4", 1_499),
+        ("f5", 1_500),
+    ] {
+        five_x.push(capture("app", session, 2_000));
+        five_x.push(pianissimo_phase("app", session, enc, 40, 5, 0, 0));
+    }
+    let five_x_report = summarize_rows(&five_x).expect("5x boundary report");
+    let five_x_outliers = &five_x_report["groups"][0]["pianissimo"]["encodeOutliers"];
+    assert_eq!(five_x_outliers["medianEncodeMsMax"], 300.0);
+    assert_eq!(five_x_outliers["thresholdMs"], 1_500.0);
+    assert_eq!(five_x_outliers["count"], 1);
+    assert_eq!(five_x_outliers["sessions"][0]["encodeMsMax"], 1_500.0);
+
+    // `"pianissimo": null` is tolerated and counted as missing breakdown.
+    let mut null_breakdown = pianissimo_phase("app", "np1", 200, 40, 5, 0, 0);
+    null_breakdown["data"]["pianissimo"] = Value::Null;
+    let null_report =
+        summarize_rows(&[capture("app", "np1", 2_000), null_breakdown]).expect("null pianissimo");
+    let p = &null_report["groups"][0]["pianissimo"];
+    assert_eq!(p["sessionsWithBreakdown"], 0);
+    assert_eq!(p["encodeMsMax"]["missingCount"], 1);
+    assert_eq!(p["encodeMsMax"]["nullCount"], 0);
+    assert!(p["encodeOutliers"]["medianEncodeMsMax"].is_null());
+    assert!(p["encodeOutliers"]["thresholdMs"].is_null());
 }
 
 #[test]

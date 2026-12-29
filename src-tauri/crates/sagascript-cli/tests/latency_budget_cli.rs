@@ -569,9 +569,9 @@ fn human_and_json_modes_render_pianissimo_breakdown_and_outliers() {
     ] {
         pianissimo_events(&mut entries, session, encode_ms, loads, spawns);
     }
-    let fixture = fixture(entries);
+    let piani_fixture = fixture(entries);
 
-    let default_out = run_report(&fixture.input, &[]);
+    let default_out = run_report(&piani_fixture.input, &[]);
     assert!(
         default_out.status.success(),
         "stderr={:?}",
@@ -579,7 +579,7 @@ fn human_and_json_modes_render_pianissimo_breakdown_and_outliers() {
     );
     let default_json = parse_report(&default_out);
 
-    let explicit_json_out = run_report(&fixture.input, &["--json"]);
+    let explicit_json_out = run_report(&piani_fixture.input, &["--json"]);
     assert!(
         explicit_json_out.status.success(),
         "stderr={:?}",
@@ -592,7 +592,7 @@ fn human_and_json_modes_render_pianissimo_breakdown_and_outliers() {
         1
     );
 
-    let human_out = run_report(&fixture.input, &["--human"]);
+    let human_out = run_report(&piani_fixture.input, &["--human"]);
     assert!(human_out.status.success(), "stderr={:?}", human_out.stderr);
     let text = String::from_utf8(human_out.stdout).expect("UTF-8 human report");
     for expected in [
@@ -613,7 +613,7 @@ fn human_and_json_modes_render_pianissimo_breakdown_and_outliers() {
     }
 
     let failing_human = run_report(
-        &fixture.input,
+        &piani_fixture.input,
         &[
             "--human",
             "--budget-length",
@@ -628,6 +628,86 @@ fn human_and_json_modes_render_pianissimo_breakdown_and_outliers() {
     let failing_text = String::from_utf8(failing_human.stdout).expect("UTF-8 failing report");
     assert!(failing_text.contains("FAIL"), "output:\n{failing_text}");
 
-    let conflict = run_report(&fixture.input, &["--human", "--json"]);
+    let conflict = run_report(&piani_fixture.input, &["--human", "--json"]);
     assert_eq!(conflict.status.code(), Some(2));
+
+    // Missing engine renders as `engine=none` (not `engine=legacy`).
+    let mut missing_engine = Vec::new();
+    sample_events(&mut missing_engine, 0, 1_000, 100, true, "succeeded");
+    let missing_engine_fixture = fixture(missing_engine);
+    let missing_human = run_report(&missing_engine_fixture.input, &["--human"]);
+    assert!(missing_human.status.success());
+    let missing_text = String::from_utf8(missing_human.stdout).expect("UTF-8 human report");
+    assert!(
+        missing_text.contains("engine=none"),
+        "expected engine=none in:\n{missing_text}"
+    );
+    assert!(
+        !missing_text.contains("engine=legacy"),
+        "unexpected engine=legacy in:\n{missing_text}"
+    );
+}
+
+#[test]
+fn mixed_engine_groups_are_evaluated_independently_against_min_samples() {
+    // 10 null + 10 whisper + 10 pianissimo = 30 total warm short samples,
+    // which must fail `--min-samples 20` because engines are never pooled.
+    let mut entries = Vec::new();
+    for index in 0..10 {
+        sample_events(&mut entries, index, 1_000, 100, true, "succeeded");
+    }
+    for index in 10..20 {
+        sample_events(&mut entries, index, 1_000, 100, true, "succeeded");
+        entries.last_mut().expect("whisper phase")["data"]["engine"] = json!("whisper");
+    }
+    for index in 20..30 {
+        sample_events(&mut entries, index, 1_000, 100, true, "succeeded");
+        entries.last_mut().expect("pianissimo phase")["data"]["engine"] = json!("pianissimo");
+    }
+    let mixed = fixture(entries);
+    let output = run_report(
+        &mixed.input,
+        &[
+            "--budget-length",
+            "short",
+            "--max-warm-p95-ms",
+            "200",
+            "--min-samples",
+            "20",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3));
+    assert_budget(&output, false);
+
+    // 20 per engine passes when every engine group independently meets the threshold.
+    let mut passing = Vec::new();
+    for index in 0..20 {
+        sample_events(&mut passing, index, 1_000, 100, true, "succeeded");
+    }
+    for index in 20..40 {
+        sample_events(&mut passing, index, 1_000, 100, true, "succeeded");
+        passing.last_mut().expect("whisper phase")["data"]["engine"] = json!("whisper");
+    }
+    for index in 40..60 {
+        sample_events(&mut passing, index, 1_000, 100, true, "succeeded");
+        passing.last_mut().expect("pianissimo phase")["data"]["engine"] = json!("pianissimo");
+    }
+    let passing_fixture = fixture(passing);
+    let passing_out = run_report(
+        &passing_fixture.input,
+        &[
+            "--budget-length",
+            "short",
+            "--max-warm-p95-ms",
+            "200",
+            "--min-samples",
+            "20",
+        ],
+    );
+    assert!(
+        passing_out.status.success(),
+        "stderr={:?}",
+        passing_out.stderr
+    );
+    assert_budget(&passing_out, true);
 }

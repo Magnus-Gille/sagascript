@@ -449,13 +449,14 @@ fn detect_encode_outliers(
     candidates: Vec<OutlierCandidate>,
 ) -> Result<EncodeOutlierReport, String> {
     let baseline_samples = candidates.len();
-    let values: Vec<f64> = candidates.iter().map(|c| c.encode_ms_max).collect();
-    let median = percentile_ms(&values, 50).map_err(|_| "invalid percentile input")?;
-
-    let threshold_ms = if baseline_samples >= MIN_OUTLIER_BASELINE_SAMPLES {
-        median.map(|m| (m * ENCODE_OUTLIER_MEDIAN_MULTIPLIER).max(ENCODE_OUTLIER_MIN_MS))
+    let (median, threshold_ms) = if baseline_samples >= MIN_OUTLIER_BASELINE_SAMPLES {
+        let values: Vec<f64> = candidates.iter().map(|c| c.encode_ms_max).collect();
+        let median = percentile_ms(&values, 50).map_err(|_| "invalid percentile input")?;
+        let threshold_ms =
+            median.map(|m| (m * ENCODE_OUTLIER_MEDIAN_MULTIPLIER).max(ENCODE_OUTLIER_MIN_MS));
+        (median, threshold_ms)
     } else {
-        None
+        (None, None)
     };
 
     let mut sessions = Vec::new();

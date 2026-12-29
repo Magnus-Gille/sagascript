@@ -54,7 +54,7 @@ fn write_group(out: &mut String, group: &Group) {
     let _ = writeln!(
         out,
         "Group: engine={} model={} language={} profile={} warm={} beam={} fallback={} vad={} outcome={} paste={} length={} (n={})",
-        group.engine.as_deref().unwrap_or("legacy"),
+        group.engine.as_deref().unwrap_or("none"),
         group.model.as_deref().unwrap_or("none"),
         group.language.as_deref().unwrap_or("none"),
         group.build_profile.as_deref().unwrap_or("unknown"),

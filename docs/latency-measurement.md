@@ -82,8 +82,12 @@ Both budget selectors are required together; counts must be positive and the
 threshold finite/non-negative.
 
 Only successful, warm, successfully auto-pasted samples of the selected length
-are eligible. Every eligible configuration group must have at least the
-requested numeric samples and p95 at or below the explicit threshold. No
+are eligible. Every eligible configuration group (grouped separately by model,
+language, `engine`, `buildProfile`, decoder flags, outcome, and paste outcome)
+must independently have at least the requested numeric samples and p95 at or
+below the explicit threshold — samples from `engine: null`, `"whisper"`, and
+`"pianissimo"` are never pooled to satisfy `--min-samples` (same rule as
+`buildProfile`). No
 eligible groups or incomplete eligible metrics fails the check. Emit the JSON
 report even on a budget failure, then exit 3 (a failed check). The budget object also
 reports `excludedWarmSuccessSamples`: the number of selected-length samples
