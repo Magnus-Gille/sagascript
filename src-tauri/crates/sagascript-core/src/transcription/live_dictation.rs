@@ -8,7 +8,7 @@ use crate::error::DictationError;
 use crate::models::{Language, PianissimoModel, WhisperModel};
 use crate::settings::Settings;
 
-use super::engine_host::{CancelToken, EngineHostClient};
+use super::engine_host::{BoostSpec, CancelToken, EngineHostClient};
 use super::pianissimo_backend::{
     cancelled_error, map_engine_error, shared_client, warm_client, with_cancel_bridge,
 };
@@ -26,6 +26,7 @@ use super::{TranscribeOptions, TranscribeRequest, WhisperBackend};
 pub struct LiveDictationBackend {
     whisper: Arc<WhisperBackend>,
     engine: Engine,
+    boost: Option<Arc<BoostSpec>>,
     cancelled: AtomicBool,
     active_job: Mutex<Option<CancelToken>>,
 }
@@ -70,10 +71,17 @@ impl LiveDictationBackend {
         Self::with(whisper, Engine::Client(engine))
     }
 
+    /// Attach optional per-operation Pianissimo context biasing (SAGA-298).
+    pub fn with_boost(mut self, boost: Option<BoostSpec>) -> Self {
+        self.boost = boost.map(Arc::new);
+        self
+    }
+
     fn with(whisper: Arc<WhisperBackend>, engine: Engine) -> Self {
         Self {
             whisper,
             engine,
+            boost: None,
             cancelled: AtomicBool::new(false),
             active_job: Mutex::new(None),
         }
@@ -164,8 +172,9 @@ impl LiveDictationBackend {
         timings.inference_started = true;
         let before = client.snapshot();
         let inference_started = Instant::now();
+        let boost = self.boost.clone();
         let result = with_cancel_bridge(&self.cancelled, &token, || {
-            client.transcribe_dictation(samples, &token)
+            client.transcribe_dictation_with_boost(samples, boost, &token)
         });
         timings.inference_ms = inference_started.elapsed().as_secs_f64() * 1000.0;
         self.clear_active_job();

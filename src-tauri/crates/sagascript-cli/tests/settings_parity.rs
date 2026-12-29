@@ -27,6 +27,9 @@ fn args(op: &Op) -> Vec<String> {
         Op::WhisperModel(model) => set("whisper_model", model.id().into()),
         Op::AutoSelectModel(enabled) => set("auto_select_model", enabled.to_string()),
         Op::PianissimoDictation(enabled) => set("pianissimo_dictation", enabled.to_string()),
+        Op::PianissimoGlossaryBoost(enabled) => {
+            set("pianissimo_glossary_boost", enabled.to_string())
+        }
         Op::AutoPaste { enabled, .. } => set("auto_paste", enabled.to_string()),
         Op::VadEnabled(enabled) => set("vad_enabled", enabled.to_string()),
         Op::ShowOverlay(enabled) => set("show_overlay", enabled.to_string()),

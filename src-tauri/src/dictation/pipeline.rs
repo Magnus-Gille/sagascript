@@ -290,6 +290,40 @@ fn save_voice_sample(
     );
 }
 
+struct LiveSelection {
+    language: sagascript_core::models::Language,
+    effective_model: sagascript_core::models::WhisperModel,
+    opts: sagascript_core::transcription::whisper_backend::TranscribeOptions,
+    glossary: sagascript_core::glossary::Glossary,
+    use_pianissimo: bool,
+    pianissimo_boost: Option<sagascript_core::transcription::engine_host::BoostSpec>,
+}
+
+fn select_live_dictation(
+    c: &crate::app_controller::AppController,
+) -> Result<LiveSelection, sagascript_core::settings::SettingsError> {
+    let profile_id = c
+        .active_hotkey_profile()
+        .map(|profile| profile.id.clone())
+        .unwrap_or_else(|| c.settings().default_profile().id);
+    let (effective_model, use_pianissimo) = c.settings().live_model_for_profile(&profile_id)?;
+    let glossary = sagascript_core::glossary::Glossary::parse(
+        &c.settings().effective_glossary_source(Some(&profile_id)),
+    );
+    let pianissimo_boost = sagascript_core::transcription::engine_host::BoostSpec::from_glossary(
+        use_pianissimo && c.settings().pianissimo_glossary_boost,
+        &glossary,
+    );
+    Ok(LiveSelection {
+        language: c.language(),
+        effective_model,
+        opts: commands::build_transcribe_options_for_profile(c.settings(), Some(&profile_id)),
+        glossary,
+        use_pianissimo,
+        pianissimo_boost,
+    })
+}
+
 async fn run(
     runtime: impl DictationRuntime,
     remaining: Option<Duration>,
@@ -361,25 +395,16 @@ async fn run(
         if !session.is_processing(&c) {
             return;
         }
-        let profile_id = c
-            .active_hotkey_profile()
-            .map(|profile| profile.id.clone())
-            .unwrap_or_else(|| c.settings().default_profile().id);
-        c.settings()
-            .live_model_for_profile(&profile_id)
-            .map(|(effective_model, use_pianissimo)| {
-                (
-                    c.language(),
-                    effective_model,
-                    commands::build_transcribe_options_for_profile(c.settings(), Some(&profile_id)),
-                    sagascript_core::glossary::Glossary::parse(
-                        &c.settings().effective_glossary_source(Some(&profile_id)),
-                    ),
-                    use_pianissimo,
-                )
-            })
+        select_live_dictation(&c)
     };
-    let (language, effective_model, opts, glossary, use_pianissimo) = match selection {
+    let LiveSelection {
+        language,
+        effective_model,
+        opts,
+        glossary,
+        use_pianissimo,
+        pianissimo_boost,
+    } = match selection {
         Ok(selection) => selection,
         Err(refusal) => {
             let error = refusal.to_string();
@@ -440,6 +465,7 @@ async fn run(
             language,
             options: opts,
             use_pianissimo,
+            pianissimo_boost,
         });
         let mut fut = inference.task;
 

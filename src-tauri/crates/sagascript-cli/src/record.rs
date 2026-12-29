@@ -149,6 +149,7 @@ pub(crate) struct Prepared {
     /// `None` when the run only saves audio.
     pub model: Option<RecordModel>,
     pub glossary: Glossary,
+    pub glossary_boost: bool,
 }
 
 /// Resolve the profile, language, engine and glossary, and check that the
@@ -244,6 +245,7 @@ pub(crate) fn prepare_with(
         language,
         model: selected_model,
         glossary,
+        glossary_boost: stored.pianissimo_glossary_boost,
     })
 }
 
@@ -263,6 +265,7 @@ pub(crate) fn transcribe_samples(
     model: RecordModel,
     language: Language,
     glossary: &Glossary,
+    glossary_boost: bool,
     out: &Out,
 ) -> Result<Transcript, DictationError> {
     let (text, model_id) = match model {
@@ -302,7 +305,14 @@ pub(crate) fn transcribe_samples(
                 errln!(out, "Pianissimo does not use Whisper decoder hints; aliases in the selected profile still correct the transcript after inference.");
             }
             errln!(out, "Loading model: Pianissimo...");
-            let text = transcribe_pianissimo_record(audio, duration, pianissimo, out)?;
+            let text = transcribe_pianissimo_record(
+                audio,
+                duration,
+                pianissimo,
+                glossary,
+                glossary_boost,
+                out,
+            )?;
             (text, pianissimo.id())
         }
     };
@@ -324,6 +334,7 @@ pub fn run(args: RecordArgs, out: &Out) -> Result<(), DictationError> {
         language,
         model: selected_model,
         glossary,
+        glossary_boost,
     } = prepare(&args, &stored, save_only)?;
 
     // Set up Ctrl+C handler
@@ -383,7 +394,15 @@ pub fn run(args: RecordArgs, out: &Out) -> Result<(), DictationError> {
         text,
         model_id,
         vocabulary_corrections,
-    } = transcribe_samples(&audio, duration, selected_model, language, &glossary, out)?;
+    } = transcribe_samples(
+        &audio,
+        duration,
+        selected_model,
+        language,
+        &glossary,
+        glossary_boost,
+        out,
+    )?;
     let has_text = !text.trim().is_empty();
 
     // Opt-in local voice sample (SAGA-616), saved before exit: a background
@@ -507,13 +526,20 @@ fn transcribe_pianissimo_record(
     audio: &[f32],
     duration: f64,
     model: PianissimoModel,
+    glossary: &Glossary,
+    glossary_boost: bool,
     out: &Out,
 ) -> Result<String, DictationError> {
+    let boost = sagascript_core::transcription::engine_host::BoostSpec::from_glossary(
+        glossary_boost,
+        glossary,
+    );
     let backend = LiveDictationBackend::new(
         Arc::new(WhisperBackend::new()),
         true,
         sagascript_core::machine::load,
-    );
+    )
+    .with_boost(boost);
     transcribe_pianissimo_with_progress(duration, out, |progress| {
         progress(0);
         let result = backend.transcribe(
@@ -710,7 +736,9 @@ mod tests {
                     &audio,
                     0.1,
                     PianissimoModel::Swedish,
-                    &Out::capture().0
+                    &super::Glossary::default(),
+                    false,
+                    &Out::capture().0,
                 )
                 .unwrap(),
                 ""

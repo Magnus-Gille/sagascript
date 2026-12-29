@@ -743,6 +743,29 @@ mod tests {
         assert!(err.to_string().contains("modifier is required"));
     }
 
+    #[test]
+    fn pianissimo_glossary_boost_config_key_roundtrips_and_resets() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            get_setting_value(&settings, "pianissimo_glossary_boost"),
+            "false"
+        );
+        apply_setting_value(&mut settings, "pianissimo_glossary_boost", "true").unwrap();
+        assert!(settings.pianissimo_glossary_boost);
+        assert_eq!(
+            get_setting_value(&settings, "pianissimo_glossary_boost"),
+            "true"
+        );
+        assert!(apply_setting_value(&mut settings, "pianissimo_glossary_boost", "maybe").is_err());
+        reset_setting_value(
+            &mut settings,
+            "pianissimo_glossary_boost",
+            &Settings::default(),
+        )
+        .unwrap();
+        assert!(!settings.pianissimo_glossary_boost);
+    }
+
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
     fn apply_setting_value_accepts_bare_extended_function_key() {

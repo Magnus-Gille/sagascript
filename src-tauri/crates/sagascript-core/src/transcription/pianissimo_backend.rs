@@ -1348,6 +1348,9 @@ pub(crate) fn with_cancel_bridge<T>(
 pub struct PianissimoBackend {
     client: EngineHostClient,
     active: Mutex<Option<CancelToken>>,
+    /// Per-instance context biasing, passed via [`JobOptions::with_boost`] so
+    /// file/recording jobs never mutate the process-wide shared client.
+    boost: Mutex<Option<std::sync::Arc<super::engine_host::BoostSpec>>>,
 }
 
 impl PianissimoBackend {
@@ -1379,12 +1382,18 @@ impl PianissimoBackend {
         Self {
             client,
             active: Mutex::new(None),
+            boost: Mutex::new(None),
         }
     }
 
-    /// Steer decoding with dictionary terms (context biasing); `None` clears it.
+    /// Steer decoding for this backend instance with dictionary terms (context
+    /// biasing); `None` clears it without affecting other jobs sharing the client.
     pub fn set_boost(&self, boost: Option<super::engine_host::BoostSpec>) {
-        self.client.set_boost(boost);
+        *lock_or_recover(&self.boost, "pianissimo.boost") = boost.map(std::sync::Arc::new);
+    }
+
+    fn boost(&self) -> Option<std::sync::Arc<super::engine_host::BoostSpec>> {
+        lock_or_recover(&self.boost, "pianissimo.boost").clone()
     }
 
     pub fn client(&self) -> &EngineHostClient {
@@ -1445,8 +1454,12 @@ impl PianissimoBackend {
                 let percent = (merged * 100).checked_div(total).unwrap_or(100).min(100);
                 progress(percent as u8);
             };
+            let opts = super::engine_host::JobOptions::with_boost(
+                sagascript_engine_protocol::Priority::Batch,
+                self.boost(),
+            );
             self.client
-                .transcribe_file_samples(samples, &token, Some(&mut report))
+                .transcribe_samples(samples, opts, &token, Some(&mut report))
         });
         if let Ok(mut active) = self.active.lock() {
             let _ = active.take();
@@ -1521,10 +1534,16 @@ impl PianissimoBackend {
                     progress(percent);
                 }
             };
-            self.client
-                .transcribe_file_stream(&token, Some(&mut report), |sink| {
-                    stream_decode_into(path, sink, cancelled, &token, &stats, &on_audio_length)
-                })
+            let opts = super::engine_host::JobOptions::with_boost(
+                sagascript_engine_protocol::Priority::Batch,
+                self.boost(),
+            );
+            self.client.transcribe_file_stream_with_options(
+                opts,
+                &token,
+                Some(&mut report),
+                |sink| stream_decode_into(path, sink, cancelled, &token, &stats, &on_audio_length),
+            )
         });
         if let Ok(mut active) = self.active.lock() {
             let _ = active.take();

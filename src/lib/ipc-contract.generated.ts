@@ -199,6 +199,8 @@ export interface CommandMap {
   set_onboarding_completed: { args: NoArgs; result: void; error: BackendError };
   /** `commands::set_pianissimo_dictation(enabled: bool) -> Result<(), CommandError>` */
   set_pianissimo_dictation: { args: { enabled: boolean }; result: void; error: BackendError };
+  /** `commands::set_pianissimo_glossary_boost(enabled: bool) -> Result<(), CommandError>` */
+  set_pianissimo_glossary_boost: { args: { enabled: boolean }; result: void; error: BackendError };
   /** `commands::set_profile_glossary(profile_id: String, source: String, expected_source: Option<String>) -> Result<(), CommandError>` */
   set_profile_glossary: { args: { profileId: string; source: string; expectedSource?: string | null }; result: void; error: BackendError };
   /** `commands::set_profile_model(profile_id: String, model_id: String) -> Result<(), CommandError>` */
@@ -341,6 +343,7 @@ export const COMMAND_NAMES = [
   "set_language",
   "set_onboarding_completed",
   "set_pianissimo_dictation",
+  "set_pianissimo_glossary_boost",
   "set_profile_glossary",
   "set_profile_model",
   "set_recording_channel_pair",
@@ -461,6 +464,7 @@ export const BACKEND_ERROR_COMMANDS = [
   "set_language",
   "set_onboarding_completed",
   "set_pianissimo_dictation",
+  "set_pianissimo_glossary_boost",
   "set_profile_glossary",
   "set_profile_model",
   "set_recording_channel_pair",
@@ -586,6 +590,7 @@ export const COMMAND_ARGUMENTS: {
   set_language: { required: ["language"], optional: [] },
   set_onboarding_completed: { required: [], optional: [] },
   set_pianissimo_dictation: { required: ["enabled"], optional: [] },
+  set_pianissimo_glossary_boost: { required: ["enabled"], optional: [] },
   set_profile_glossary: { required: ["profileId", "source"], optional: ["expectedSource"] },
   set_profile_model: { required: ["profileId", "modelId"], optional: [] },
   set_recording_channel_pair: { required: ["first", "second"], optional: [] },

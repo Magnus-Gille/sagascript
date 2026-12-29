@@ -160,6 +160,7 @@ pub async fn transcribe_pianissimo(
     input: PlainInput,
     model: sagascript_core::models::PianissimoModel,
     glossary: Glossary,
+    boost: Option<sagascript_core::transcription::engine_host::BoostSpec>,
 ) -> Result<PlainOutput, CommandError> {
     let lease = jobs.begin(run_id)?;
     let worker_lease = lease.clone();
@@ -194,11 +195,13 @@ pub async fn transcribe_pianissimo(
                 }
             };
             progress(PlainPhase::Loading, None);
+            let settings = sagascript_core::machine::load();
             let backend = Arc::new(PianissimoBackend::start_with_cancel(
                 &run.cancelled,
-                &sagascript_core::machine::load(),
+                &settings,
                 model,
             )?);
+            backend.set_boost(boost);
             *lock_or_recover(
                 &worker_lease.jobs.pianissimo_backend,
                 PIANISSIMO_BACKEND_LOCK,

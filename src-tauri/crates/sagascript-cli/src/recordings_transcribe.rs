@@ -157,6 +157,7 @@ pub(crate) fn run(
         model,
         prepared.language,
         &prepared.glossary,
+        stored,
         args.diarize,
         out,
     )?;
@@ -285,6 +286,7 @@ impl Engine {
         model: RecordModel,
         language: Language,
         glossary: &Glossary,
+        stored: &Settings,
         diarize: bool,
         out: &Out,
     ) -> Result<Self, DictationError> {
@@ -312,9 +314,15 @@ impl Engine {
                 errln!(out, "Loading model: Pianissimo...");
                 let backend = Arc::new(PianissimoBackend::start_with_cancel(
                     crate::cancel::GLOBAL.flag(),
-                    &sagascript_core::machine::load(),
+                    stored,
                     model,
                 )?);
+                backend.set_boost(
+                    sagascript_core::transcription::engine_host::BoostSpec::from_glossary(
+                        stored.pianissimo_glossary_boost,
+                        glossary,
+                    ),
+                );
                 let abort = {
                     let backend = backend.clone();
                     crate::cancel::register(move || backend.request_abort())

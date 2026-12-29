@@ -2,6 +2,7 @@
   import {
     setBeamSize,
     setTemperatureFallback,
+    setPianissimoGlossaryBoost,
     setVadEnabled,
     setEnginePrewarm,
     setEngineIdleUnloadMinutes,
@@ -100,6 +101,12 @@
     await session.applyScalar(() => setTemperatureFallback(next));
   }
 
+  async function onPianissimoGlossaryBoostToggle() {
+    if (!settings) return;
+    const next = !settings.pianissimo_glossary_boost;
+    await session.applyScalar(() => setPianissimoGlossaryBoost(next));
+  }
+
   async function onEnginePrewarmChange(e: Event) {
     const select = e.currentTarget as HTMLSelectElement;
     const value = select.value as EnginePrewarm;
@@ -175,6 +182,21 @@
         </select>
       </div>
       <div class="hotkey-hint">Frees the Pianissimo model's memory after this much inactivity.</div>
+
+      <div class="field-row advanced-toggle">
+        <span class="field-label">Steer Pianissimo with dictionary</span>
+        <button
+          type="button"
+          class="toggle"
+          class:active={settings.pianissimo_glossary_boost}
+          onclick={onPianissimoGlossaryBoostToggle}
+          role="switch"
+          aria-checked={settings.pianissimo_glossary_boost}
+          aria-label="Steer Pianissimo with dictionary"
+          disabled={session.locked}
+        ></button>
+      </div>
+      <div class="hotkey-hint">Boost names and terms from the active profile's dictionary during Pianissimo decoding (off when empty).</div>
     {/if}
 
     <div class="field-row advanced-toggle">

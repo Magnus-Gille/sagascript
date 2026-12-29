@@ -52,6 +52,7 @@ fn the_table_has_accepted_and_refused_cases_for_each_operation() {
         "WhisperModel",
         "AutoSelectModel",
         "PianissimoDictation",
+        "PianissimoGlossaryBoost",
         "AutoPaste",
         "VadEnabled",
         "ShowOverlay",

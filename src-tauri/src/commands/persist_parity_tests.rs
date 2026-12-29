@@ -37,6 +37,9 @@ fn run_op(app: &App, runtime: &tokio::runtime::Runtime, op: &Op) -> Result<(), S
         Op::PianissimoDictation(enabled) => runtime
             .block_on(set_pianissimo_dictation(state, *enabled))
             .map_err(text),
+        Op::PianissimoGlossaryBoost(enabled) => runtime
+            .block_on(set_pianissimo_glossary_boost(state, *enabled))
+            .map_err(text),
         Op::AutoPaste {
             enabled,
             permission,

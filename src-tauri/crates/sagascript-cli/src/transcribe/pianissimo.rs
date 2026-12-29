@@ -9,7 +9,9 @@ use std::time::Instant;
 use sagascript_core::error::DictationError;
 use sagascript_core::glossary::{Glossary, GlossaryCorrection};
 use sagascript_core::models::{Language, PianissimoModel};
-use sagascript_core::transcription::engine_host::{BoostReport, BoostSpec, WindowTiming};
+use sagascript_core::transcription::engine_host::{
+    BoostReport, BoostSpec, WindowTiming, DEFAULT_GLOSSARY_BOOST_WEIGHT,
+};
 use sagascript_core::transcription::name_matching::correct_names;
 use sagascript_core::transcription::pianissimo_backend::{
     PianissimoBackend, PianissimoResult, StreamStats, WarmInfo,
@@ -362,7 +364,10 @@ pub(super) fn with_pianissimo_words(
     check_request(batch, host, out)?;
     let cancel_flag = canceller.flag();
     let engine = host.start(cancel_flag, model)?;
-    if let Some(weight) = args.glossary_boost {
+    let effective_boost_weight = args
+        .glossary_boost
+        .or_else(|| batch.default_boost.then_some(DEFAULT_GLOSSARY_BOOST_WEIGHT));
+    if let Some(weight) = effective_boost_weight {
         request_boost(&*engine, args, glossary, weight, out)?;
     }
     let _abort_pianissimo = {
@@ -376,7 +381,7 @@ pub(super) fn with_pianissimo_words(
         cancelled: cancel_flag,
     };
     let result = body(&words);
-    if args.glossary_boost.is_some() {
+    if effective_boost_weight.is_some() {
         report_boost(&engine.boost_report(), out);
     }
     result
@@ -391,6 +396,8 @@ pub(super) struct PianissimoBatch<'a> {
     pub(super) files: &'a [PathBuf],
     pub(super) language: Language,
     pub(super) glossary: &'a Glossary,
+    /// Whether `settings.pianissimo_glossary_boost` enables default-weight context biasing.
+    pub(super) default_boost: bool,
     /// Where `--clipboard` puts the transcript.
     pub(super) clipboard: &'a dyn Clipboard,
 }
@@ -418,7 +425,10 @@ pub(super) fn run_pianissimo_batch(
     let load_started = Instant::now();
     let cancel_flag = canceller.flag();
     let engine = host.start(cancel_flag, model)?;
-    if let Some(weight) = args.glossary_boost {
+    let effective_boost_weight = args
+        .glossary_boost
+        .or_else(|| batch.default_boost.then_some(DEFAULT_GLOSSARY_BOOST_WEIGHT));
+    if let Some(weight) = effective_boost_weight {
         request_boost(&*engine, args, glossary, weight, out)?;
     }
     let _abort_pianissimo = {
@@ -451,7 +461,7 @@ pub(super) fn run_pianissimo_batch(
         },
         |execution| sink.emit(out, args, clipboard, execution),
     )?;
-    if args.glossary_boost.is_some() {
+    if effective_boost_weight.is_some() {
         report_boost(&engine.boost_report(), out);
     }
     sink.finish(out)?;

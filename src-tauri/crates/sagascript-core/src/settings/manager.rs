@@ -361,6 +361,10 @@ pub struct Settings {
     /// Skip non-speech regions with Silero VAD (reduces silence hallucination
     /// and speeds up clips with leading/trailing silence). Needs the VAD model.
     pub vad_enabled: bool,
+    /// Opt-in: steer Pianissimo decoding with the active profile's personal
+    /// dictionary (context biasing / shallow-fusion phrase boosting, SAGA-298).
+    /// Off by default; no-op when the dictionary is empty.
+    pub pianissimo_glossary_boost: bool,
     /// Keep a local copy of each dictation's audio and text as a voice sample
     /// for later personal fine-tuning (SAGA-616, ADR 0011). Never uploaded.
     /// Turning it off stops saving; it does not delete saved samples.
@@ -423,6 +427,7 @@ impl Default for Settings {
             beam_size: 0,
             temperature_fallback: true,
             vad_enabled: false,
+            pianissimo_glossary_boost: false,
             voice_samples_enabled: false,
             voice_samples_max_mb: crate::voice_samples::DEFAULT_MAX_MB,
             has_completed_onboarding: false,

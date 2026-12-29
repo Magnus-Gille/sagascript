@@ -110,6 +110,7 @@ fn run_inner(args: TranscribeArgs, canceller: &Canceller, out: &Out) -> Result<(
                 files: &files,
                 language,
                 glossary: &glossary,
+                default_boost: stored.pianissimo_glossary_boost,
                 clipboard: &SystemClipboard,
             };
             with_pianissimo_words(&batch, &InstalledPianissimo, canceller, out, |words| {
@@ -143,6 +144,7 @@ fn run_inner(args: TranscribeArgs, canceller: &Canceller, out: &Out) -> Result<(
                 files: &files,
                 language,
                 glossary: &glossary,
+                default_boost: stored.pianissimo_glossary_boost,
                 clipboard: &SystemClipboard,
             },
             &InstalledPianissimo,

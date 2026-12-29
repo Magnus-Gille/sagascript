@@ -545,6 +545,7 @@ fn transcribe_recording(
         model,
         prepared.language,
         &prepared.glossary,
+        prepared.glossary_boost,
         out,
     )
     .map_err(saved)

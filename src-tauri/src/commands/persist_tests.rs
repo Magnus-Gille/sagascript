@@ -217,6 +217,16 @@ const ROWS: &[Row] = &[
         landed: |s| s.profile_models.get("default") == Some(&FileModelPreference::Auto),
     },
     Row {
+        commands: &["set_pianissimo_glossary_boost"],
+        mirror: Mirror::Field(&["pianissimo_glossary_boost"]),
+        arrange: nothing,
+        run: |app, rt| {
+            rt.block_on(set_pianissimo_glossary_boost(controller(app), true))
+                .map_err(text)
+        },
+        landed: |s| s.pianissimo_glossary_boost,
+    },
+    Row {
         commands: &["set_auto_select_model"],
         mirror: Mirror::Field(&["profile_models", "auto_select_model"]),
         arrange: nothing,

@@ -729,6 +729,10 @@ impl BoostReport {
 }
 
 /// Dictionary terms and logit bonus sent with each window.
+/// Default shallow-fusion boost weight when `pianissimo_glossary_boost` is enabled
+/// (SAGA-298 recommendation: 3–5 at start factor 0).
+pub const DEFAULT_GLOSSARY_BOOST_WEIGHT: f32 = 4.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoostSpec {
     pub terms: Vec<String>,
@@ -740,6 +744,17 @@ pub struct BoostSpec {
 }
 
 impl BoostSpec {
+    /// Build a bounded `BoostSpec` from the active profile's personal dictionary
+    /// when `enabled` is true; `None` when disabled or when the dictionary has no
+    /// usable terms.
+    pub fn from_glossary(enabled: bool, glossary: &crate::glossary::Glossary) -> Option<Self> {
+        if !enabled {
+            return None;
+        }
+        let terms = glossary.entries().iter().map(|e| e.canonical.clone());
+        Self::new(terms, DEFAULT_GLOSSARY_BOOST_WEIGHT)
+    }
+
     /// Bounded (<= 500 terms, <= 64 chars each) and deduplicated; `None` when it would be a no-op.
     pub fn new(terms: impl IntoIterator<Item = String>, weight: f32) -> Option<Self> {
         if !weight.is_finite() || weight <= 0.0 {
@@ -1972,7 +1987,19 @@ mod timeout_tests {
 
 #[cfg(test)]
 mod boost_spec_tests {
-    use super::BoostSpec;
+    use super::{BoostSpec, DEFAULT_GLOSSARY_BOOST_WEIGHT};
+    use crate::glossary::Glossary;
+
+    #[test]
+    fn from_glossary_respects_enabled_flag_and_uses_default_weight() {
+        let glossary = Glossary::parse("OpenRouter = open router\nGrimnir");
+        assert!(BoostSpec::from_glossary(false, &glossary).is_none());
+        assert!(BoostSpec::from_glossary(true, &Glossary::default()).is_none());
+
+        let spec = BoostSpec::from_glossary(true, &glossary).expect("enabled with terms");
+        assert_eq!(spec.terms, ["OpenRouter", "Grimnir"]);
+        assert_eq!(spec.weight, DEFAULT_GLOSSARY_BOOST_WEIGHT);
+    }
 
     #[test]
     fn off_when_weight_or_terms_are_empty() {

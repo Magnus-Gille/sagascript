@@ -326,6 +326,11 @@ pub(super) const KEYS: &[Key] = &[
         temperature_fallback,
         &["true, false"]
     ),
+    bool_key!(
+        "pianissimo_glossary_boost",
+        pianissimo_glossary_boost,
+        &["true, false"]
+    ),
     Key {
         name: "vad_enabled",
         note: None,

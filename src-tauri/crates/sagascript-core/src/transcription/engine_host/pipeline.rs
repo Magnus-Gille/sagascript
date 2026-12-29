@@ -37,6 +37,11 @@ impl CancelToken {
 pub struct JobOptions {
     pub priority: Priority,
     pub boost: Option<std::sync::Arc<super::client::BoostSpec>>,
+    /// When `true`, `boost: None` falls back to the client's shared boost
+    /// (`EngineHostClient::set_boost`). When `false`, `boost` is authoritative
+    /// for this job so `None` explicitly disables biasing regardless of shared
+    /// client state (SAGA-298).
+    pub use_client_boost: bool,
 }
 
 impl Default for JobOptions {
@@ -44,6 +49,22 @@ impl Default for JobOptions {
         Self {
             priority: Priority::Batch,
             boost: None,
+            use_client_boost: true,
+        }
+    }
+}
+
+impl JobOptions {
+    /// Per-job options with an explicit context-biasing specification that
+    /// never falls back to the shared client boost.
+    pub fn with_boost(
+        priority: Priority,
+        boost: Option<std::sync::Arc<super::client::BoostSpec>>,
+    ) -> Self {
+        Self {
+            priority,
+            boost,
+            use_client_boost: false,
         }
     }
 }
@@ -482,12 +503,19 @@ impl EngineHostClient {
         samples: &[f32],
         cancel: &CancelToken,
     ) -> Result<Transcription> {
+        self.transcribe_dictation_with_boost(samples, None, cancel)
+    }
+
+    /// Dictation with optional per-request Pianissimo context biasing (SAGA-298).
+    pub fn transcribe_dictation_with_boost(
+        &self,
+        samples: &[f32],
+        boost: Option<std::sync::Arc<super::client::BoostSpec>>,
+        cancel: &CancelToken,
+    ) -> Result<Transcription> {
         self.transcribe_samples(
             samples,
-            JobOptions {
-                priority: Priority::Interactive,
-                boost: None,
-            },
+            JobOptions::with_boost(Priority::Interactive, boost),
             cancel,
             None,
         )
@@ -583,10 +611,21 @@ impl EngineHostClient {
         progress: Option<ProgressFn<'_>>,
         produce: impl FnOnce(&Sink<'_>) -> std::result::Result<(), E> + Send,
     ) -> std::result::Result<Transcription, StreamError<E>> {
+        self.transcribe_file_stream_with_options(JobOptions::default(), cancel, progress, produce)
+    }
+
+    /// [`Self::transcribe_file_stream`] with explicit per-job options (e.g.
+    /// per-job context biasing isolated from other jobs sharing the client).
+    pub fn transcribe_file_stream_with_options<E: Send>(
+        &self,
+        opts: JobOptions,
+        cancel: &CancelToken,
+        progress: Option<ProgressFn<'_>>,
+        produce: impl FnOnce(&Sink<'_>) -> std::result::Result<(), E> + Send,
+    ) -> std::result::Result<Transcription, StreamError<E>> {
         if cancel.is_cancelled() {
             return Err(StreamError::Engine(EngineHostError::Cancelled));
         }
-        let opts = JobOptions::default();
         let pcm =
             PcmFile::create(self.config().temp_dir.as_deref()).map_err(StreamError::Engine)?;
         let shared = StreamShared::new(cancel.clone());
@@ -704,7 +743,11 @@ impl EngineHostClient {
             num_samples: (window.end_sample - window.start_sample) as u64,
             sample_rate: sr,
             priority: opts.priority,
-            boost: opts.boost.clone().or_else(|| self.boost()),
+            boost: if opts.use_client_boost {
+                opts.boost.clone().or_else(|| self.boost())
+            } else {
+                opts.boost.clone()
+            },
         };
 
         let mut queue: VecDeque<(usize, WindowTicket)> = VecDeque::new();

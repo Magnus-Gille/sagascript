@@ -2862,3 +2862,49 @@ fn a_caller_cancel_still_wins_during_a_slow_load_and_stops_the_producer() {
     );
     assert_eq!(temp_entries(f.tmp.path()), 0);
 }
+
+#[test]
+fn per_job_boost_does_not_leak_between_file_jobs_and_dictation() {
+    use sagascript_core::transcription::pianissimo_backend::PianissimoBackend;
+
+    let f = fixture(&[]);
+    let boost = BoostSpec::new(vec!["Grimnir".into()], 4.0).expect("valid boost");
+
+    // 1. A boosted PianissimoBackend file job sends boosted windows.
+    let boosted_backend = PianissimoBackend::with_client(f.client.clone());
+    boosted_backend.set_boost(Some(boost.clone()));
+    boosted_backend.transcribe(&pcm(2.0), |_| {}).unwrap();
+    let after_boosted = f.client.boost_report().windows;
+    assert_eq!(after_boosted, 1, "boosted file job must send boost");
+    drop(boosted_backend);
+
+    // 2. Subsequent dictation with `None` must not inherit the dropped file job's boost.
+    f.client
+        .transcribe_dictation_with_boost(&pcm(2.0), None, &CancelToken::new())
+        .unwrap();
+    assert_eq!(
+        f.client.boost_report().windows,
+        after_boosted,
+        "unboosted dictation must not inherit previous file job's boost"
+    );
+
+    // 3. A second PianissimoBackend without set_boost also sends zero boosted windows.
+    let plain_backend = PianissimoBackend::with_client(f.client.clone());
+    plain_backend.transcribe(&pcm(2.0), |_| {}).unwrap();
+    assert_eq!(
+        f.client.boost_report().windows,
+        after_boosted,
+        "unboosted file job must not inherit previous file job's boost"
+    );
+
+    // 4. Even if the shared client has a boost set, explicit `None` on dictation overrides it.
+    f.client.set_boost(Some(boost));
+    f.client
+        .transcribe_dictation_with_boost(&pcm(2.0), None, &CancelToken::new())
+        .unwrap();
+    assert_eq!(
+        f.client.boost_report().windows,
+        after_boosted,
+        "explicit None dictation boost must not fall back to shared client boost"
+    );
+}
