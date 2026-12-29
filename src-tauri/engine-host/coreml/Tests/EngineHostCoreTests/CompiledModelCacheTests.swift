@@ -128,16 +128,57 @@ private final class FakeCompiler {
 
 @Test func halfConversionMatchesFloat16() {
     #if arch(arm64)
-    let samples: [Float] = [0, -0.0, 1, -1, 0.1, 3.14159, 65504, 70000, 1e-5, 6e-8, 1e-9, -2.5e-6, .infinity, 0.33333334]
+    let samples: [Float] = [
+        0, -0.0, 1, -1, 0.1, 3.14159, 65504, 70000, -70000,
+        1e-5, 6e-8, 1e-9, -1e-9, -2.5e-6, .infinity, -.infinity, 0.33333334,
+        // Round-to-nearest-even halfway cases (ULP at 1.0 in float16 is 2^-10)
+        1.0 + 0x1p-11, 1.0 + 3 * 0x1p-11,
+        // Halfway between 0 and smallest subnormal (2^-24)
+        0x1p-25, 3 * 0x1p-25,
+    ]
     for value in samples {
         let expected = Float16(value)
-        #expect(floatToHalf(value) == expected.bitPattern)
-        #expect(halfToFloat(expected.bitPattern) == Float(expected))
+        #expect(floatToHalf(value) == expected.bitPattern, "value=\(value)")
+        #expect(halfToFloat(expected.bitPattern).bitPattern == Float(expected).bitPattern, "bits=\(expected.bitPattern)")
     }
     #endif
+    #expect(halfToFloat(0x0000).bitPattern == Float(0.0).bitPattern)
+    #expect(halfToFloat(0x8000).bitPattern == Float(-0.0).bitPattern)
+    #expect(halfToFloat(0x0001) == 0x1p-24)
+    #expect(halfToFloat(0x8001) == -0x1p-24)
     #expect(halfToFloat(0x7C00) == .infinity)
+    #expect(halfToFloat(0xFC00) == -.infinity)
     #expect(halfToFloat(0x3C00) == 1)
     #expect(floatToHalf(Float.nan) & 0x7C00 == 0x7C00)
+    #expect(halfToFloat(0x7E00).isNaN)
+    #expect(floatToHalf(-70000) == 0xFC00)
+    #expect(floatToHalf(-1e-9) == 0x8000)
+}
+
+private func makeCustomStridedArray<T: BitwiseCopyable>(
+    shape: [Int],
+    strides: [Int],
+    dataType: MLMultiArrayDataType,
+    storageCount: Int,
+    fill: T
+) throws -> (array: MLMultiArray, buffer: UnsafeMutablePointer<T>) {
+    let buffer = UnsafeMutablePointer<T>.allocate(capacity: storageCount)
+    buffer.initialize(repeating: fill, count: storageCount)
+    do {
+        let array = try MLMultiArray(
+            dataPointer: buffer,
+            shape: shape.map { NSNumber(value: $0) },
+            dataType: dataType,
+            strides: strides.map { NSNumber(value: $0) },
+            deallocator: { raw in
+                raw.deallocate()
+            }
+        )
+        return (array, buffer)
+    } catch {
+        buffer.deallocate()
+        throw error
+    }
 }
 
 @Test func encoderFramesReadsFloat16Output() throws {
@@ -158,15 +199,129 @@ private final class FakeCompiler {
     #expect((0..<4).map { halfToFloat(stepPointer[$0 * stepStride]) } == [2, 12, 22, 32])
 }
 
+@Test func encoderFramesReadsBothAxisOrdersInFloat32AndFloat16() throws {
+    // [1, T=3, H=4] float32: explicit dense strides exercise the contiguous copy path.
+    let thF32 = try makeCustomStridedArray(shape: [1, 3, 4], strides: [12, 4, 1], dataType: .float32, storageCount: 12, fill: Float(0))
+    for time in 0..<3 { for hidden in 0..<4 { thF32.buffer[time * 4 + hidden] = Float(hidden * 10 + time) } }
+    let thF32Frames = try EncoderFrames(thF32.array, validLength: 3, hiddenSize: 4)
+    #expect(thF32Frames.count == 3)
+    let denseDest = try MLMultiArray(shape: [1, 4, 1], dataType: .float32)
+    thF32Frames.copyFrame(2, to: FloatVectorDestination(denseDest, precision: .float32, axis: 1))
+    let densePtr = denseDest.dataPointer.bindMemory(to: Float.self, capacity: denseDest.count)
+    let denseStride = denseDest.strides[1].intValue
+    #expect((0..<4).map { densePtr[$0 * denseStride] } == [2, 12, 22, 32])
+
+    // [1, T=3, H=4] float16 -> float32 and float16 destinations.
+    let thF16 = try MLMultiArray(shape: [1, 3, 4], dataType: .float16)
+    let thF16Ptr = thF16.dataPointer.bindMemory(to: UInt16.self, capacity: thF16.count)
+    let thF16Strides = thF16.strides.map(\.intValue)
+    for time in 0..<3 { for hidden in 0..<4 { thF16Ptr[time * thF16Strides[1] + hidden * thF16Strides[2]] = floatToHalf(Float(hidden * 10 + time) + 0.5) } }
+    let thF16Frames = try EncoderFrames(thF16, validLength: 3, hiddenSize: 4)
+    #expect(thF16Frames.count == 3)
+    var f32Out = [Float](repeating: -99, count: 4)
+    f32Out.withUnsafeMutableBufferPointer { thF16Frames.copyFrame(1, to: $0.baseAddress!, stride: 1) }
+    #expect(f32Out == [1.5, 11.5, 21.5, 31.5])
+    let halfDest = try makeAlignedArray(shape: [1, 4, 1], dataType: .float16)
+    thF16Frames.copyFrame(0, to: FloatVectorDestination(halfDest, precision: .float16, axis: 1))
+    let halfDestPtr = halfDest.dataPointer.bindMemory(to: UInt16.self, capacity: halfDest.count)
+    let halfDestStride = halfDest.strides[1].intValue
+    #expect((0..<4).map { halfToFloat(halfDestPtr[$0 * halfDestStride]) } == [0.5, 10.5, 20.5, 30.5])
+
+    // [1, H=4, T=3] float32 -> float16 cross-precision copy.
+    let htF32 = try makeAlignedArray(shape: [1, 4, 3], dataType: .float32)
+    let htF32Ptr = htF32.dataPointer.bindMemory(to: Float.self, capacity: htF32.count)
+    let htStrides = htF32.strides.map(\.intValue)
+    for hidden in 0..<4 { for time in 0..<3 { htF32Ptr[hidden * htStrides[1] + time * htStrides[2]] = Float(hidden * 10 + time) - 0.5 } }
+    let htF32Frames = try EncoderFrames(htF32, validLength: 3, hiddenSize: 4)
+    htF32Frames.copyFrame(2, to: FloatVectorDestination(halfDest, precision: .float16, axis: 1))
+    #expect((0..<4).map { halfToFloat(halfDestPtr[$0 * halfDestStride]) } == [1.5, 11.5, 21.5, 31.5])
+
+    // Square shape [1, 4, 4]: pins the intended production tie-break (hidden axis = 1, time axis = 2).
+    let square = try MLMultiArray(shape: [1, 4, 4], dataType: .float32)
+    let squarePtr = square.dataPointer.bindMemory(to: Float.self, capacity: square.count)
+    let squareStrides = square.strides.map(\.intValue)
+    for hidden in 0..<4 { for time in 0..<4 { squarePtr[hidden * squareStrides[1] + time * squareStrides[2]] = Float(hidden * 100 + time) } }
+    let squareFrames = try EncoderFrames(square, validLength: 4, hiddenSize: 4)
+    var squareOut = [Float](repeating: 0, count: 4)
+    squareOut.withUnsafeMutableBufferPointer { squareFrames.copyFrame(3, to: $0.baseAddress!, stride: 1) }
+    #expect(squareOut == [3, 103, 203, 303])
+}
+
+@Test func encoderFramesRespectsNonUnitStridesAndDestinationStrides() throws {
+    // [1, H=3, T=2] float32 with non-unit hidden and time strides plus sentinel padding.
+    let htF32 = try makeCustomStridedArray(shape: [1, 3, 2], strides: [100, 11, 3], dataType: .float32, storageCount: 100, fill: Float(-999))
+    for hidden in 0..<3 { for time in 0..<2 { htF32.buffer[hidden * 11 + time * 3] = Float(hidden * 10 + time) } }
+    let htF32Frames = try EncoderFrames(htF32.array, validLength: 2, hiddenSize: 3)
+    var stridedOut = [Float](repeating: -777, count: 6)
+    stridedOut.withUnsafeMutableBufferPointer { htF32Frames.copyFrame(1, to: $0.baseAddress!, stride: 2) }
+    #expect(stridedOut == [1, -777, 11, -777, 21, -777])
+
+    // [1, T=2, H=3] float16 with non-unit hidden and time strides into a strided float32 destination.
+    let thF16 = try makeCustomStridedArray(shape: [1, 2, 3], strides: [100, 17, 5], dataType: .float16, storageCount: 100, fill: floatToHalf(-999))
+    for time in 0..<2 { for hidden in 0..<3 { thF16.buffer[time * 17 + hidden * 5] = floatToHalf(Float(hidden * 10 + time) + 0.25) } }
+    let thF16Frames = try EncoderFrames(thF16.array, validLength: 2, hiddenSize: 3)
+    let dest = try makeCustomStridedArray(shape: [1, 3, 1], strides: [40, 4, 1], dataType: .float32, storageCount: 40, fill: Float(-555))
+    thF16Frames.copyFrame(1, to: FloatVectorDestination(dest.array, precision: .float32, axis: 1))
+    withExtendedLifetime(dest.array) {
+        #expect((0..<3).map { dest.buffer[$0 * 4] } == [1.25, 11.25, 21.25])
+        #expect(dest.buffer[1] == -555 && dest.buffer[5] == -555)
+    }
+}
+
+@Test func encoderFramesClampsValidLengthAndHandlesEmptyWindow() throws {
+    let array = try MLMultiArray(shape: [1, 4, 3], dataType: .float32)
+    #expect(try EncoderFrames(array, validLength: 99, hiddenSize: 4).count == 3)
+    #expect(try EncoderFrames(array, validLength: 0, hiddenSize: 4).count == 0)
+
+    let empty = try makeCustomStridedArray(shape: [1, 4, 0], strides: [4, 1, 1], dataType: .float32, storageCount: 4, fill: Float(0))
+    #expect(try EncoderFrames(empty.array, validLength: 3, hiddenSize: 4).count == 0)
+}
+
 @Test func encoderFramesErrorNamesFeatureShapeAndDtype() throws {
     let array = try MLMultiArray(shape: [1, 4, 3], dataType: .double)
     do {
         _ = try EncoderFrames(array, validLength: 3, hiddenSize: 4)
         Issue.record("expected an error")
     } catch let error as EngineHostError {
+        #expect(error.code == .engine)
+        #expect(!error.retryable)
         #expect(error.message.contains("'encoder'"))
         #expect(error.message.contains("[1, 4, 3]"))
         #expect(error.message.contains("float64"))
+    }
+}
+
+@Test func encoderFramesRejectsInvalidRankBatchHiddenDtypeAndStrides() throws {
+    func expectEngineError(_ array: MLMultiArray, hiddenSize: Int, containing fragments: [String], label: String) {
+        do {
+            _ = try EncoderFrames(array, validLength: 1, hiddenSize: hiddenSize)
+            Issue.record("expected error for \(label)")
+        } catch let error as EngineHostError {
+            #expect(error.code == .engine, "\(label): wrong code \(error.code)")
+            #expect(!error.retryable, "\(label): must not be retryable")
+            for fragment in fragments {
+                #expect(error.message.contains(fragment), "\(label): '\(error.message)' missing '\(fragment)'")
+            }
+        } catch {
+            Issue.record("\(label): unexpected error \(error)")
+        }
+    }
+
+    // Invalid rank (2D and 4D)
+    expectEngineError(try MLMultiArray(shape: [4, 3], dataType: .float32), hiddenSize: 4, containing: ["'encoder'", "unexpected layout", "[4, 3]", "float32"], label: "rank2")
+    expectEngineError(try MLMultiArray(shape: [1, 1, 4, 3], dataType: .float32), hiddenSize: 4, containing: ["'encoder'", "unexpected layout", "[1, 1, 4, 3]", "float32"], label: "rank4")
+    // Invalid batch (2 and 0)
+    expectEngineError(try MLMultiArray(shape: [2, 4, 3], dataType: .float32), hiddenSize: 4, containing: ["'encoder'", "unexpected layout", "[2, 4, 3]"], label: "batch2")
+    let zeroBatch = try makeCustomStridedArray(shape: [0, 4, 3], strides: [12, 3, 1], dataType: .float32, storageCount: 1, fill: Float(0))
+    expectEngineError(zeroBatch.array, hiddenSize: 4, containing: ["'encoder'", "unexpected layout", "[0, 4, 3]"], label: "batch0")
+    // Hidden size mismatch
+    expectEngineError(try MLMultiArray(shape: [1, 5, 3], dataType: .float32), hiddenSize: 4, containing: ["'encoder'", "hidden size mismatch", "[1, 5, 3]", "expected 4"], label: "hiddenMismatch")
+    // Unsupported dtype (int32)
+    expectEngineError(try MLMultiArray(shape: [1, 4, 3], dataType: .int32), hiddenSize: 4, containing: ["'encoder'", "unexpected layout", "[1, 4, 3]", "int32"], label: "int32")
+    // Zero and negative strides on hidden and time axes
+    for (strides, label) in [([12, 0, 1], "zeroHiddenStride"), ([12, 3, 0], "zeroTimeStride"), ([12, -1, 1], "negativeHiddenStride"), ([12, 3, -2], "negativeTimeStride")] {
+        let bad = try makeCustomStridedArray(shape: [1, 4, 3], strides: strides, dataType: .float32, storageCount: 16, fill: Float(0))
+        expectEngineError(bad.array, hiddenSize: 4, containing: ["'encoder'", "unexpected strides", "\(strides)", "[1, 4, 3]", "float32"], label: label)
     }
 }
 
@@ -177,4 +332,40 @@ private final class FakeCompiler {
     #expect(half.dataType == .float16)
     #expect((0..<6).map { half[$0].floatValue } == [0.5, 1.5, 2.5, 3.5, 4.5, 5.5])
     #expect(try converted(source, to: .float32, feature: "test") === source)
+    #expect(try converted(half, to: .float16, feature: "test") === half)
+
+    // Strided float16 -> float32 conversion.
+    let stridedHalf = try makeCustomStridedArray(shape: [1, 2, 3], strides: [40, 10, 2], dataType: .float16, storageCount: 40, fill: floatToHalf(-1))
+    for row in 0..<2 { for col in 0..<3 { stridedHalf.buffer[row * 10 + col * 2] = floatToHalf(Float(row * 10 + col) + 0.25) } }
+    let backToFloat = try converted(stridedHalf.array, to: .float32, feature: "mel")
+    #expect(backToFloat.dataType == .float32)
+    let backValues = (0..<2).flatMap { row in
+        (0..<3).map { col in backToFloat[[0, row as NSNumber, col as NSNumber]].floatValue }
+    }
+    #expect(backValues == [0.25, 1.25, 2.25, 10.25, 11.25, 12.25])
+
+    // Unsupported source dtype fails with EngineHostError(.engine).
+    let intArray = try MLMultiArray(shape: [1, 2], dataType: .int32)
+    do {
+        _ = try converted(intArray, to: .float16, feature: "mel_input")
+        Issue.record("expected conversion error")
+    } catch let error as EngineHostError {
+        #expect(error.code == .engine)
+        #expect(!error.retryable)
+        #expect(error.message.contains("mel_input"))
+        #expect(error.message.contains("[1, 2]"))
+        #expect(error.message.contains("int32"))
+        #expect(error.message.contains("float16"))
+    }
+}
+
+@Test func alignedArrayHandlesMultipleOf16AndFloat16() throws {
+    let exact = try makeAlignedArray(shape: [1, 4, 16], dataType: .float32)
+    #expect(exact.strides.map(\.intValue) == [64, 16, 1])
+    #expect(Int(bitPattern: exact.dataPointer) % 64 == 0)
+
+    let half = try makeAlignedArray(shape: [1, 4, 3], dataType: .float16)
+    #expect(half.strides.map(\.intValue) == [64, 16, 1])
+    #expect(Int(bitPattern: half.dataPointer) % 64 == 0)
+    #expect(half.dataType == .float16)
 }

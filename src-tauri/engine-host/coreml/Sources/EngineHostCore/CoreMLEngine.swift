@@ -436,7 +436,7 @@ public final class CoreMLEngine: EngineBackend {
         return try makeComputeUnits(value)
     }
 
-    private func makeComputeUnits(_ name: String) throws -> MLComputeUnits {
+    func makeComputeUnits(_ name: String) throws -> MLComputeUnits {
         switch name {
         case "ane": return .cpuAndNeuralEngine
         case "gpu": return .cpuAndGPU
@@ -542,7 +542,7 @@ public final class CoreMLEngine: EngineBackend {
         return sha256Data(entries)
     }
 
-    private func loadVocabulary(at url: URL) throws -> [Int: String] {
+    func loadVocabulary(at url: URL) throws -> [Int: String] {
         let data = try Data(contentsOf: url)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw EngineHostError(code: .modelLoadFailed, message: "Vocabulary is not a JSON object")
@@ -682,7 +682,7 @@ public final class CoreMLEngine: EngineBackend {
         return Int(array.dataPointer.bindMemory(to: Int32.self, capacity: array.count)[0])
     }
 
-    private func readSamples(request: WindowRequest, paddedTo count: Int) throws -> [Float] {
+    func readSamples(request: WindowRequest, paddedTo count: Int) throws -> [Float] {
         let byteOffset = request.offsetSamples.multipliedReportingOverflow(by: 4)
         let byteCount = request.numSamples.multipliedReportingOverflow(by: 4)
         guard !byteOffset.overflow, !byteCount.overflow else {
@@ -778,7 +778,7 @@ public final class CoreMLEngine: EngineBackend {
         return (tokens, boost == nil ? nil : session.boostActive, boost == nil ? nil : session.boostReason, boostMicroseconds)
     }
 
-    private func checkCancelled(_ isCancelled: () -> Bool) throws {
+    func checkCancelled(_ isCancelled: () -> Bool) throws {
         if isCancelled() { throw EngineHostError(code: .cancelled, message: "Transcription was cancelled") }
     }
 }
