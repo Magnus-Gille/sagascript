@@ -14,10 +14,10 @@
 //! `Language::Auto` without error or network requests (ADR 0002).
 
 use crate::error::DictationError;
-use crate::machine;
 use crate::models::{FileModel, Language, WhisperModel};
 use crate::settings::{FileModelPreference, Settings, SettingsError};
 use crate::transcription::diagnostics::LanguageDetection;
+use crate::transcription::{model as whisper_model, pianissimo_backend, pianissimo_model};
 
 use super::language_detection::{
     accurate_language_detection_model, neutral_language_detection_model, DetectorLoader,
@@ -249,11 +249,17 @@ pub fn should_auto_route_file(
         .is_none_or(|pref| *pref == FileModelPreference::Auto)
 }
 
+fn file_model_ready(choice: FileModel) -> bool {
+    match choice {
+        FileModel::Whisper(whisper) => whisper_model::is_model_downloaded(whisper),
+        FileModel::Pianissimo(model) => pianissimo_model::is_downloaded(model),
+    }
+}
+
 /// Returns whether this machine has at least one neutral language-detection
 /// model ready on disk.
 pub fn has_ready_language_detector() -> bool {
-    neutral_language_detection_model(|model| machine::file_model_ready(FileModel::Whisper(model)))
-        .is_some()
+    neutral_language_detection_model(|model| file_model_ready(FileModel::Whisper(model))).is_some()
 }
 
 /// Detect the spoken language of `audio` locally and route to the best ready
@@ -293,8 +299,8 @@ pub fn detect_and_route_file_model_cancellable(
         configured_language,
         audio,
         allow_pianissimo,
-        machine::pianissimo_supported(),
-        &machine::file_model_ready,
+        pianissimo_backend::runtime_supported_on_this_os(),
+        &file_model_ready,
         check_cancel,
     )
 }
