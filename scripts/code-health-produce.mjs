@@ -18,11 +18,14 @@ import {
   parseWorkflowJobIds,
   repoSourcePath,
   sha256,
+  stripCustomMetrics,
+  validateCustomMetrics,
   wholeSecondUtc,
 } from "./lib/code-health-producer.mjs";
 import { validateObjective } from "./lib/code-health-objective.mjs";
 import { summarizeCohorts } from "./ci-cohort-timings.mjs";
 import { summarizeRun } from "./ci-run-timings.mjs";
+import { collectSagascriptMetrics, measurePrCiWallTime } from "./code-health-sagascript-metrics.mjs";
 import { canonical } from "./lib/code-health-schema.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -1425,6 +1428,39 @@ async function collectCi(observedAt) {
         cohorts: timingCohorts,
       });
       const unavailableReason = ciCohortUnavailableReason(cohort);
+      const ciWallTime = measurePrCiWallTime(
+        apiRuns.map((run) => ({
+          createdAt: run.created_at,
+          updatedAt: run.updated_at,
+          status: run.status,
+          conclusion: run.conclusion,
+        })),
+      );
+      if (ciWallTime.status === "measured") {
+        measurementsByScope[scopeName].pr_ci_wall_time_p50 = {
+          status: "measured",
+          payload: {
+            value: ciWallTime.p50_minutes,
+            details: {
+              p90_minutes: ciWallTime.p90_minutes,
+              min_minutes: ciWallTime.min_minutes,
+              max_minutes: ciWallTime.max_minutes,
+              sample_size: ciWallTime.sample_size,
+              excluded_reruns: ciWallTime.excluded_reruns,
+            },
+          },
+          included_refs: [payload.run_inventory_ref],
+          excluded_refs: [],
+          tool: CI_API_TOOL,
+          command: "scripts/code-health-sagascript-metrics.mjs#measurePrCiWallTime",
+          scope_policy: {
+            workflow: config.ci.workflow,
+            branch: config.ci.branch,
+            event: config.ci.event,
+            window_days: config.ci.window_days,
+          },
+        };
+      }
       if (unavailableReason) return { unavailable: true, reason: unavailableReason, incomplete_runs: cohort.incomplete_runs };
       void workflowRef;
       return {
@@ -1515,6 +1551,109 @@ function validateCiRunContext(commitSha) {
   return context;
 }
 
+const SAGASCRIPT_METRICS_TOOL = Object.freeze({ name: "sagascript-metrics", version: "1.0" });
+
+export function buildSagascriptCustomMeasurements(report, reportRef = "ref:sagascript-metrics-report") {
+  const m = report?.metrics ?? {};
+  const out = {};
+
+  if (m.clippy_policy_debt?.status === "measured") {
+    out.clippy_policy_debt = {
+      status: "measured",
+      payload: {
+        value: m.clippy_policy_debt.total,
+        details: {
+          unwrap_used: m.clippy_policy_debt.by_lint?.unwrap_used ?? 0,
+          expect_used: m.clippy_policy_debt.by_lint?.expect_used ?? 0,
+          too_many_lines: m.clippy_policy_debt.by_lint?.too_many_lines ?? 0,
+          cognitive_complexity: m.clippy_policy_debt.by_lint?.cognitive_complexity ?? 0,
+        },
+      },
+      included_refs: [reportRef],
+      excluded_refs: [],
+      tool: SAGASCRIPT_METRICS_TOOL,
+      command: "node scripts/code-health-sagascript-metrics.mjs#measureClippyPolicyDebt",
+      scope_policy: { metric: "clippy_policy_debt", source: m.clippy_policy_debt.source },
+    };
+  }
+
+  if (m.architecture_drift?.status === "measured") {
+    const uncalled = m.architecture_drift.commands_without_caller_count;
+    const bullets = m.architecture_drift.known_drift_bullets;
+    out.architecture_drift = {
+      status: "measured",
+      payload: {
+        value: uncalled + bullets,
+        details: {
+          commands_without_caller: uncalled,
+          known_drift_bullets: bullets,
+        },
+      },
+      included_refs: [reportRef],
+      excluded_refs: [],
+      tool: SAGASCRIPT_METRICS_TOOL,
+      command: "node scripts/code-health-sagascript-metrics.mjs#measureArchitectureDrift",
+      scope_policy: { metric: "architecture_drift", sources: m.architecture_drift.sources },
+    };
+  }
+
+  if (m.repo_wide_size?.status === "measured") {
+    out.repo_wide_large_files = {
+      status: "measured",
+      payload: {
+        value: m.repo_wide_size.files_over_threshold,
+        denominator: m.repo_wide_size.total_files,
+        threshold: m.repo_wide_size.line_threshold,
+        details: {
+          total_files: m.repo_wide_size.total_files,
+          total_lines: m.repo_wide_size.total_lines,
+        },
+      },
+      included_refs: [reportRef],
+      excluded_refs: [],
+      tool: SAGASCRIPT_METRICS_TOOL,
+      command: "node scripts/code-health-sagascript-metrics.mjs#measureRepoWideSize",
+      scope_policy: { metric: "repo_wide_large_files", line_threshold: m.repo_wide_size.line_threshold },
+    };
+  }
+
+  const pipe = m.audio_ai_pipeline_health;
+  if (pipe?.status === "measured" && typeof pipe.peak_memory_bytes === "number" && Number.isFinite(pipe.peak_memory_bytes)) {
+    const peakMib = Number((pipe.peak_memory_bytes / (1024 * 1024)).toFixed(1));
+    const details = {};
+    if (typeof pipe.wall_seconds === "number" && Number.isFinite(pipe.wall_seconds)) details.wall_seconds = pipe.wall_seconds;
+    if (typeof pipe.der_collar_0_25 === "number" && Number.isFinite(pipe.der_collar_0_25)) details.der_collar_0_25 = pipe.der_collar_0_25;
+    if (typeof pipe.der_collar_0_00 === "number" && Number.isFinite(pipe.der_collar_0_00)) details.der_collar_0_00 = pipe.der_collar_0_00;
+    if (typeof pipe.speaker_count === "number" && Number.isFinite(pipe.speaker_count)) details.speaker_count = pipe.speaker_count;
+    out.audio_ai_pipeline_rss_mib = {
+      status: "measured",
+      payload: {
+        value: peakMib,
+        ...(Object.keys(details).length ? { details } : {}),
+      },
+      included_refs: [reportRef],
+      excluded_refs: [],
+      tool: SAGASCRIPT_METRICS_TOOL,
+      command: "node scripts/code-health-sagascript-metrics.mjs#measureAudioAiPipelineHealth",
+      scope_policy: { metric: "audio_ai_pipeline_rss_mib", source: pipe.source },
+    };
+  }
+
+  return out;
+}
+
+function collectSagascriptCustomMetrics() {
+  const result = recordCollector("sagascript-custom-metrics", "1.0", () => {
+    const report = collectSagascriptMetrics({ repoRoot: REPO_ROOT });
+    const reportRef = "ref:sagascript-metrics-report";
+    addEvidenceFile("evidence/sagascript-metrics.json", report, reportRef);
+    return buildSagascriptCustomMeasurements(report, reportRef);
+  });
+  if (result.status === "measured") {
+    Object.assign(measurementsByScope["rust-core"], result.value);
+  }
+}
+
 async function main() {
   const options = parseProducerOptions(process.argv.slice(2));
   if (options.help) {
@@ -1582,6 +1721,7 @@ async function main() {
 
       const knipPath = process.env.CODE_HEALTH_KNIP ?? (TOOL_DIR ? join(TOOL_DIR, "knip") : "knip");
       collectKnip(tempRoot, knipPath);
+      collectSagascriptCustomMetrics();
     }
 
     let ciRuntime = null;
@@ -1624,9 +1764,12 @@ async function main() {
       config,
     });
     for (const snapshot of bundle.snapshots) {
-      const validation = validateObjective(schema, snapshot);
-      if (!validation.valid)
-        throw new Error(`objective snapshot ${snapshot.snapshot_id} failed schema or semantic conformance: ${JSON.stringify(validation)}`);
+      const validation = validateObjective(schema, stripCustomMetrics(snapshot));
+      const customValidation = validateCustomMetrics(snapshot);
+      if (!validation.valid || !customValidation.valid)
+        throw new Error(
+          `objective snapshot ${snapshot.snapshot_id} failed schema or semantic conformance: ${JSON.stringify({ ...validation, customErrors: customValidation.errors })}`,
+        );
     }
     assertNoAbsoluteArtifactPaths(bundle);
     mkdirSync(outputDir, { recursive: true, mode: 0o700 });

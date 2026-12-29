@@ -19,9 +19,12 @@ import {
   parseRustComplexity,
   wholeSecondUtc,
   sha256,
+  stripCustomMetrics,
+  validateCustomMetrics,
 } from "./lib/code-health-producer.mjs";
 import {
   CI_API_TOOL,
+  buildSagascriptCustomMeasurements,
   collectFirstAttemptMetadata,
   collectRustCliCoverage,
   command,
@@ -30,6 +33,7 @@ import {
   paginateAsync,
   safeFailureDiagnostic as safeProducerFailureDiagnostic,
 } from "./code-health-produce.mjs";
+import { collectSagascriptMetrics } from "./code-health-sagascript-metrics.mjs";
 import { validateObjective, validateObjectiveSeries } from "./lib/code-health-objective.mjs";
 import { seriesKey } from "./lib/code-health-policy.mjs";
 import { summarizeCohorts } from "./ci-cohort-timings.mjs";
@@ -776,8 +780,9 @@ test("measured CI cohort uses a schema-safe tool identity", () => {
       },
     },
   );
-  const validation = validateObjective(schema, objective);
+  const validation = validateObjective(schema, stripCustomMetrics(objective));
   assert.equal(validation.valid, true, validation.schemaErrors.join("; "));
+  assert.equal(validateCustomMetrics(objective).valid, true);
 });
 
 test("async CI metadata preserves the 89-run current-configuration attempt-1 cohort with bounded concurrency", async () => {
@@ -971,8 +976,9 @@ test("async CI metadata preserves the 89-run current-configuration attempt-1 coh
         },
       },
     );
-    const validation = validateObjective(schema, objective);
+    const validation = validateObjective(schema, stripCustomMetrics(objective));
     assert.equal(validation.valid, true, validation.schemaErrors.join("; "));
+    assert.equal(validateCustomMetrics(objective).valid, true);
   } finally {
     request.close();
   }
@@ -1294,7 +1300,8 @@ test("empty current CI cohort remains unknown while incomplete failed evidence r
   assert.equal(empty.metrics.ci_first_attempt.status, "unknown");
   assert.equal(empty.metrics.ci_first_attempt.reason, "not-collected");
   assert.equal(empty.metrics.ci_first_attempt.payload, null);
-  assert.equal(validateObjective(schema, empty).valid, true);
+  assert.equal(validateObjective(schema, stripCustomMetrics(empty)).valid, true);
+  assert.equal(validateCustomMetrics(empty).valid, true);
   const incomplete = createObjective(scope, context, { ci_first_attempt: ciUnavailableMeasurement("incomplete-input") });
   assert.equal(incomplete.metrics.ci_first_attempt.status, "failed");
   assert.equal(incomplete.metrics.ci_first_attempt.reason, "incomplete-input");
@@ -1485,8 +1492,43 @@ test("contract scope registry creates six exact-schema snapshots with distinct s
       }),
     ),
   }));
-  assert.equal(new Set(scopes.flatMap((scope) => Object.values(scope.slots).map((slot) => slot.slot_ref))).size, 30);
+  assert.equal(new Set(scopes.flatMap((scope) => Object.values(scope.slots).map((slot) => slot.slot_ref))).size, 35);
   for (const snapshot of snapshots) assert.equal(validateObjective(schema, snapshot).valid, true);
+});
+
+test("Sagascript custom metrics assemble into valid report bundle envelopes (SAGA-621)", () => {
+  const report = collectSagascriptMetrics({ repoRoot });
+  const reportRef = "ref:sagascript-metrics-report";
+  const customMeasurements = buildSagascriptCustomMeasurements(report, reportRef);
+  assert.deepEqual(Object.keys(customMeasurements).sort(), [
+    "architecture_drift",
+    "audio_ai_pipeline_rss_mib",
+    "clippy_policy_debt",
+    "repo_wide_large_files",
+  ]);
+  const bundle = assembleReportBundle({
+    scopes: config.scopes,
+    measurementsByScope: { "rust-core": customMeasurements },
+    context: { commitSha: commit, observedAt, runRef: "ref:github-run-999-attempt-1", attempt: 1 },
+    evidenceFiles: { "evidence/sagascript-metrics.json": report },
+    evidenceRefs: {
+      [reportRef]: { kind: "artifact-file", path: "evidence/sagascript-metrics.json" },
+      "ref:github-run-999-attempt-1": { kind: "github-run", run_id: 999, attempt: 1 },
+    },
+    config,
+  });
+  for (const snapshot of bundle.snapshots) {
+    const res = validateObjective(schema, stripCustomMetrics(snapshot));
+    const customRes = validateCustomMetrics(snapshot);
+    assert.equal(res.valid, true, JSON.stringify(res));
+    assert.equal(customRes.valid, true, JSON.stringify(customRes));
+  }
+  const rustCore = bundle.snapshots.find((s) => s.custom_metrics?.clippy_policy_debt);
+  assert.ok(rustCore, "rust-core snapshot should carry custom_metrics");
+  assert.equal(rustCore.custom_metrics.clippy_policy_debt.status, "measured");
+  assert.equal(rustCore.custom_metrics.architecture_drift.status, "measured");
+  assert.equal(rustCore.custom_metrics.repo_wide_large_files.status, "measured");
+  assert.equal(rustCore.custom_metrics.audio_ai_pipeline_rss_mib.status, "measured");
 });
 
 test("snapshot identities distinguish collections and attempts while replaying the same artifact", () => {
@@ -1510,7 +1552,7 @@ test("snapshot identities distinguish collections and attempts while replaying t
   assert.notEqual(first.snapshot_id, rerun.snapshot_id);
   assert.notEqual(first.snapshot_id, otherRun.snapshot_id);
   assert.notEqual(first.snapshot_id, sameCommitPrefix.snapshot_id);
-  const admission = validateObjectiveSeries(schema, [first, replay, rerun, otherRun, sameCommitPrefix]);
+  const admission = validateObjectiveSeries(schema, [first, replay, rerun, otherRun, sameCommitPrefix].map(stripCustomMetrics));
   assert.equal(admission.valid, true, admission.errors.join("; "));
   assert.equal(admission.replayCount, 1);
 });
@@ -1547,8 +1589,14 @@ test("scope digest tracks registered policy rather than changing population memb
     ...scopePolicy,
     excluded_paths: ["generated/**", "vendor/**"],
   });
-  assert.equal(seriesKey(schema, first, "complex_functions"), seriesKey(schema, changedPopulation, "complex_functions"));
-  assert.notEqual(seriesKey(schema, first, "complex_functions"), seriesKey(schema, changedPolicy, "complex_functions"));
+  assert.equal(
+    seriesKey(schema, stripCustomMetrics(first), "complex_functions"),
+    seriesKey(schema, stripCustomMetrics(changedPopulation), "complex_functions"),
+  );
+  assert.notEqual(
+    seriesKey(schema, stripCustomMetrics(first), "complex_functions"),
+    seriesKey(schema, stripCustomMetrics(changedPolicy), "complex_functions"),
+  );
   assert.deepEqual(first.metrics.complex_functions.population.included_refs, ["ref:function-a"]);
   assert.deepEqual(changedPopulation.metrics.complex_functions.population.included_refs, ["ref:function-a", "ref:function-b"]);
 });
@@ -1572,7 +1620,10 @@ test("report transport uses the root manifest shape and rejects unresolved popul
   ]);
   assert.equal(bundle.manifest.snapshots.length, 6);
   assert.equal(bundle.evidenceIndex.version, "1.0");
-  for (const snapshot of bundle.snapshots) assert.equal(validateObjective(schema, snapshot).valid, true);
+  for (const snapshot of bundle.snapshots) {
+    assert.equal(validateObjective(schema, stripCustomMetrics(snapshot)).valid, true);
+    assert.equal(validateCustomMetrics(snapshot).valid, true);
+  }
   assert.throws(
     () =>
       assembleReportBundle({

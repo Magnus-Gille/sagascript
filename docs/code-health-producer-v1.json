@@ -167,6 +167,43 @@
     "gates": "report-only; no existing CI, release, signing or deployment job consumes this report",
     "raw_tool_output": "task-temporary only; uploaded artifacts contain sanitized summaries and relative source paths"
   },
+  "custom_metrics": {
+    "clippy_policy_debt": {
+      "label": "Clippy Policy Debt",
+      "short_label": "Clippy Debt",
+      "help": "Total policy-lint baseline count across Rust crates (src-tauri/clippy-policy-baseline.json).",
+      "unit": "warnings",
+      "direction": "lower_is_better"
+    },
+    "architecture_drift": {
+      "label": "Architecture Drift",
+      "short_label": "Arch Drift",
+      "help": "Known architecture drift bullets (docs/ARCHITECTURE.md section 6) plus uncalled Tauri commands.",
+      "unit": "items",
+      "direction": "lower_is_better"
+    },
+    "repo_wide_large_files": {
+      "label": "Files Over 500 Lines",
+      "short_label": "Large Files",
+      "help": "Non-test Rust, TypeScript, and Svelte source files exceeding 500 lines.",
+      "unit": "files",
+      "direction": "lower_is_better"
+    },
+    "audio_ai_pipeline_rss_mib": {
+      "label": "Pipeline Peak Memory",
+      "short_label": "Peak RSS",
+      "help": "Peak memory footprint (MiB) on the pinned SoU40 diarization reference receipt.",
+      "unit": "MiB",
+      "direction": "lower_is_better"
+    },
+    "pr_ci_wall_time_p50": {
+      "label": "CI Wall Time p50",
+      "short_label": "CI p50",
+      "help": "Rolling median wall-clock duration (minutes) of successful CI runs in the 28-day cohort.",
+      "unit": "min",
+      "direction": "lower_is_better"
+    }
+  },
   "scopes": [
     {
       "name": "rust-core",
@@ -175,7 +212,11 @@
         "unused_candidates": {"slot_ref": "ref:slot-rust-unused-candidates-v1", "language": "rust", "platform": "multi-platform-source", "feature_refs": [], "status": "unsupported", "reason": "unsupported-tool", "metric_version": "rust-unused-v1", "scope_version": "rust-dead-code-v1", "freshness_days": 10},
         "coverage": {"slot_ref": "ref:slot-rust-core-coverage-v1", "language": "rust", "platform": "macos", "feature_refs": ["ref:feature-rust-core-no-default"], "status": "measured", "metric_version": "rust-lines-v1", "scope_version": "rust-core-no-default-exported-v1", "freshness_days": 10},
         "ci_first_attempt": {"slot_ref": "ref:slot-rust-ci-first-attempt-v1", "language": "rust", "platform": "multi-platform-source", "feature_refs": [], "status": "unsupported", "reason": "unsupported-tool", "metric_version": "rust-ci-v1", "scope_version": "rust-ci-not-applicable-v1", "freshness_days": 2},
-        "confirmed_regressions": {"slot_ref": "ref:slot-rust-confirmed-regressions-v1", "language": "rust", "platform": "multi-platform-source", "feature_refs": [], "status": "unsupported", "reason": "unsupported-tool", "metric_version": "rust-release-v1", "scope_version": "rust-release-not-applicable-v1", "freshness_days": 10}
+        "confirmed_regressions": {"slot_ref": "ref:slot-rust-confirmed-regressions-v1", "language": "rust", "platform": "multi-platform-source", "feature_refs": [], "status": "unsupported", "reason": "unsupported-tool", "metric_version": "rust-release-v1", "scope_version": "rust-release-not-applicable-v1", "freshness_days": 10},
+        "clippy_policy_debt": {"slot_ref": "ref:slot-rust-core-clippy-policy-debt-v1", "language": "rust", "platform": "multi-platform-source", "feature_refs": [], "status": "measured", "unit": "warnings", "metric_version": "sagascript-clippy-debt-v1", "scope_version": "rust-clippy-baseline-v1", "freshness_days": 10},
+        "architecture_drift": {"slot_ref": "ref:slot-rust-core-architecture-drift-v1", "language": "rust", "platform": "multi-platform-source", "feature_refs": [], "status": "measured", "unit": "items", "metric_version": "sagascript-arch-drift-v1", "scope_version": "architecture-section-6-v1", "freshness_days": 10},
+        "repo_wide_large_files": {"slot_ref": "ref:slot-rust-core-repo-wide-large-files-v1", "language": "rust", "platform": "multi-platform-source", "feature_refs": [], "status": "measured", "unit": "files", "metric_version": "sagascript-large-files-v1", "scope_version": "repo-non-test-gt500-v1", "freshness_days": 10},
+        "audio_ai_pipeline_rss_mib": {"slot_ref": "ref:slot-rust-core-audio-ai-pipeline-rss-v1", "language": "rust", "platform": "multi-platform-source", "feature_refs": [], "status": "measured", "unit": "MiB", "metric_version": "sagascript-pipeline-rss-v1", "scope_version": "sou40-pinned-receipt-v1", "freshness_days": 10}
       }
     },
     {
@@ -225,7 +266,8 @@
         "unused_candidates": {"slot_ref": "ref:slot-ci-unused-candidates-v1", "language": "github-actions", "platform": "github-hosted", "feature_refs": [], "status": "unsupported", "reason": "unsupported-tool", "metric_version": "ci-unused-v1", "scope_version": "ci-unused-not-applicable-v1", "freshness_days": 10},
         "coverage": {"slot_ref": "ref:slot-ci-coverage-v1", "language": "github-actions", "platform": "github-hosted", "feature_refs": [], "status": "unsupported", "reason": "unsupported-tool", "metric_version": "ci-coverage-v1", "scope_version": "ci-coverage-not-applicable-v1", "freshness_days": 10},
         "ci_first_attempt": {"slot_ref": "ref:slot-ci-main-push-first-attempt-v1", "language": "github-actions", "platform": "github-hosted", "feature_refs": [], "status": "unknown", "reason": "not-collected", "metric_version": "gha-first-attempt-v1", "scope_version": "main-push-current-config-ci-v2", "freshness_days": 2},
-        "confirmed_regressions": {"slot_ref": "ref:slot-release-regressions-v1", "language": "repository", "platform": "github", "feature_refs": [], "status": "unknown", "reason": "incomplete-input", "metric_version": "release-regressions-v1", "scope_version": "release-review-survey-v1", "freshness_days": 10}
+        "confirmed_regressions": {"slot_ref": "ref:slot-release-regressions-v1", "language": "repository", "platform": "github", "feature_refs": [], "status": "unknown", "reason": "incomplete-input", "metric_version": "release-regressions-v1", "scope_version": "release-review-survey-v1", "freshness_days": 10},
+        "pr_ci_wall_time_p50": {"slot_ref": "ref:slot-ci-pr-wall-time-p50-v1", "language": "github-actions", "platform": "github-hosted", "feature_refs": [], "status": "unknown", "reason": "not-collected", "unit": "min", "metric_version": "sagascript-ci-p50-v1", "scope_version": "pr-ci-28d-p50-v1", "freshness_days": 2}
       }
     }
   ]

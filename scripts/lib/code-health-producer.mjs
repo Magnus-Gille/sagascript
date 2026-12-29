@@ -582,8 +582,8 @@ function sourceFor(slot, context, observation) {
   };
 }
 
-function createMetric(name, slot, context, measurement) {
-  const unit = METRIC_UNITS[name];
+function createMetric(name, slot, context, measurement, unitOverride = null) {
+  const unit = unitOverride ?? METRIC_UNITS[name];
   if (!measurement) {
     const status = slot.status === "measured" ? "unknown" : slot.status;
     const reason =
@@ -686,7 +686,7 @@ function createMetric(name, slot, context, measurement) {
   };
 }
 
-export function createObjective(scope, context, measurements = {}) {
+export function createObjective(scope, context, measurements = {}, customDefs = null) {
   if (!scope || typeof scope.name !== "string" || !scope.slots) throw new TypeError("scope registry entry is malformed");
   if (!FULL_SHA.test(context.commitSha) || !REF.test(context.runRef) || !Number.isSafeInteger(context.attempt) || context.attempt < 1) {
     throw new TypeError("objective source identity is invalid");
@@ -697,7 +697,15 @@ export function createObjective(scope, context, measurements = {}) {
     if (!slot || !REF.test(slot.slot_ref)) throw new TypeError("scope registry is missing a metric slot");
     metrics[name] = createMetric(name, slot, context, measurements[name]);
   }
-  return {
+  const customMetrics = {};
+  for (const [name, slot] of Object.entries(scope.slots)) {
+    if (METRIC_NAMES.includes(name)) continue;
+    if (!slot || !REF.test(slot.slot_ref)) throw new TypeError(`scope registry custom slot ${name} is malformed`);
+    const unit = slot.unit ?? customDefs?.[name]?.unit;
+    if (typeof unit !== "string" || !unit) throw new TypeError(`custom metric slot ${name} is missing a unit`);
+    customMetrics[name] = createMetric(name, slot, context, measurements[name], unit);
+  }
+  const objective = {
     contract_version: "1.0",
     snapshot_id:
       "ref:sagascript-" +
@@ -717,6 +725,8 @@ export function createObjective(scope, context, measurements = {}) {
     observed_at: context.observedAt,
     metrics,
   };
+  if (Object.keys(customMetrics).length > 0) objective.custom_metrics = customMetrics;
+  return objective;
 }
 
 function safeArtifactPath(path) {
@@ -745,7 +755,7 @@ export function assembleReportBundle({ scopes, measurementsByScope, context, evi
   const snapshots = [];
   const snapshotFiles = [];
   for (const scope of scopes) {
-    const snapshot = createObjective(scope, context, measurementsByScope[scope.name] ?? {});
+    const snapshot = createObjective(scope, context, measurementsByScope[scope.name] ?? {}, config.custom_metrics ?? null);
     snapshots.push(snapshot);
     snapshotFiles.push("snapshots/" + scope.name + ".json");
   }
@@ -753,7 +763,8 @@ export function assembleReportBundle({ scopes, measurementsByScope, context, evi
   for (const [key, value] of Object.entries(evidenceRefs)) addEvidence(refs, key, value);
   const registryPath = "scope-registry.json";
   for (const snapshot of snapshots) {
-    for (const metric of Object.values(snapshot.metrics)) {
+    const allMetrics = [...Object.values(snapshot.metrics), ...Object.values(snapshot.custom_metrics ?? {})];
+    for (const metric of allMetrics) {
       addEvidence(refs, metric.slot_ref, artifactRef(registryPath));
       if (metric.source)
         addEvidence(refs, metric.source.run_ref, evidenceRefs[metric.source.run_ref] ?? artifactRef("evidence/collection-overhead.json"));
@@ -837,6 +848,59 @@ export function assertNoAbsoluteArtifactPaths(bundle) {
     }
   };
   values.forEach(visit);
+}
+
+export function stripCustomMetrics(objective) {
+  if (!objective || typeof objective !== "object" || Array.isArray(objective) || !Object.hasOwn(objective, "custom_metrics")) {
+    return objective;
+  }
+  const copy = { ...objective };
+  delete copy.custom_metrics;
+  return copy;
+}
+
+export function validateCustomMetrics(objective) {
+  if (!Object.hasOwn(objective, "custom_metrics") || objective.custom_metrics === undefined) {
+    return { valid: true, errors: [] };
+  }
+  const errors = [];
+  const custom = objective.custom_metrics;
+  if (!custom || typeof custom !== "object" || Array.isArray(custom)) {
+    return { valid: false, errors: ["$.custom_metrics: must be an object"] };
+  }
+  for (const [name, metric] of Object.entries(custom)) {
+    const p = `$.custom_metrics.${name}`;
+    if (METRIC_NAMES.includes(name) || !/^[a-z][a-z0-9_]{1,63}$/.test(name)) {
+      errors.push(`${p}: invalid custom metric identifier`);
+      continue;
+    }
+    if (!metric || typeof metric !== "object" || Array.isArray(metric)) {
+      errors.push(`${p}: must be an object`);
+      continue;
+    }
+    if (!["measured", "unknown", "unsupported", "failed", "stale"].includes(metric.status)) {
+      errors.push(`${p}.status: invalid status`);
+    }
+    if (Date.parse(metric.observed_at) > Date.parse(objective.observed_at)) {
+      errors.push(`${p}.observed_at: cannot be later than objective observed_at`);
+    }
+    if (metric.status === "measured") {
+      if (!metric.source) errors.push(`${p}.source: measured custom metric requires source`);
+      if (!metric.population) errors.push(`${p}.population: measured custom metric requires population`);
+      if (metric.reason !== null) errors.push(`${p}.reason: measured custom metric must have null reason`);
+      if (
+        !metric.payload ||
+        typeof metric.payload !== "object" ||
+        typeof metric.payload.value !== "number" ||
+        !Number.isFinite(metric.payload.value)
+      ) {
+        errors.push(`${p}.payload.value: must be a finite number`);
+      }
+    } else if (metric.payload !== null) {
+      errors.push(`${p}.payload: non-measured custom metric must have null payload`);
+    }
+  }
+  return { valid: errors.length === 0, errors };
 }
 
 export function repoSourcePath(filePath, repoRoot) {
