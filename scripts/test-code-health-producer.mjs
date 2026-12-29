@@ -1529,6 +1529,53 @@ test("Sagascript custom metrics assemble into valid report bundle envelopes (SAG
   assert.equal(rustCore.custom_metrics.architecture_drift.status, "measured");
   assert.equal(rustCore.custom_metrics.repo_wide_large_files.status, "measured");
   assert.equal(rustCore.custom_metrics.audio_ai_pipeline_rss_mib.status, "measured");
+
+  // Pure fixture test: malformed or unmeasured sub-metrics downgrade gracefully to failed/incomplete-input.
+  const degraded = buildSagascriptCustomMeasurements(
+    {
+      metrics: {
+        clippy_policy_debt: { status: "measured", total: Number.NaN },
+        architecture_drift: { status: "unknown", reason: "missing-source" },
+        repo_wide_size: { status: "measured", files_over_threshold: 1, total_files: 0, line_threshold: 500, total_lines: 0 },
+        audio_ai_pipeline_health: { status: "measured", peak_memory_bytes: null },
+      },
+    },
+    reportRef,
+  );
+  for (const key of ["clippy_policy_debt", "architecture_drift", "repo_wide_large_files", "audio_ai_pipeline_rss_mib"]) {
+    assert.deepEqual(degraded[key], { status: "failed", reason: "incomplete-input" });
+  }
+  const degradedBundle = assembleReportBundle({
+    scopes: config.scopes,
+    measurementsByScope: {
+      "rust-core": degraded,
+      "ci-release": {
+        ci_wall_time_p50: {
+          status: "measured",
+          payload: { value: 14.2, details: { p90_minutes: 18.5, sample_size: 12 } },
+          included_refs: [reportRef],
+          excluded_refs: [],
+          tool: CI_API_TOOL,
+          command: "node scripts/code-health-sagascript-metrics.mjs#measurePrCiWallTime",
+          scope_policy: { workflow: config.ci.workflow, branch: config.ci.branch, event: config.ci.event },
+        },
+      },
+    },
+    context: { commitSha: commit, observedAt, runRef: "ref:github-run-999-attempt-1", attempt: 1 },
+    evidenceFiles: { "evidence/sagascript-metrics.json": report },
+    evidenceRefs: {
+      [reportRef]: { kind: "artifact-file", path: "evidence/sagascript-metrics.json" },
+      "ref:github-run-999-attempt-1": { kind: "github-run", run_id: 999, attempt: 1 },
+    },
+    config,
+  });
+  for (const snapshot of degradedBundle.snapshots) {
+    assert.equal(validateObjective(schema, stripCustomMetrics(snapshot)).valid, true);
+    assert.equal(validateCustomMetrics(snapshot).valid, true);
+  }
+  const ciRelease = degradedBundle.snapshots.find((s) => s.custom_metrics?.ci_wall_time_p50);
+  assert.equal(ciRelease.custom_metrics.ci_wall_time_p50.status, "measured");
+  assert.equal(ciRelease.custom_metrics.ci_wall_time_p50.payload.value, 14.2);
 });
 
 test("snapshot identities distinguish collections and attempts while replaying the same artifact", () => {

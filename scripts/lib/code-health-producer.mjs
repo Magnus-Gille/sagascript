@@ -859,7 +859,20 @@ export function stripCustomMetrics(objective) {
   return copy;
 }
 
+const CUSTOM_REASONS = new Set([
+  "not-collected",
+  "unsupported-tool",
+  "scope-unavailable",
+  "incomplete-input",
+  "producer-error",
+  "stale-source",
+  "redacted",
+]);
+
 export function validateCustomMetrics(objective) {
+  if (!objective || typeof objective !== "object" || Array.isArray(objective)) {
+    return { valid: false, errors: ["$: objective must be an object"] };
+  }
   if (!Object.hasOwn(objective, "custom_metrics") || objective.custom_metrics === undefined) {
     return { valid: true, errors: [] };
   }
@@ -868,6 +881,7 @@ export function validateCustomMetrics(objective) {
   if (!custom || typeof custom !== "object" || Array.isArray(custom)) {
     return { valid: false, errors: ["$.custom_metrics: must be an object"] };
   }
+  const objectiveMs = Date.parse(objective.observed_at);
   for (const [name, metric] of Object.entries(custom)) {
     const p = `$.custom_metrics.${name}`;
     if (METRIC_NAMES.includes(name) || !/^[a-z][a-z0-9_]{1,63}$/.test(name)) {
@@ -878,11 +892,13 @@ export function validateCustomMetrics(objective) {
       errors.push(`${p}: must be an object`);
       continue;
     }
+    if (!REF.test(metric.slot_ref)) errors.push(`${p}.slot_ref: invalid slot reference`);
     if (!["measured", "unknown", "unsupported", "failed", "stale"].includes(metric.status)) {
       errors.push(`${p}.status: invalid status`);
     }
-    if (Date.parse(metric.observed_at) > Date.parse(objective.observed_at)) {
-      errors.push(`${p}.observed_at: cannot be later than objective observed_at`);
+    const metricMs = Date.parse(metric.observed_at);
+    if (!Number.isFinite(metricMs) || (Number.isFinite(objectiveMs) && metricMs > objectiveMs)) {
+      errors.push(`${p}.observed_at: must be a valid timestamp not later than objective observed_at`);
     }
     if (metric.status === "measured") {
       if (!metric.source) errors.push(`${p}.source: measured custom metric requires source`);
@@ -896,8 +912,9 @@ export function validateCustomMetrics(objective) {
       ) {
         errors.push(`${p}.payload.value: must be a finite number`);
       }
-    } else if (metric.payload !== null) {
-      errors.push(`${p}.payload: non-measured custom metric must have null payload`);
+    } else {
+      if (metric.payload !== null) errors.push(`${p}.payload: non-measured custom metric must have null payload`);
+      if (!CUSTOM_REASONS.has(metric.reason)) errors.push(`${p}.reason: invalid non-measured reason`);
     }
   }
   return { valid: errors.length === 0, errors };
