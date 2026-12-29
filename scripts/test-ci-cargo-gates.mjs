@@ -13,6 +13,7 @@ import {
   RELEASE_GUARD_PROOF,
   REPO_ROOT,
   COMPILING_SUBCOMMANDS,
+  DEV_CODEC_OPT_OVERRIDES,
   DEV_DEPS_OVERRIDE,
   cargoArgv,
   commandOf,
@@ -92,13 +93,40 @@ test("each lane runs exactly the expected cargo commands, in order", () => {
 
 test("every compiling gate runs with the dev-profile dependency override CI needs (SAGA-546, SAGA-399)", () => {
   assert.equal(DEV_DEPS_OVERRIDE, 'profile.dev.package."*".opt-level=0');
+  assert.deepEqual(DEV_CODEC_OPT_OVERRIDES, [
+    "profile.dev.package.flacenc.opt-level=2",
+    "profile.dev.package.symphonia-bundle-flac.opt-level=2",
+    "profile.dev.package.symphonia-core.opt-level=2",
+    "profile.dev.package.rubato.opt-level=2",
+  ]);
+  // Every named codec override must match a real package in src-tauri/Cargo.lock so Cargo never
+  // silently ignores a typo.
+  const lockText = readFileSync(join(REPO_ROOT, "src-tauri/Cargo.lock"), "utf8");
+  for (const override of DEV_CODEC_OPT_OVERRIDES) {
+    const match = /^profile\.dev\.package\.([^.]+)\.opt-level=\d+$/.exec(override);
+    assert.ok(match, `unexpected override syntax: ${override}`);
+    assert.ok(lockText.includes(`name = "${match[1]}"`), `${match[1]} must exist in src-tauri/Cargo.lock`);
+  }
   for (const gate of GATES) {
     const argv = cargoArgv(gate);
     if (COMPILING_SUBCOMMANDS.includes(gate.args[0])) {
-      // One argv element right after the subcommand, so it precedes any `--` and needs no shell quoting.
-      assert.deepEqual(argv.slice(0, 3), [gate.args[0], "--config", DEV_DEPS_OVERRIDE], `${gate.id} carries the override`);
-      assert.deepEqual([...argv.slice(0, 1), ...argv.slice(3)], gate.args, `${gate.id}: nothing else changes`);
-      assert.ok(runCommandOf(gate).includes(`--config '${DEV_DEPS_OVERRIDE}'`), `${gate.id}: --list shows it`);
+      const expectsCodecOpt = gate.cwd === "src-tauri" && gate.profile === "main";
+      const expectedConfig = [
+        "--config",
+        DEV_DEPS_OVERRIDE,
+        ...(expectsCodecOpt ? DEV_CODEC_OPT_OVERRIDES.flatMap((override) => ["--config", override]) : []),
+      ];
+      // Config flags go right after the subcommand, so they precede any `--` and need no shell quoting.
+      assert.deepEqual(argv.slice(0, 1 + expectedConfig.length), [gate.args[0], ...expectedConfig], `${gate.id} carries the overrides`);
+      assert.deepEqual([...argv.slice(0, 1), ...argv.slice(1 + expectedConfig.length)], gate.args, `${gate.id}: nothing else changes`);
+      assert.ok(runCommandOf(gate).includes(`--config '${DEV_DEPS_OVERRIDE}'`), `${gate.id}: --list shows dev override`);
+      for (const override of DEV_CODEC_OPT_OVERRIDES) {
+        assert.equal(
+          runCommandOf(gate).includes(`--config ${override}`),
+          expectsCodecOpt,
+          `${gate.id}: codec override ${override} ${expectsCodecOpt ? "present" : "absent"}`,
+        );
+      }
     } else {
       assert.deepEqual(argv, gate.args, `${gate.id} compiles nothing or forwards --config elsewhere`);
       assert.deepEqual(["deny", "fmt", "tree"].includes(gate.args[0]), true, `${gate.id}: only deny, fmt and tree are exempt`);

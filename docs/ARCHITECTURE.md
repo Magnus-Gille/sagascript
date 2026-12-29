@@ -728,8 +728,11 @@ are best-effort and usually the least recently used. The regular CI entries (abo
 budget: GitHub evicts by last access, so a new Rust generation can still push a CI entry out.
 Cargo.toml builds dependencies at `opt-level = 3` in the dev profile for local `cargo tauri build --debug`
 (SAGA-399); that doubled the gate lanes' caches, so `scripts/ci/cargo-gates.mjs` passes
-`--config 'profile.dev.package."*".opt-level=0'` to every compiling gate in CI only (SAGA-546). The gate
-lanes' budget sizes are main's first saves after that change (2026-11-15).
+`--config 'profile.dev.package."*".opt-level=0'` to every compiling gate in CI only, with `opt-level=2`
+exceptions for four pure-Rust audio codec crates (`flacenc`, `symphonia-bundle-flac`,
+`symphonia-core`, `rubato`) in main-profile `src-tauri` gates so the recording soak/memory tests stay
+fast (SAGA-546). The gate lanes' budget sizes are main's first saves under the original wildcard-only
+override (2026-11-15), before those four codec exceptions were added.
 
 ## 6. Known drift and planned changes
 
