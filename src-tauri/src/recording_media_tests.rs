@@ -397,6 +397,10 @@ fn rejects_unrecovered_missing_empty_corrupt_and_traversal_requests() {
         "/",
         "/../secret",
         "/..%2fsecret",
+        "/..%5Csecret",
+        "/a%5Cb",
+        "/C%3A%5Cx",
+        "/foo.",
         "/%2e%2e",
         "/a/b",
         "/lossless-take?file=x",
@@ -506,4 +510,14 @@ fn refuses_symlinked_folder_and_track() {
         response_for(root.path(), &get("/track-link-rec", None)).status(),
         404
     );
+}
+
+#[test]
+fn restricts_protocol_to_settings_webview() {
+    assert!(is_allowed_webview("settings"));
+    assert!(check_webview("settings").is_none());
+    for label in ["", "overlay", "main", "settings-2", "SETTINGS"] {
+        assert!(!is_allowed_webview(label), "{label}");
+        assert_eq!(check_webview(label).unwrap().status(), 403, "{label}");
+    }
 }

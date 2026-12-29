@@ -720,6 +720,33 @@ describe("playback", () => {
     expect(await screen.findByLabelText("Recording audio: Playable")).toBeInTheDocument();
   });
 
+  test("unmounts the audio element before delete_recording starts when trashing the playing clip", async () => {
+    let playerMountedWhenDeleteStarted: boolean | null = null;
+    let finishDelete: () => void = () => undefined;
+    const deleted = new Promise<null>((resolve) => {
+      finishDelete = () => resolve(null);
+    });
+    const backend = recorderBackend({
+      list_recordings: () => [playable],
+      delete_recording: () => {
+        playerMountedWhenDeleteStarted = screen.queryByLabelText("Recording audio: Playable") !== null;
+        return deleted;
+      },
+    });
+    const user = await renderRecord(backend);
+    mockConvertFileSrc("windows");
+    await user.click(await screen.findByRole("button", { name: "Play: Playable" }));
+    expect(await screen.findByLabelText("Recording audio: Playable")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Move to Trash: Playable/ }));
+    await waitFor(() => expect(backend.callsTo("delete_recording")).toEqual([{ folderName: playable.folder_name }]));
+    expect(playerMountedWhenDeleteStarted).toBe(false);
+    expect(screen.queryByLabelText("Recording audio: Playable")).not.toBeInTheDocument();
+
+    finishDelete();
+    expect(await screen.findByText("Moved “Playable” to the Trash.")).toBeInTheDocument();
+  });
+
   test("a recording that is not playable has no player and no fallback note", async () => {
     const backend = recorderBackend({ list_recordings: () => [notPlayable] });
     await renderRecord(backend, { playbackFallback: false });

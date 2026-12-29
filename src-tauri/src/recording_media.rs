@@ -49,7 +49,7 @@ fn percent_decode_segment(raw: &str) -> Option<String> {
             i += 1;
         }
     }
-    if out.contains(&0) {
+    if out.contains(&0) || out.contains(&b'\\') {
         return None;
     }
     String::from_utf8(out).ok()
@@ -189,13 +189,21 @@ fn response_for(root: &Path, request: &http::Request<Vec<u8>>) -> http::Response
     serve_file(file, request)
 }
 
+fn is_allowed_webview(label: &str) -> bool {
+    label == "settings"
+}
+
+fn check_webview(label: &str) -> Option<http::Response<Vec<u8>>> {
+    (!is_allowed_webview(label)).then(|| empty_response(403))
+}
+
 pub fn protocol(
     context: tauri::UriSchemeContext<'_, tauri::Wry>,
     request: http::Request<Vec<u8>>,
     responder: tauri::UriSchemeResponder,
 ) {
-    if context.webview_label() != "settings" {
-        responder.respond(empty_response(403));
+    if let Some(response) = check_webview(context.webview_label()) {
+        responder.respond(response);
         return;
     }
     let Some(controller) = context.app_handle().try_state::<SharedController>() else {

@@ -235,6 +235,33 @@ mod tests {
         (file, bytes, hash)
     }
     #[test]
+    fn detects_supported_audio_mime_types_and_rejects_unknown_headers() {
+        assert_eq!(
+            detect_audio_mime(b"fLaC\x00\x00\x00\x22"),
+            Some("audio/flac")
+        );
+        assert_eq!(detect_audio_mime(b"RIFF1234WAVEfmt "), Some("audio/wav"));
+        assert_eq!(detect_audio_mime(b"OggS\x00\x02"), Some("audio/ogg"));
+        assert_eq!(
+            detect_audio_mime(b"\x00\x00\x00\x18ftypM4A "),
+            Some("audio/mp4")
+        );
+        assert_eq!(detect_audio_mime(b"ID3\x04\x00"), Some("audio/mpeg"));
+        assert_eq!(detect_audio_mime(&[0xff, 0xfb]), Some("audio/mpeg"));
+        assert_eq!(detect_audio_mime(&[0xff, 0xe0]), Some("audio/mpeg"));
+
+        for header in [
+            b"".as_slice(),
+            b"RIFF1234AVI ",
+            b"not audio",
+            &[0xff],
+            &[0xff, 0xdf],
+        ] {
+            assert_eq!(detect_audio_mime(header), None, "{header:?}");
+        }
+    }
+
+    #[test]
     fn short_reads_accumulate_header_before_format_detection() {
         let bytes = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0test audio contents".to_vec();
         let mut reader = ShortReader {

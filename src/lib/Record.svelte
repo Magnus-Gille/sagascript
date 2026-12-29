@@ -432,9 +432,15 @@
 
   const trashIt = (recording: RecordingSummary) =>
     run(recording, "trash", async () => {
+      // Unmount `<audio>` before deleting so in-flight range requests stop
+      // before Windows tries to move the recording folder to the Recycle Bin.
+      if (playing === recording.folder_name) {
+        playing = null;
+        delete playbackFailed[recording.folder_name];
+        await tick();
+      }
       await deleteRecording(recording.folder_name);
       recordings = recordings.filter((other) => other.folder_name !== recording.folder_name);
-      if (playing === recording.folder_name) playing = null;
       delete playbackFailed[recording.folder_name];
       if (finished?.summary.folder_name === recording.folder_name) dispatch({ type: "dismiss" });
       statusMessage = `Moved “${nameOf(recording)}” to the ${trashName(platform)}.`;
