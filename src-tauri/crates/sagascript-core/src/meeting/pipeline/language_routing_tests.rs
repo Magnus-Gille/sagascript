@@ -11,8 +11,9 @@ use crate::transcription::diagnostics::LanguageDetection;
 use super::super::language_detection::{DetectorLoader, EncoderPolicy, LanguageProbe};
 use super::super::narrate::Narrator;
 use super::{
-    detect_and_route_file_model_with, detected_language_from_code, has_detection_signal,
-    resolve_auto_routed_model,
+    detect_and_route_file_model_cancellable, detect_and_route_file_model_with,
+    detected_language_from_code, has_detection_signal, resolve_auto_routed_model,
+    should_auto_route_file,
 };
 
 #[derive(Default)]
@@ -605,4 +606,47 @@ fn signal_check_finds_speech_after_silent_intro_and_code_mapper_ignores_auto() {
     assert_eq!(detected_language_from_code("SV"), Some(Language::Swedish));
     assert_eq!(detected_language_from_code("auto"), None);
     assert_eq!(detected_language_from_code("fr"), None);
+}
+
+#[test]
+fn should_auto_route_file_requires_explicit_auto_and_unpinned_model() {
+    let mut settings = Settings::default();
+    let default_id = settings.default_profile().id;
+    assert!(!should_auto_route_file(&settings, None, false));
+    assert!(should_auto_route_file(&settings, None, true));
+
+    // Explicit global model preference disables auto-routing.
+    settings.file_transcription_model = FileModelPreference::Whisper(WhisperModel::KbWhisperMedium);
+    assert!(!should_auto_route_file(&settings, None, true));
+
+    // Reset global preference, pin a model on the default profile.
+    settings.file_transcription_model = FileModelPreference::Auto;
+    settings.profile_models.insert(
+        default_id.clone(),
+        FileModelPreference::Whisper(WhisperModel::KbWhisperLarge),
+    );
+    assert!(!should_auto_route_file(&settings, None, true));
+    assert!(!should_auto_route_file(&settings, Some(&default_id), true));
+
+    // Setting the profile preference back to Auto re-enables explicit auto-routing.
+    settings
+        .profile_models
+        .insert(default_id.clone(), FileModelPreference::Auto);
+    assert!(should_auto_route_file(&settings, Some(&default_id), true));
+    assert!(!should_auto_route_file(&settings, Some(&default_id), false));
+}
+
+#[test]
+fn cancellable_routing_aborts_before_loading_detector() {
+    let out = CaptureNarrator::default();
+    let err = detect_and_route_file_model_cancellable(
+        &out,
+        &Settings::default(),
+        Language::Auto,
+        &speech_audio(),
+        true,
+        &|| Err(DictationError::Cancelled),
+    )
+    .unwrap_err();
+    assert!(matches!(err, DictationError::Cancelled));
 }

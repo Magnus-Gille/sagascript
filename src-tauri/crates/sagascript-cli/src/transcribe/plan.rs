@@ -10,9 +10,10 @@ use std::path::PathBuf;
 use sagascript_core::error::DictationError;
 use sagascript_core::glossary::Glossary;
 use sagascript_core::meeting::pipeline::language_detection::neutral_language_detection_model;
+use sagascript_core::meeting::pipeline::language_routing::should_auto_route_file;
 use sagascript_core::models::{FileModel, Language, PianissimoModel, WhisperModel};
 use sagascript_core::run_context::RunContext;
-use sagascript_core::settings::{FileModelPreference, Settings};
+use sagascript_core::settings::Settings;
 
 #[cfg(feature = "diarization")]
 use super::args::speaker_hint_from_args;
@@ -129,9 +130,9 @@ pub(super) fn plan_run_with(
     #[cfg(not(feature = "diarization"))]
     let has_diarize_cache = false;
 
-    if language == Language::Auto
+    let explicit_auto = args.language.is_some() && language == Language::Auto;
+    if should_auto_route_file(&stored, args.profile.as_deref(), explicit_auto)
         && args.model.is_none()
-        && stored.file_transcription_model == FileModelPreference::Auto
         && !has_diarize_cache
         && neutral_language_detection_model(|model| backend.is_downloaded(model)).is_some()
     {

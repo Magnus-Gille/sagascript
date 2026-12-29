@@ -296,9 +296,14 @@ fn run_auto_routed_batch(
                         loaded_whisper = Some(model);
                     }
                     if let Some(detected) = decision.detected_language.as_ref() {
-                        if output.json["detected_language"].is_null() {
-                            if let Ok(value) = serde_json::to_value(detected) {
-                                output.json["detected_language"] = value;
+                        if let Some(obj) = output.json.as_object_mut() {
+                            if obj
+                                .get("detected_language")
+                                .is_none_or(serde_json::Value::is_null)
+                            {
+                                if let Ok(value) = serde_json::to_value(detected) {
+                                    obj.insert("detected_language".to_string(), value);
+                                }
                             }
                         }
                     }

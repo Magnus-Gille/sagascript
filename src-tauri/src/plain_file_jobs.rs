@@ -776,17 +776,42 @@ impl sagascript_core::meeting::pipeline::narrate::Narrator for LogNarrator {
     }
 }
 
+enum AutoRouteAudio {
+    /// Full decoded audio buffer for plain files and single-track recordings;
+    /// detection borrows a bounded prefix slice without cloning the whole file.
+    Full(Vec<f32>),
+    /// Preview-only samples for multi-track recordings (re-decoded per source).
+    PreviewOnly(Vec<f32>),
+}
+
+impl AutoRouteAudio {
+    fn preview_slice(&self) -> &[f32] {
+        const MAX_PREVIEW_SAMPLES: usize = 5 * 60 * 16_000;
+        let samples = match self {
+            Self::Full(audio) | Self::PreviewOnly(audio) => audio.as_slice(),
+        };
+        &samples[..samples.len().min(MAX_PREVIEW_SAMPLES)]
+    }
+
+    fn into_decoded(self) -> Option<Vec<f32>> {
+        match self {
+            Self::Full(audio) => Some(audio),
+            Self::PreviewOnly(_) => None,
+        }
+    }
+}
+
 /// Extract audio samples suitable for local language detection without double
-/// decoding plain files or single-track recordings.
+/// decoding or cloning plain files or single-track recordings.
 fn load_auto_route_audio(
     input: &PlainInput,
     run: &RunControl,
     progress: &dyn Fn(PlainPhase, Option<u8>),
-) -> Result<(Option<Vec<f32>>, Vec<f32>), DictationError> {
+) -> Result<AutoRouteAudio, DictationError> {
     match input {
         PlainInput::File(_) | PlainInput::Recording(_) => {
             let audio = decode_input_for_run(run, input, progress)?;
-            Ok((Some(audio.clone()), audio))
+            Ok(AutoRouteAudio::Full(audio))
         }
         PlainInput::RecordingBySource(folder) | PlainInput::RecordingMeeting(folder) => {
             let decoder = decode_tracks(folder)?;
@@ -799,16 +824,19 @@ fn load_auto_route_audio(
                 let samples =
                     sagascript_core::recording::transcribe::track_samples(folder, role, &check)?;
                 if sagascript_core::recording::transcribe::has_signal(&samples)? {
-                    return Ok((None, samples));
+                    return Ok(AutoRouteAudio::PreviewOnly(samples));
                 }
                 fallback = samples;
             }
-            Ok((None, fallback))
+            Ok(AutoRouteAudio::PreviewOnly(fallback))
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal auto-route dispatch helper mirroring transcribe_pianissimo"
+)]
 fn run_auto_routed_pianissimo(
     input: &PlainInput,
     decoded_audio: Option<Vec<f32>>,
@@ -876,7 +904,10 @@ fn run_auto_routed_pianissimo(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal auto-route dispatch helper mirroring transcribe"
+)]
 fn run_auto_routed_whisper(
     app: &tauri::AppHandle,
     input: &PlainInput,
@@ -960,7 +991,10 @@ fn run_auto_routed_whisper(
 /// Transcribe `input` with `Language::Auto` and `FileModelPreference::Auto`:
 /// detect the spoken language locally, route to the best ready model, and run
 /// inference under one cancellable job lease (SAGA-610).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors transcribe_pianissimo/transcribe public desktop job entrypoints"
+)]
 pub async fn transcribe_auto_routed(
     app: tauri::AppHandle,
     jobs: SharedPlainFileJobs,
@@ -988,17 +1022,19 @@ pub async fn transcribe_auto_routed(
         };
         let work = || -> Result<PlainOutput, DictationError> {
             run.check()?;
-            let (decoded_audio, preview_samples) = load_auto_route_audio(&input, run, &progress)?;
+            let route_audio = load_auto_route_audio(&input, run, &progress)?;
             run.check()?;
             progress(PlainPhase::Preparing, None);
             let decision =
-                sagascript_core::meeting::pipeline::language_routing::detect_and_route_file_model(
+                sagascript_core::meeting::pipeline::language_routing::detect_and_route_file_model_cancellable(
                     &LogNarrator,
                     &settings,
                     sagascript_core::models::Language::Auto,
-                    &preview_samples,
+                    route_audio.preview_slice(),
                     allow_pianissimo,
+                    &|| run.check(),
                 )?;
+            let decoded_audio = route_audio.into_decoded();
             run.check()?;
             match decision.model {
                 sagascript_core::models::FileModel::Pianissimo(model) => {

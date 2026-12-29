@@ -546,8 +546,10 @@ pub(super) fn run_pianissimo_file(
         report_boost(&engine.boost_report(), out);
     }
     if let Some(detected) = detected_language {
-        if let Ok(value) = serde_json::to_value(detected) {
-            output.json["detected_language"] = value;
+        if let (Some(obj), Ok(value)) =
+            (output.json.as_object_mut(), serde_json::to_value(detected))
+        {
+            obj.insert("detected_language".to_string(), value);
         }
     }
     Ok(output)

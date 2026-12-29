@@ -14,17 +14,17 @@ use serde::Serialize;
 use sagascript_core::audio::resample::TARGET_SAMPLE_RATE;
 use sagascript_core::error::DictationError;
 use sagascript_core::glossary::Glossary;
-use sagascript_core::meeting::pipeline::language_detection::neutral_language_detection_model;
-use sagascript_core::meeting::pipeline::language_routing::detect_and_route_file_model;
+use sagascript_core::meeting::pipeline::language_routing::{
+    detect_and_route_file_model_cancellable, has_ready_language_detector, should_auto_route_file,
+};
 use sagascript_core::models::{FileModel, Language, PianissimoModel};
 use sagascript_core::recording::transcribe::{has_signal, track_samples, transcribable_roles};
 use sagascript_core::recording::{
     merge_by_source, read_recording, render_labelled, segments_from_words, Source, SourceSegment,
     TimedWord, Turn,
 };
-use sagascript_core::settings::{FileModelPreference, Settings};
+use sagascript_core::settings::Settings;
 use sagascript_core::transcription::diagnostics::{without_prompt_echo, LanguageDetection};
-use sagascript_core::transcription::model as whisper_model_files;
 use sagascript_core::transcription::pianissimo_backend::PianissimoBackend;
 use sagascript_core::transcription::{
     ContextProfile, TranscribeOptions, TranscribeRequest, WhisperBackend,
@@ -155,18 +155,10 @@ pub(crate) fn run(
             "Diarization models not found. Run: sagascript download-model diarization".into(),
         ));
     }
-    let profile_model_is_auto = request.select(stored).ok().is_some_and(|selection| {
-        selection.language_overridden()
-            || stored
-                .profile_models
-                .get(&selection.profile.id)
-                .is_none_or(|pref| *pref == FileModelPreference::Auto)
-    });
-    let should_auto_route = prepared.language == Language::Auto
+    let explicit_auto = args.language.is_some() && prepared.language == Language::Auto;
+    let should_auto_route = should_auto_route_file(stored, args.profile.as_deref(), explicit_auto)
         && args.model.is_none()
-        && stored.file_transcription_model == FileModelPreference::Auto
-        && profile_model_is_auto
-        && neutral_language_detection_model(whisper_model_files::is_model_downloaded).is_some();
+        && has_ready_language_detector();
 
     let mut meeting_input = args
         .meeting_json
@@ -184,27 +176,36 @@ pub(crate) fn run(
     }
 
     let (model, effective_language, detected_language) = if should_auto_route {
-        let Some((_, _, first_samples, _)) = loaded_tracks.iter().find(|(_, _, _, signal)| *signal)
-        else {
-            return Err(DictationError::NoAudioCaptured);
-        };
-        let allow_pianissimo = args.prompt.is_none() && args.prompt_file.is_none();
-        let decision = detect_and_route_file_model(
-            out,
-            stored,
-            Language::Auto,
-            first_samples,
-            allow_pianissimo,
-        )?;
-        let model = match decision.model {
-            FileModel::Whisper(model) => RecordModel::Whisper(model),
-            FileModel::Pianissimo(model) => RecordModel::Pianissimo(model),
-        };
-        (
-            model,
-            decision.effective_language,
-            decision.detected_language,
-        )
+        if let Some((_, _, first_samples, _)) =
+            loaded_tracks.iter().find(|(_, _, _, signal)| *signal)
+        {
+            let allow_pianissimo =
+                !args.diarize && args.prompt.is_none() && args.prompt_file.is_none();
+            let decision = detect_and_route_file_model_cancellable(
+                out,
+                stored,
+                Language::Auto,
+                first_samples,
+                allow_pianissimo,
+                &crate::cancel::check,
+            )?;
+            let model = match decision.model {
+                FileModel::Whisper(model) => RecordModel::Whisper(model),
+                FileModel::Pianissimo(model) => RecordModel::Pianissimo(model),
+            };
+            (
+                model,
+                decision.effective_language,
+                decision.detected_language,
+            )
+        } else {
+            #[expect(
+                clippy::expect_used,
+                reason = "prepare without save_only always resolves the model"
+            )]
+            let model = prepared.model.expect("the transcription model is resolved");
+            (model, prepared.language, None)
+        }
     } else {
         #[expect(
             clippy::expect_used,

@@ -7,11 +7,12 @@ use std::time::Duration;
 use sagascript_core::audio::decoder;
 use sagascript_core::error::DictationError;
 use sagascript_core::glossary::Glossary;
-use sagascript_core::meeting::pipeline::language_detection::neutral_language_detection_model;
+use sagascript_core::meeting::pipeline::language_routing::{
+    has_ready_language_detector, should_auto_route_file,
+};
 use sagascript_core::models::{FileModel, Language};
-use sagascript_core::settings::{FileModelPreference, SettingsError};
+use sagascript_core::settings::SettingsError;
 use sagascript_core::transcription::diagnostics::without_prompt_echo;
-use sagascript_core::transcription::model as whisper_model_files;
 use sagascript_core::transcription::whisper_backend::display_transcript;
 use sagascript_core::transcription::{
     recommended_parallel_chunks, ContextProfile, TranscribeRequest,
@@ -109,7 +110,10 @@ pub(crate) async fn transcribe_plain_input(
 }
 
 /// Select the same local file engine for plain transcription and recording review.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal dispatch helper matching Tauri command parameters"
+)]
 pub(crate) async fn transcribe_input(
     app: tauri::AppHandle,
     controller: &SharedController,
@@ -123,14 +127,9 @@ pub(crate) async fn transcribe_input(
     let auto_route = {
         let ctrl = lock_controller(controller);
         let settings = ctrl.settings();
-        let language = file_transcription_language_with_override(
-            settings,
-            profile_id.as_deref(),
-            language_override,
-        )?;
-        if language == Language::Auto
-            && settings.file_transcription_model == FileModelPreference::Auto
-            && neutral_language_detection_model(whisper_model_files::is_model_downloaded).is_some()
+        let explicit_auto = language_override == Some(Language::Auto);
+        if should_auto_route_file(settings, profile_id.as_deref(), explicit_auto)
+            && has_ready_language_detector()
         {
             let glossary_source = settings
                 .effective_glossary_source_with_prompt(profile_id.as_deref(), prompt.as_deref());
@@ -139,10 +138,9 @@ pub(crate) async fn transcribe_input(
                 settings.pianissimo_glossary_boost,
                 &Glossary::parse(&settings.effective_glossary_source(profile_id.as_deref())),
             );
-            let allow_pianissimo = prompt.as_deref().is_none_or(|p| p.trim().is_empty());
             let mut options = super::build_file_transcribe_options(settings, prompt.clone());
             options.prompt = glossary.decoder_prompt();
-            Some((settings.clone(), glossary, boost, options, allow_pianissimo))
+            Some((settings.clone(), glossary, boost, options, true))
         } else {
             None
         }

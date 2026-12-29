@@ -226,6 +226,36 @@ pub fn resolve_auto_routed_model(
     })
 }
 
+/// Shared opt-in predicate across desktop, `transcribe`, and `recordings transcribe` (SAGA-610).
+///
+/// Auto language-to-model routing runs ONLY when the caller explicitly requested
+/// `Language::Auto` (`explicit_auto == true`), global `file_transcription_model`
+/// is `Auto`, and the active profile does not pin an explicit model.
+pub fn should_auto_route_file(
+    settings: &Settings,
+    profile_id: Option<&str>,
+    explicit_auto: bool,
+) -> bool {
+    if !explicit_auto || settings.file_transcription_model != FileModelPreference::Auto {
+        return false;
+    }
+    let resolved_id = profile_id
+        .and_then(|id| settings.dictation_profile(id).ok())
+        .map(|profile| profile.id)
+        .unwrap_or_else(|| settings.default_profile().id);
+    settings
+        .profile_models
+        .get(&resolved_id)
+        .is_none_or(|pref| *pref == FileModelPreference::Auto)
+}
+
+/// Returns whether this machine has at least one neutral language-detection
+/// model ready on disk.
+pub fn has_ready_language_detector() -> bool {
+    neutral_language_detection_model(|model| machine::file_model_ready(FileModel::Whisper(model)))
+        .is_some()
+}
+
 /// Detect the spoken language of `audio` locally and route to the best ready
 /// model using the machine's installed models and Pianissimo platform gate.
 pub fn detect_and_route_file_model(
@@ -235,7 +265,28 @@ pub fn detect_and_route_file_model(
     audio: &[f32],
     allow_pianissimo: bool,
 ) -> Result<AutoRouteDecision, DictationError> {
-    detect_and_route_file_model_with(
+    detect_and_route_file_model_cancellable(
+        out,
+        settings,
+        configured_language,
+        audio,
+        allow_pianissimo,
+        &|| Ok(()),
+    )
+}
+
+/// Cancellable variant of [`detect_and_route_file_model`]: calls `check_cancel`
+/// before loading each local detector so Ctrl-C / desktop Cancel stops early.
+pub fn detect_and_route_file_model_cancellable(
+    out: &dyn Narrator,
+    settings: &Settings,
+    configured_language: Language,
+    audio: &[f32],
+    allow_pianissimo: bool,
+    check_cancel: &dyn Fn() -> Result<(), DictationError>,
+) -> Result<AutoRouteDecision, DictationError> {
+    check_cancel()?;
+    detect_and_route_file_model_with_cancel(
         out,
         &InstalledDetectors,
         settings,
@@ -244,6 +295,7 @@ pub fn detect_and_route_file_model(
         allow_pianissimo,
         machine::pianissimo_supported(),
         &machine::file_model_ready,
+        check_cancel,
     )
 }
 
@@ -251,7 +303,10 @@ pub fn detect_and_route_file_model(
 ///
 /// Zero network requests are ever made: every detector load requests
 /// [`EncoderPolicy::NoDownload`].
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "injectable offline test seam mirroring detect_and_route_file_model"
+)]
 pub fn detect_and_route_file_model_with(
     out: &dyn Narrator,
     detectors: &dyn DetectorLoader,
@@ -261,6 +316,34 @@ pub fn detect_and_route_file_model_with(
     allow_pianissimo: bool,
     pianissimo_supported: bool,
     is_ready: &dyn Fn(FileModel) -> bool,
+) -> Result<AutoRouteDecision, DictationError> {
+    detect_and_route_file_model_with_cancel(
+        out,
+        detectors,
+        settings,
+        configured_language,
+        audio,
+        allow_pianissimo,
+        pianissimo_supported,
+        is_ready,
+        &|| Ok(()),
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal cancellable seam shared by production and offline tests"
+)]
+fn detect_and_route_file_model_with_cancel(
+    out: &dyn Narrator,
+    detectors: &dyn DetectorLoader,
+    settings: &Settings,
+    configured_language: Language,
+    audio: &[f32],
+    allow_pianissimo: bool,
+    pianissimo_supported: bool,
+    is_ready: &dyn Fn(FileModel) -> bool,
+    check_cancel: &dyn Fn() -> Result<(), DictationError>,
 ) -> Result<AutoRouteDecision, DictationError> {
     // Bypass detection completely for explicit languages or explicit models.
     if configured_language != Language::Auto
@@ -311,7 +394,14 @@ pub fn detect_and_route_file_model_with(
         return Ok(decision);
     };
 
-    let detected = run_local_detection(out, detectors, is_whisper_ready, audio, detector_model);
+    let detected = run_local_detection(
+        out,
+        detectors,
+        is_whisper_ready,
+        audio,
+        detector_model,
+        check_cancel,
+    )?;
     let decision = resolve_auto_routed_model(
         settings,
         configured_language,
@@ -345,7 +435,9 @@ fn run_local_detection(
     is_whisper_ready: impl Fn(WhisperModel) -> bool,
     audio: &[f32],
     detector_model: WhisperModel,
-) -> Option<LanguageDetection> {
+    check_cancel: &dyn Fn() -> Result<(), DictationError>,
+) -> Result<Option<LanguageDetection>, DictationError> {
+    check_cancel()?;
     errln!(
         out,
         "Detecting language locally with {}...",
@@ -358,31 +450,33 @@ fn run_local_detection(
                 out,
                 "Warning: local language detection was unavailable: {error}"
             );
-            return None;
+            return Ok(None);
         }
     };
+    check_cancel()?;
     let initial = match detector.detect_language(audio) {
         Ok(Some(detection)) => detection,
-        Ok(None) => return None,
+        Ok(None) => return Ok(None),
         Err(error) => {
             errln!(
                 out,
                 "Warning: local language detection was unavailable: {error}"
             );
-            return None;
+            return Ok(None);
         }
     };
     if initial.probability >= AUTO_ROUTE_STRONG_PROBABILITY {
-        return Some(initial);
+        return Ok(Some(initial));
     }
 
     // Release the cheap detector before loading the larger fallback to keep
     // peak memory bounded.
     drop(detector);
+    check_cancel()?;
 
     let Some(accurate_model) = accurate_language_detection_model(is_whisper_ready, detector_model)
     else {
-        return Some(initial);
+        return Ok(Some(initial));
     };
     errln!(
         out,
@@ -398,18 +492,19 @@ fn run_local_detection(
                 out,
                 "Warning: accurate language verification was unavailable: {error}"
             );
-            return Some(initial);
+            return Ok(Some(initial));
         }
     };
+    check_cancel()?;
     match accurate_detector.detect_language(audio) {
-        Ok(Some(verified)) => Some(verified),
-        Ok(None) => Some(initial),
+        Ok(Some(verified)) => Ok(Some(verified)),
+        Ok(None) => Ok(Some(initial)),
         Err(error) => {
             errln!(
                 out,
                 "Warning: accurate language verification was unavailable: {error}"
             );
-            Some(initial)
+            Ok(Some(initial))
         }
     }
 }
