@@ -35,7 +35,8 @@ use std::time::Instant;
 
 use sagascript_core::error::DictationError;
 use sagascript_core::glossary::Glossary;
-use sagascript_core::models::{Language, WhisperModel};
+use sagascript_core::meeting::pipeline::language_routing::detect_and_route_file_model_cancellable;
+use sagascript_core::models::{FileModel, Language, WhisperModel};
 use sagascript_core::settings::Settings;
 use sagascript_core::transcription::WhisperBackend;
 
@@ -62,7 +63,10 @@ pub use self::resolve::{
 use self::output::{BatchExecution, BatchSink, Clipboard, SystemClipboard};
 #[cfg(feature = "diarization")]
 use self::pianissimo::with_pianissimo_words;
-use self::pianissimo::{run_pianissimo_batch, InstalledPianissimo, PianissimoBatch};
+use self::pianissimo::{
+    run_pianissimo_batch, run_pianissimo_file, InstalledPianissimo, PianissimoBatch,
+    RoutedPianissimoFile,
+};
 use self::plain::run_plain;
 use self::plan::{file_options, plan_run, EnginePlan, RunPlan};
 use crate::cancel::Canceller;
@@ -182,7 +186,146 @@ fn run_inner(args: TranscribeArgs, canceller: &Canceller, out: &Out) -> Result<(
                 out,
             )
         }
+        EnginePlan::AutoRoute {
+            allow_pianissimo,
+            correction_vocabulary,
+        } => {
+            let _abort_whisper = {
+                let backend = backend.clone();
+                canceller.register(move || backend.request_cancel())
+            };
+            run_auto_routed_batch(
+                &AutoRouteBatch {
+                    args: &args,
+                    files: &files,
+                    stored: &stored,
+                    glossary: &glossary,
+                    correction_vocabulary: &correction_vocabulary,
+                    allow_pianissimo,
+                    clipboard: &SystemClipboard,
+                },
+                Services {
+                    backend: &*backend,
+                    #[cfg(feature = "diarization")]
+                    analyzer: &OnnxAnalyzer,
+                    #[cfg(feature = "diarization")]
+                    words: None,
+                    canceller,
+                    build_revision: crate::GIT_HASH,
+                },
+                out,
+            )
+        }
     }
+}
+
+struct AutoRouteBatch<'a> {
+    args: &'a TranscribeArgs,
+    files: &'a [PathBuf],
+    stored: &'a Settings,
+    glossary: &'a Glossary,
+    correction_vocabulary: &'a [String],
+    allow_pianissimo: bool,
+    clipboard: &'a dyn Clipboard,
+}
+
+/// Per-file local language detection and model routing for `--language auto`
+/// when no explicit model is requested (SAGA-610).
+fn run_auto_routed_batch(
+    batch: &AutoRouteBatch<'_>,
+    services: Services<'_>,
+    out: &Out,
+) -> Result<(), DictationError> {
+    let AutoRouteBatch {
+        args,
+        files,
+        stored,
+        glossary,
+        correction_vocabulary,
+        allow_pianissimo,
+        clipboard,
+    } = *batch;
+    let options = file_options(args);
+    let mut loaded_whisper: Option<WhisperModel> = None;
+    let mut sink = BatchSink::new(args, files.len());
+    let (processed, failures) = process_batch_with(
+        services.canceller,
+        files,
+        args.fail_fast,
+        |index, file| {
+            errln!(out, "[{}/{}] {}", index + 1, files.len(), file.display());
+            let audio =
+                sagascript_core::audio::decoder::decode_audio_file_with_control(file, &|| {
+                    services.canceller.check()
+                })?;
+            let decision = detect_and_route_file_model_cancellable(
+                out,
+                stored,
+                Language::Auto,
+                &audio,
+                allow_pianissimo,
+                &|| services.canceller.check(),
+            )?;
+            match decision.model {
+                FileModel::Pianissimo(model) => run_pianissimo_file(
+                    RoutedPianissimoFile {
+                        model,
+                        args,
+                        file,
+                        language: decision.effective_language,
+                        glossary,
+                        default_boost: stored.pianissimo_glossary_boost,
+                        detected_language: decision.detected_language.as_ref(),
+                    },
+                    &InstalledPianissimo,
+                    services.canceller,
+                    out,
+                ),
+                FileModel::Whisper(model) => {
+                    let mut model_loaded = loaded_whisper == Some(model);
+                    let mut output = transcribe_file(
+                        &FileRequest {
+                            options: &options,
+                            file,
+                            stored,
+                            language: decision.effective_language,
+                            model,
+                            glossary,
+                            correction_vocabulary,
+                            control: None,
+                        },
+                        services,
+                        &mut model_loaded,
+                        out,
+                    )?;
+                    if model_loaded {
+                        loaded_whisper = Some(model);
+                    }
+                    if let Some(detected) = decision.detected_language.as_ref() {
+                        if let Some(obj) = output.json.as_object_mut() {
+                            if obj
+                                .get("detected_language")
+                                .is_none_or(serde_json::Value::is_null)
+                            {
+                                if let Ok(value) = serde_json::to_value(detected) {
+                                    obj.insert("detected_language".to_string(), value);
+                                }
+                            }
+                        }
+                    }
+                    Ok(output)
+                }
+            }
+        },
+        |execution| sink.emit(out, args, clipboard, execution),
+    )?;
+    sink.finish(out)?;
+    if failures > 0 {
+        return Err(DictationError::TranscriptionFailed(format!(
+            "{failures} of {processed} batch item(s) failed"
+        )));
+    }
+    Ok(())
 }
 
 /// What a Whisper batch needs besides its [`Services`] and the output: the

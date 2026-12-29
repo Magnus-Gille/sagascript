@@ -473,6 +473,96 @@ pub(super) fn run_pianissimo_batch(
     Ok(())
 }
 
+pub(super) struct RoutedPianissimoFile<'a> {
+    pub(super) model: PianissimoModel,
+    pub(super) args: &'a TranscribeArgs,
+    pub(super) file: &'a Path,
+    pub(super) language: Language,
+    pub(super) glossary: &'a Glossary,
+    pub(super) default_boost: bool,
+    pub(super) detected_language:
+        Option<&'a sagascript_core::transcription::diagnostics::LanguageDetection>,
+}
+
+/// Runs a single Pianissimo file without emitting batch output — used by
+/// per-file auto-routing when a mixed-language batch routes one input to
+/// Pianissimo (SAGA-610).
+pub(super) fn run_pianissimo_file(
+    request: RoutedPianissimoFile<'_>,
+    host: &dyn PianissimoHost,
+    canceller: &Canceller,
+    out: &Out,
+) -> Result<FileTranscription, DictationError> {
+    let RoutedPianissimoFile {
+        model,
+        args,
+        file,
+        language,
+        glossary,
+        default_boost,
+        detected_language,
+    } = request;
+    let files = [file.to_path_buf()];
+    let batch = PianissimoBatch {
+        model,
+        args,
+        files: &files,
+        language,
+        glossary,
+        default_boost,
+        clipboard: &NoOpClipboard,
+    };
+    check_request(&batch, host, out)?;
+    let load_started = Instant::now();
+    let cancel_flag = canceller.flag();
+    let engine = host.start(cancel_flag, model)?;
+    let effective_boost_weight = args
+        .glossary_boost
+        .or_else(|| default_boost.then_some(DEFAULT_GLOSSARY_BOOST_WEIGHT));
+    if let Some(weight) = effective_boost_weight {
+        request_boost(&*engine, args, glossary, weight, out)?;
+    }
+    let _abort_pianissimo = {
+        let engine = engine.clone();
+        canceller.register(move || engine.request_abort())
+    };
+    let model_verification_seconds = load_started.elapsed().as_secs_f64();
+    let warm = engine.warm_up(cancel_flag)?;
+    let mut output = transcribe_one(
+        &FileRun {
+            model,
+            args,
+            glossary,
+            engine: &*engine,
+            canceller,
+            first_file: true,
+            warm,
+            model_verification_seconds,
+        },
+        file,
+        out,
+    )?;
+    if effective_boost_weight.is_some() {
+        report_boost(&engine.boost_report(), out);
+    }
+    if let Some(detected) = detected_language {
+        if let (Some(obj), Ok(value)) =
+            (output.json.as_object_mut(), serde_json::to_value(detected))
+        {
+            obj.insert("detected_language".to_string(), value);
+        }
+    }
+    Ok(output)
+}
+
+struct NoOpClipboard;
+
+impl Clipboard for NoOpClipboard {
+    fn copy(&self, _: &str) -> Result<(), DictationError> {
+        Ok(())
+    }
+}
+
 /// Refuses what Pianissimo cannot do, in this order: a language other than
 /// the model's, a decoder option it does not have, an OS without the engine host,
 /// a model that is not installed. Then notes that the saved glossary applies

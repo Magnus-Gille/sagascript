@@ -106,6 +106,7 @@
   let busy = $state<Record<string, string>>({});
   /** Transcribed text per recording folder; "" when the backend returned none. */
   let transcripts = $state<Record<string, string>>({});
+  let transcribeLanguage = $state<"" | "auto">("");
   const reviewPhaseLabels: Record<PlainTranscriptionPhase, string> = {
     decoding: "Reading audio",
     resampling: "Reading audio",
@@ -411,7 +412,7 @@
 
   const transcribeIt = (recording: RecordingSummary) =>
     run(recording, "transcribe", async () => {
-      const text = await transcribeRecording(recording.folder_name);
+      const text = await transcribeRecording(recording.folder_name, transcribeLanguage === "auto" ? "auto" : undefined);
       transcripts[recording.folder_name] = typeof text === "string" ? text : "";
     });
 
@@ -794,6 +795,21 @@
 
   <section class="recent" aria-labelledby="recent-title">
     <h3 id="recent-title">Recent recordings</h3>
+    {#if recordings.length > 0}
+      <div class="field transcribe-language-field">
+        <label for="record-transcribe-language">Transcription language</label>
+        <select
+          id="record-transcribe-language"
+          value={transcribeLanguage}
+          onchange={(event) => {
+            transcribeLanguage = event.currentTarget.value === "auto" ? "auto" : "";
+          }}
+        >
+          <option value="">Default</option>
+          <option value="auto">Auto (detect)</option>
+        </select>
+      </div>
+    {/if}
     {#if needsRecovery}
       <p class="muted">Some recordings were interrupted. Recover them to keep what was saved.</p>
     {/if}

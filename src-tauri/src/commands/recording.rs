@@ -10,6 +10,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use sagascript_core::models::Language;
 use sagascript_core::recording::source_plan::RecordSource;
 use sagascript_core::recording::{
     list_recordings as list_recordings_in, summarize_folder, RecordingError, RecordingSummary,
@@ -231,6 +232,7 @@ pub async fn transcribe_recording(
     jobs: State<'_, crate::plain_file_jobs::SharedPlainFileJobs>,
     activity: State<'_, Arc<crate::update_activity::UpdateActivity>>,
     folder_name: String,
+    language: Option<Language>,
 ) -> Result<Option<String>, CommandError> {
     let root = recorder_settings(&controller).recordings_dir();
     let active = recorder.active_folder_name();
@@ -260,6 +262,7 @@ pub async fn transcribe_recording(
         PlainOptions {
             prompt: None,
             profile_id: None,
+            language,
             auto_paste: Some(false),
             remember_result: false,
         },
@@ -296,6 +299,7 @@ pub async fn transcribe_recording_meeting(
             jobs.inner().clone(),
             run_id,
             PlainInput::RecordingMeeting(folder),
+            None,
             None,
             None,
         )

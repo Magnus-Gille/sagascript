@@ -14,14 +14,17 @@ use serde::Serialize;
 use sagascript_core::audio::resample::TARGET_SAMPLE_RATE;
 use sagascript_core::error::DictationError;
 use sagascript_core::glossary::Glossary;
-use sagascript_core::models::{Language, PianissimoModel};
+use sagascript_core::meeting::pipeline::language_routing::{
+    detect_and_route_file_model_cancellable, has_ready_language_detector, should_auto_route_file,
+};
+use sagascript_core::models::{FileModel, Language, PianissimoModel};
 use sagascript_core::recording::transcribe::{has_signal, track_samples, transcribable_roles};
 use sagascript_core::recording::{
     cancel_echo_cancellable, merge_by_source, read_recording, render_labelled, segments_from_words,
     AecConfig, Source, SourceSegment, TimedWord, Turn,
 };
 use sagascript_core::settings::Settings;
-use sagascript_core::transcription::diagnostics::without_prompt_echo;
+use sagascript_core::transcription::diagnostics::{without_prompt_echo, LanguageDetection};
 use sagascript_core::transcription::pianissimo_backend::PianissimoBackend;
 use sagascript_core::transcription::{
     ContextProfile, TranscribeOptions, TranscribeRequest, WhisperBackend,
@@ -111,6 +114,9 @@ struct TranscriptJson {
     recording_id: String,
     model: String,
     language: String,
+    /// Raw local language detection metadata when `--language auto` ran routing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detected_language: Option<LanguageDetection>,
     /// The roles that were transcribed, in the order `mic`, `system`.
     tracks: Vec<String>,
     /// Microphone segments dropped as echo of the system track.
@@ -138,31 +144,80 @@ pub(crate) fn run(
             "The recording has no microphone or system audio track".into(),
         ));
     }
+    let request = RunRequest {
+        profile: args.profile.as_deref(),
+        language: args.language.as_deref(),
+        prompt: args.prompt.as_deref(),
+        prompt_file: args.prompt_file.as_deref(),
+    };
     let prepared = prepare_with(
-        RunRequest {
-            profile: args.profile.as_deref(),
-            language: args.language.as_deref(),
-            prompt: args.prompt.as_deref(),
-            prompt_file: args.prompt_file.as_deref(),
-        },
+        request,
         args.model.as_deref(),
         args.prompt.is_some() || args.prompt_file.is_some(),
         stored,
         false,
     )?;
-    #[expect(
-        clippy::expect_used,
-        reason = "prepare without save_only always resolves the model"
-    )]
-    let model = prepared.model.expect("the transcription model is resolved");
     if args.diarize && !sagascript_core::diarization::model::all_models_downloaded() {
         return Err(DictationError::DiarizationError(
             "Diarization models not found. Run: sagascript download-model diarization".into(),
         ));
     }
+    let explicit_auto = args.language.is_some() && prepared.language == Language::Auto;
+    let should_auto_route = should_auto_route_file(stored, args.profile.as_deref(), explicit_auto)
+        && args.model.is_none()
+        && has_ready_language_detector();
+
+    let (model, effective_language, detected_language) = if should_auto_route {
+        let mut probed = None;
+        for (role, _) in &roles {
+            crate::cancel::check()?;
+            let samples = track_samples(&folder, role, &crate::cancel::check)?;
+            if has_signal(&samples)? {
+                let preview_len = samples.len().min(5 * 60 * TARGET_SAMPLE_RATE as usize);
+                let allow_pianissimo =
+                    !args.diarize && args.prompt.is_none() && args.prompt_file.is_none();
+                let decision = detect_and_route_file_model_cancellable(
+                    out,
+                    stored,
+                    Language::Auto,
+                    &samples[..preview_len],
+                    allow_pianissimo,
+                    &crate::cancel::check,
+                )?;
+                let model = match decision.model {
+                    FileModel::Whisper(model) => RecordModel::Whisper(model),
+                    FileModel::Pianissimo(model) => RecordModel::Pianissimo(model),
+                };
+                probed = Some((
+                    model,
+                    decision.effective_language,
+                    decision.detected_language,
+                ));
+                break;
+            }
+        }
+        if let Some(routed) = probed {
+            routed
+        } else {
+            #[expect(
+                clippy::expect_used,
+                reason = "prepare without save_only always resolves the model"
+            )]
+            let model = prepared.model.expect("the transcription model is resolved");
+            (model, prepared.language, None)
+        }
+    } else {
+        #[expect(
+            clippy::expect_used,
+            reason = "prepare without save_only always resolves the model"
+        )]
+        let model = prepared.model.expect("the transcription model is resolved");
+        (model, prepared.language, None)
+    };
+
     let engine = Engine::open(
         model,
-        prepared.language,
+        effective_language,
         &prepared.glossary,
         stored,
         args.diarize,
@@ -190,7 +245,7 @@ pub(crate) fn run(
     if let Some(meeting_input) = meeting_input {
         let transcript = meeting_input.into_transcript(
             manifest.recording_id,
-            prepared.language.id(),
+            effective_language.id(),
             engine.model_id(),
             sagascript_core::recording::Merged {
                 turns,
@@ -216,7 +271,8 @@ pub(crate) fn run(
         out.json(&TranscriptJson {
             recording_id: manifest.recording_id.clone(),
             model: engine.model_id().to_string(),
-            language: prepared.language.id().to_string(),
+            language: effective_language.id().to_string(),
+            detected_language,
             tracks: roles.iter().map(|(role, _)| (*role).to_string()).collect(),
             echo_dropped: merged.echo_dropped,
             echo_cancelled,
@@ -710,6 +766,7 @@ mod tests {
             recording_id: "rec-1".into(),
             model: "base".into(),
             language: "en".into(),
+            detected_language: None,
             tracks: vec!["mic".into(), "system".into()],
             echo_dropped: 0,
             echo_cancelled: false,

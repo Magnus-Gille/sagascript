@@ -45,6 +45,7 @@
         "src-tauri/crates/sagascript-core/src/meeting/pipeline/inference.rs",
         "src-tauri/crates/sagascript-core/src/meeting/pipeline/language_detection.rs",
         "src-tauri/crates/sagascript-core/src/meeting/pipeline/language_regions.rs",
+        "src-tauri/crates/sagascript-core/src/meeting/pipeline/language_routing.rs",
         "src-tauri/crates/sagascript-core/src/meeting/pipeline/outcome.rs",
         "src-tauri/crates/sagascript-core/src/meeting/pipeline/plan.rs",
         "src-tauri/crates/sagascript-core/src/meeting/pipeline/progress.rs",

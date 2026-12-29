@@ -764,6 +764,340 @@ pub async fn transcribe(
     }
 }
 
+struct LogNarrator;
+
+impl sagascript_core::meeting::pipeline::narrate::Narrator for LogNarrator {
+    fn err_line(&self, args: std::fmt::Arguments<'_>) {
+        tracing::info!("{args}");
+    }
+
+    fn handle(&self) -> Arc<dyn sagascript_core::meeting::pipeline::narrate::Narrator> {
+        Arc::new(LogNarrator)
+    }
+}
+
+enum AutoRouteAudio {
+    /// Full decoded audio buffer for plain files and single-track recordings;
+    /// detection borrows a bounded prefix slice without cloning the whole file.
+    Full(Vec<f32>),
+    /// Preview-only samples for multi-track recordings (re-decoded per source).
+    PreviewOnly(Vec<f32>),
+}
+
+impl AutoRouteAudio {
+    fn preview_slice(&self) -> &[f32] {
+        const MAX_PREVIEW_SAMPLES: usize = 5 * 60 * 16_000;
+        let samples = match self {
+            Self::Full(audio) | Self::PreviewOnly(audio) => audio.as_slice(),
+        };
+        &samples[..samples.len().min(MAX_PREVIEW_SAMPLES)]
+    }
+
+    fn into_decoded(self) -> Option<Vec<f32>> {
+        match self {
+            Self::Full(audio) => Some(audio),
+            Self::PreviewOnly(_) => None,
+        }
+    }
+}
+
+/// Extract audio samples suitable for local language detection without double
+/// decoding or cloning plain files or single-track recordings.
+fn load_auto_route_audio(
+    input: &PlainInput,
+    run: &RunControl,
+    progress: &dyn Fn(PlainPhase, Option<u8>),
+) -> Result<AutoRouteAudio, DictationError> {
+    match input {
+        PlainInput::File(_) | PlainInput::Recording(_) => {
+            let audio = decode_input_for_run(run, input, progress)?;
+            Ok(AutoRouteAudio::Full(audio))
+        }
+        PlainInput::RecordingBySource(folder) | PlainInput::RecordingMeeting(folder) => {
+            let decoder = decode_tracks(folder)?;
+            let roles =
+                sagascript_core::recording::transcribe::transcribable_roles(decoder.manifest());
+            let check = || run.check();
+            let mut fallback = Vec::new();
+            for (role, _) in roles {
+                progress(PlainPhase::Decoding, None);
+                let samples =
+                    sagascript_core::recording::transcribe::track_samples(folder, role, &check)?;
+                if sagascript_core::recording::transcribe::has_signal(&samples)? {
+                    return Ok(AutoRouteAudio::PreviewOnly(samples));
+                }
+                fallback = samples;
+            }
+            Ok(AutoRouteAudio::PreviewOnly(fallback))
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal auto-route dispatch helper mirroring transcribe_pianissimo"
+)]
+fn run_auto_routed_pianissimo(
+    input: &PlainInput,
+    decoded_audio: Option<Vec<f32>>,
+    run: &RunControl,
+    jobs: &SharedPlainFileJobs,
+    settings: &sagascript_core::settings::Settings,
+    model: sagascript_core::models::PianissimoModel,
+    glossary: &Glossary,
+    boost: Option<sagascript_core::transcription::engine_host::BoostSpec>,
+    progress: &dyn Fn(PlainPhase, Option<u8>),
+) -> Result<PlainOutput, DictationError> {
+    progress(PlainPhase::Loading, None);
+    let backend = Arc::new(PianissimoBackend::start_with_cancel(
+        &run.cancelled,
+        settings,
+        model,
+    )?);
+    backend.set_boost(boost);
+    *lock_or_recover(&jobs.pianissimo_backend, PIANISSIMO_BACKEND_LOCK) = Some(backend.clone());
+    let result = (|| -> Result<PlainOutput, DictationError> {
+        run.check()?;
+        backend.warm_up_with_cancel(&run.cancelled)?;
+        run.check()?;
+        match input {
+            PlainInput::RecordingBySource(folder) | PlainInput::RecordingMeeting(folder) => {
+                let review = matches!(input, PlainInput::RecordingMeeting(_));
+                transcribe_recording_sources(
+                    folder,
+                    run,
+                    progress,
+                    glossary,
+                    review.then(|| (model.language().id(), model.id())),
+                    |audio| {
+                        run.with_inference_deadline(pianissimo_timeout(audio.len()), || {
+                            let result = backend.transcribe_with_cancel(
+                                audio,
+                                |pct| progress(PlainPhase::Transcribing, Some(pct)),
+                                &run.cancelled,
+                            )?;
+                            sagascript_core::recording::transcribe::pianissimo_word_times(&result)
+                        })
+                    },
+                )
+            }
+            PlainInput::File(_) | PlainInput::Recording(_) => {
+                let audio = decoded_audio.unwrap_or_default();
+                *lock_or_recover(&run.deadline, DEADLINE_LOCK) =
+                    Some(Instant::now() + pianissimo_timeout(audio.len()));
+                progress(PlainPhase::Transcribing, Some(0));
+                let result = backend.transcribe_with_cancel(
+                    &audio,
+                    |pct| progress(PlainPhase::Transcribing, Some(pct)),
+                    &run.cancelled,
+                )?;
+                run.check()?;
+                progress(PlainPhase::Finalizing, None);
+                Ok(PlainOutput::Text(crate::commands::apply_glossary(
+                    result.text,
+                    glossary,
+                )))
+            }
+        }
+    })();
+    *lock_or_recover(&jobs.pianissimo_backend, PIANISSIMO_BACKEND_LOCK) = None;
+    result
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal auto-route dispatch helper mirroring transcribe"
+)]
+fn run_auto_routed_whisper(
+    app: &tauri::AppHandle,
+    input: &PlainInput,
+    decoded_audio: Option<Vec<f32>>,
+    run: &RunControl,
+    backend: &WhisperBackend,
+    model: sagascript_core::models::WhisperModel,
+    language: sagascript_core::models::Language,
+    glossary: &Glossary,
+    mut options: sagascript_core::transcription::TranscribeOptions,
+    progress: &dyn Fn(PlainPhase, Option<u8>),
+) -> Result<PlainOutput, DictationError> {
+    if let PlainInput::RecordingBySource(folder) | PlainInput::RecordingMeeting(folder) = input {
+        let identity =
+            matches!(input, PlainInput::RecordingMeeting(_)).then(|| (language.id(), model.id()));
+        progress(PlainPhase::Loading, None);
+        return backend.with_model(model, ContextProfile::for_diarization(true), |backend| {
+            run.check()?;
+            transcribe_recording_sources(folder, run, progress, glossary, identity, |audio| {
+                let timeout = Duration::from_secs(((audio.len() / 16_000) as u64 * 6).max(60));
+                run.with_inference_deadline(timeout, || {
+                    backend
+                        .transcribe_sync_for_diarization_profiled_with_options(
+                            audio,
+                            language,
+                            options.prompt.as_deref(),
+                            &options,
+                        )
+                        .map(|result| result.segments)
+                })
+            })
+        });
+    }
+    let audio = decoded_audio.unwrap_or_default();
+    let timeout = Duration::from_secs(((audio.len() / 16_000) as u64 * 6).max(60));
+    *lock_or_recover(&run.deadline, DEADLINE_LOCK) = Some(Instant::now() + timeout);
+    options.parallel_chunks = recommended_parallel_chunks(audio.len(), model, options.beam_size);
+    progress(
+        if backend.needs_reload(model) {
+            PlainPhase::Loading
+        } else {
+            PlainPhase::Preparing
+        },
+        None,
+    );
+    let text = backend.with_model(model, ContextProfile::FlashAttention, |backend| {
+        run.check()?;
+        progress(PlainPhase::Preparing, None);
+        let encode_start = || {
+            if run.cancelled.load(Ordering::SeqCst) {
+                backend.request_abort();
+            }
+            progress(PlainPhase::Encoding, None);
+        };
+        let progress_app = app.clone();
+        let id = run.id.clone();
+        let segments = backend.transcribe_with_gap_recovery(
+            TranscribeRequest::new(&audio, language, &options)
+                .on_progress(move |pct| {
+                    let _ = progress_app.emit_event(
+                        crate::events::event::PLAIN_TRANSCRIPTION_PROGRESS,
+                        PlainTranscriptionProgress {
+                            run_id: &id,
+                            phase: PlainPhase::Transcribing,
+                            percent: Some(pct.clamp(0, 100) as u8),
+                        },
+                    );
+                })
+                .on_encode_start(&encode_start),
+        )?;
+        let segments = without_prompt_echo(segments, options.prompt.as_deref());
+        Ok(display_transcript(&segments, language))
+    })?;
+    run.check()?;
+    progress(PlainPhase::Finalizing, None);
+    Ok(PlainOutput::Text(crate::commands::apply_glossary(
+        text, glossary,
+    )))
+}
+
+/// Transcribe `input` with `Language::Auto` and `FileModelPreference::Auto`:
+/// detect the spoken language locally, route to the best ready model, and run
+/// inference under one cancellable job lease (SAGA-610).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors transcribe_pianissimo/transcribe public desktop job entrypoints"
+)]
+pub async fn transcribe_auto_routed(
+    app: tauri::AppHandle,
+    jobs: SharedPlainFileJobs,
+    run_id: String,
+    input: PlainInput,
+    settings: sagascript_core::settings::Settings,
+    glossary: Glossary,
+    boost: Option<sagascript_core::transcription::engine_host::BoostSpec>,
+    options: sagascript_core::transcription::TranscribeOptions,
+    allow_pianissimo: bool,
+) -> Result<PlainOutput, CommandError> {
+    let lease = jobs.begin(run_id)?;
+    let worker_lease = lease.clone();
+    let mut worker = tokio::task::spawn_blocking(move || -> Result<PlainOutput, CommandError> {
+        let run = &worker_lease.control;
+        let progress = |phase: PlainPhase, percent| {
+            let _ = app.emit_event(
+                crate::events::event::PLAIN_TRANSCRIPTION_PROGRESS,
+                PlainTranscriptionProgress {
+                    run_id: &run.id,
+                    phase,
+                    percent,
+                },
+            );
+        };
+        let work = || -> Result<PlainOutput, DictationError> {
+            run.check()?;
+            let route_audio = load_auto_route_audio(&input, run, &progress)?;
+            run.check()?;
+            progress(PlainPhase::Preparing, None);
+            let decision =
+                sagascript_core::meeting::pipeline::language_routing::detect_and_route_file_model_cancellable(
+                    &LogNarrator,
+                    &settings,
+                    sagascript_core::models::Language::Auto,
+                    route_audio.preview_slice(),
+                    allow_pianissimo,
+                    &|| run.check(),
+                )?;
+            let decoded_audio = route_audio.into_decoded();
+            run.check()?;
+            match decision.model {
+                sagascript_core::models::FileModel::Pianissimo(model) => {
+                    run_auto_routed_pianissimo(
+                        &input,
+                        decoded_audio,
+                        run,
+                        &worker_lease.jobs,
+                        &settings,
+                        model,
+                        &glossary,
+                        boost,
+                        &progress,
+                    )
+                }
+                sagascript_core::models::FileModel::Whisper(model) => run_auto_routed_whisper(
+                    &app,
+                    &input,
+                    decoded_audio,
+                    run,
+                    &worker_lease.jobs.backend,
+                    model,
+                    decision.effective_language,
+                    &glossary,
+                    options,
+                    &progress,
+                ),
+            }
+        };
+        work().map_err(CommandError::from)
+    });
+    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    let mut timed_out = false;
+    let result = loop {
+        tokio::select! {
+            result = &mut worker => break result.unwrap_or_else(|error| {
+                Err(DictationError::TaskFailed(format!("Transcription worker failed: {error}")).into())
+            }),
+            _ = tick.tick() => {
+                if lock_or_recover(&lease.control.deadline, DEADLINE_LOCK).is_some_and(|end| Instant::now() >= end) {
+                    timed_out = true;
+                    lease.control.cancelled.store(true, Ordering::SeqCst);
+                }
+                if lease.control.cancelled.load(Ordering::SeqCst) {
+                    jobs.backend.request_abort();
+                    if let Some(backend) = lock_or_recover(&jobs.pianissimo_backend, PIANISSIMO_BACKEND_LOCK).as_ref() {
+                        backend.request_abort();
+                    }
+                }
+            }
+        }
+    };
+    let result = jobs.finish(&lease, result);
+    if timed_out {
+        Err(DictationError::TranscriptionTimedOut(
+            "Transcription timed out and has stopped.".into(),
+        )
+        .into())
+    } else {
+        result
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// A run id the frontend never sends is refused as invalid input, and a

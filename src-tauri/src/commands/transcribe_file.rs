@@ -7,7 +7,10 @@ use std::time::Duration;
 use sagascript_core::audio::decoder;
 use sagascript_core::error::DictationError;
 use sagascript_core::glossary::Glossary;
-use sagascript_core::models::FileModel;
+use sagascript_core::meeting::pipeline::language_routing::{
+    has_ready_language_detector, should_auto_route_file,
+};
+use sagascript_core::models::{FileModel, Language};
 use sagascript_core::settings::SettingsError;
 use sagascript_core::transcription::diagnostics::without_prompt_echo;
 use sagascript_core::transcription::whisper_backend::display_transcript;
@@ -18,9 +21,9 @@ use tauri::State;
 use tracing::{error, info, warn};
 
 use super::{
-    apply_glossary, file_transcription_context, file_transcription_language, lock_controller,
-    FileTranscriptionContext, SharedController, SharedWhisper, ABORT_GRACE_SECS,
-    TRANSCRIPTION_TIMEOUT_SECS,
+    apply_glossary, file_transcription_context_with_language,
+    file_transcription_language_with_override, lock_controller, FileTranscriptionContext,
+    SharedController, SharedWhisper, ABORT_GRACE_SECS, TRANSCRIPTION_TIMEOUT_SECS,
 };
 use crate::command_error::CommandError;
 use crate::events::{EmitEvent, PlainPhase, UiState};
@@ -40,6 +43,7 @@ pub async fn cancel_file_transcription(
 pub(crate) struct PlainOptions {
     pub prompt: Option<String>,
     pub profile_id: Option<String>,
+    pub language: Option<Language>,
     /// Paste the text into the frontmost app when the setting allows it
     /// (`None`: yes, as for `transcribe_file`).
     pub auto_paste: Option<bool>,
@@ -65,6 +69,7 @@ pub(crate) async fn transcribe_plain_input(
     let PlainOptions {
         prompt,
         profile_id,
+        language,
         auto_paste,
         remember_result,
     } = options;
@@ -77,6 +82,7 @@ pub(crate) async fn transcribe_plain_input(
         input,
         prompt,
         profile_id,
+        language,
     )
     .await?
     else {
@@ -104,6 +110,10 @@ pub(crate) async fn transcribe_plain_input(
 }
 
 /// Select the same local file engine for plain transcription and recording review.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal dispatch helper matching Tauri command parameters"
+)]
 pub(crate) async fn transcribe_input(
     app: tauri::AppHandle,
     controller: &SharedController,
@@ -112,11 +122,55 @@ pub(crate) async fn transcribe_input(
     input: crate::plain_file_jobs::PlainInput,
     prompt: Option<String>,
     profile_id: Option<String>,
+    language_override: Option<Language>,
 ) -> Result<crate::plain_file_jobs::PlainOutput, CommandError> {
+    let auto_route = {
+        let ctrl = lock_controller(controller);
+        let settings = ctrl.settings();
+        let explicit_auto = language_override == Some(Language::Auto);
+        if let Some(id) = profile_id.as_deref() {
+            settings.dictation_profile(id)?;
+        }
+        if should_auto_route_file(settings, profile_id.as_deref(), explicit_auto)
+            && has_ready_language_detector()
+        {
+            let glossary_source = settings
+                .effective_glossary_source_with_prompt(profile_id.as_deref(), prompt.as_deref());
+            let glossary = Glossary::parse(&glossary_source);
+            let boost = sagascript_core::transcription::engine_host::BoostSpec::from_glossary(
+                settings.pianissimo_glossary_boost,
+                &Glossary::parse(&settings.effective_glossary_source(profile_id.as_deref())),
+            );
+            let mut options = super::build_file_transcribe_options(settings, prompt.clone());
+            options.prompt = glossary.decoder_prompt();
+            Some((settings.clone(), glossary, boost, options, true))
+        } else {
+            None
+        }
+    };
+    if let Some((settings, glossary, boost, options, allow_pianissimo)) = auto_route {
+        return crate::plain_file_jobs::transcribe_auto_routed(
+            app,
+            jobs,
+            run_id,
+            input,
+            settings,
+            glossary,
+            boost,
+            options,
+            allow_pianissimo,
+        )
+        .await;
+    }
+
     let pianissimo = {
         let ctrl = lock_controller(controller);
         let settings = ctrl.settings();
-        let language = file_transcription_language(settings, profile_id.as_deref())?;
+        let language = file_transcription_language_with_override(
+            settings,
+            profile_id.as_deref(),
+            language_override,
+        )?;
         match settings.effective_file_model_for(language)? {
             FileModel::Pianissimo(model) => Some((
                 model,
@@ -140,7 +194,12 @@ pub(crate) async fn transcribe_input(
     } else {
         let context = {
             let ctrl = lock_controller(controller);
-            file_transcription_context(ctrl.settings(), profile_id.as_deref(), prompt.as_deref())?
+            file_transcription_context_with_language(
+                ctrl.settings(),
+                profile_id.as_deref(),
+                prompt.as_deref(),
+                language_override,
+            )?
         };
         crate::plain_file_jobs::transcribe(app, jobs, run_id, input, context).await
     }
@@ -148,7 +207,7 @@ pub(crate) async fn transcribe_input(
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // Tauri injects AppHandle + States; the
-                                     // frontend call shape (file/prompt/diarize/profile) is unchanged.
+                                     // frontend call shape (file/prompt/diarize/profile/language) is unchanged.
 pub async fn transcribe_file(
     app: tauri::AppHandle,
     controller: State<'_, SharedController>,
@@ -161,6 +220,7 @@ pub async fn transcribe_file(
     profile_id: Option<String>,
     run_id: Option<String>,
     auto_paste: Option<bool>,
+    language: Option<Language>,
 ) -> Result<String, CommandError> {
     let activity = activity.inner().clone();
     let result_id = run_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -176,6 +236,7 @@ pub async fn transcribe_file(
             PlainOptions {
                 prompt,
                 profile_id,
+                language,
                 auto_paste,
                 remember_result: true,
             },
@@ -188,8 +249,9 @@ pub async fn transcribe_file(
     let pianissimo_for_diarization = {
         let ctrl = lock_controller(&controller);
         let settings = ctrl.settings();
-        let language = file_transcription_language(settings, profile_id.as_deref())?;
-        match settings.effective_whisper_file_model_for(language)? {
+        let effective_lang =
+            file_transcription_language_with_override(settings, profile_id.as_deref(), language)?;
+        match settings.effective_whisper_file_model_for(effective_lang)? {
             FileModel::Pianissimo(model) => Some(model),
             FileModel::Whisper(_) => None,
         }
@@ -202,7 +264,12 @@ pub async fn transcribe_file(
     }
     let context = {
         let ctrl = lock_controller(&controller);
-        file_transcription_context(ctrl.settings(), profile_id.as_deref(), prompt.as_deref())?
+        file_transcription_context_with_language(
+            ctrl.settings(),
+            profile_id.as_deref(),
+            prompt.as_deref(),
+            language,
+        )?
     };
     let FileTranscriptionContext {
         language,

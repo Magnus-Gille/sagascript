@@ -2,7 +2,7 @@
 // camelCase names Tauri derives from the Rust parameters; src/lib/api.test.ts
 // checks each wrapper against the generated `CommandMap`.
 import { invoke } from "@tauri-apps/api/core";
-import { getSettings, type Settings } from "./api";
+import { getSettings, type Language, type Settings } from "./api";
 import type { MeetingReviewState } from "./meeting-types";
 import type {
   RecordingFinished,
@@ -51,8 +51,11 @@ export async function recoverRecordings(): Promise<RecoveryNote[]> {
  * Hands the recording to file transcription. Resolves with the text when the
  * backend returns it; the window shows any other answer as "finished".
  */
-export async function transcribeRecording(folderName: string): Promise<string | null> {
-  return invoke("transcribe_recording", { folderName });
+export async function transcribeRecording(folderName: string, language?: Language): Promise<string | null> {
+  return invoke("transcribe_recording", {
+    folderName,
+    ...(language != null ? { language } : {}),
+  });
 }
 
 export async function transcribeRecordingMeeting(folderName: string, runId: string): Promise<MeetingReviewState> {

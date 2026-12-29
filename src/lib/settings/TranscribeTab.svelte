@@ -52,6 +52,18 @@
         {/each}
       </select>
     </div>
+    <div class="field profile-field">
+      <label for="transcribe-language">File language</label>
+      <select
+        id="transcribe-language"
+        value={queue.languageOverride ?? ""}
+        onchange={queue.onLanguageOverrideChange}
+        disabled={queue.transcribing}
+      >
+        <option value="">Profile default ({languageLabel(queue.selectedProfile()?.language ?? "auto")})</option>
+        <option value="auto">Auto (detect)</option>
+      </select>
+    </div>
   </div>
 
   <div class="transcribe-options">
@@ -86,6 +98,9 @@
           {fileModel.recommended.display_name} is recommended{fileModel.recommended.size_mb > 0
             ? ` (${fileModel.recommended.size_mb} MB download)`
             : ""}; Auto keeps using the model you already have.
+        {/if}
+        {#if queue.language() === "auto" && settings.file_transcription_model === "auto"}
+          Detects the spoken language locally and chooses the best ready model.
         {/if}
         This choice affects files only; dictation shortcuts keep their own model.
       </div>

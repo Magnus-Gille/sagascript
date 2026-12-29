@@ -165,9 +165,17 @@ const contracts: Contract[] = [
   }),
   contract(
     api.transcribeFile,
-    ["/audio/a.wav", { prompt: "Astrid", diarize: true, profileId: "default", runId: "run-1" }],
+    ["/audio/a.wav", { prompt: "Astrid", diarize: true, profileId: "default", runId: "run-1", language: "auto" }],
     "transcribe_file",
-    { filePath: "/audio/a.wav", prompt: "Astrid", diarize: true, profileId: "default", runId: "run-1", autoPaste: false },
+    {
+      filePath: "/audio/a.wav",
+      prompt: "Astrid",
+      diarize: true,
+      profileId: "default",
+      runId: "run-1",
+      autoPaste: false,
+      language: "auto",
+    },
   ),
   contract(api.cancelFileTranscription, ["run-1"], "cancel_file_transcription", { runId: "run-1" }),
   contract(api.saveTranscriptionText, ["text", "a.txt", "/audio"], "save_transcription_text", {
@@ -243,6 +251,10 @@ const contracts: Contract[] = [
   }),
   contract(record.transcribeRecording, ["2026-11-06 10.00 Interview"], "transcribe_recording", {
     folderName: "2026-11-06 10.00 Interview",
+  }),
+  contract(record.transcribeRecording, ["2026-11-06 10.00 Interview", "auto"], "transcribe_recording", {
+    folderName: "2026-11-06 10.00 Interview",
+    language: "auto",
   }),
   contract(record.getRecordingFolderInfo, [], "get_recording_folder_info", { path: null }),
   contract(record.getRecordingFolderInfo, ["/Volumes/Archive"], "get_recording_folder_info", { path: "/Volumes/Archive" }),

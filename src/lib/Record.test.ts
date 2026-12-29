@@ -650,6 +650,17 @@ describe("recordings", () => {
     expect(screen.getByText("Moved “Talk” to the Trash.")).toBeInTheDocument();
   });
 
+  test("selecting Auto (detect) sends language: auto when transcribing a recording", async () => {
+    const backend = recorderBackend({ list_recordings: () => [talk] });
+    const user = await renderRecord(backend);
+
+    const select = await screen.findByRole("combobox", { name: "Transcription language" });
+    await user.selectOptions(select, "auto");
+    await user.click(screen.getByRole("button", { name: "Transcribe Talk" }));
+    await screen.findByRole("region", { name: "Transcript: Talk" });
+    expect(backend.callsTo("transcribe_recording")).toEqual([{ folderName: talk.folder_name, language: "auto" }]);
+  });
+
   test("reviews and exports a recording with a local and two remote speakers", async () => {
     const transcript: MeetingTranscript = {
       schema_version: 3,

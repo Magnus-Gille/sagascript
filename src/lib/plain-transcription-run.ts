@@ -1,3 +1,4 @@
+import type { Language } from "./api";
 import type { PlainTranscriptionProgress } from "./events";
 import type { Subscription } from "./tauri-events.svelte";
 
@@ -5,13 +6,17 @@ export interface PlainTranscriptionRequest {
   path: string;
   prompt?: string;
   profileId?: string;
+  language?: Language;
   runId: string;
 }
 
 export interface PlainTranscriptionRunPorts {
   waitForMeetingActions(): Promise<void>;
   subscribeProgress(handler: (payload: PlainTranscriptionProgress) => void): Subscription;
-  transcribeFile(path: string, options: { prompt?: string; diarize: false; profileId?: string; runId: string }): Promise<string>;
+  transcribeFile(
+    path: string,
+    options: { prompt?: string; diarize: false; profileId?: string; language?: Language; runId: string },
+  ): Promise<string>;
   cancelFileTranscription(runId: string): Promise<boolean>;
   onStart(request: PlainTranscriptionRequest): void;
   onProgress(payload: PlainTranscriptionProgress): void;
@@ -56,6 +61,7 @@ export function createPlainTranscriptionRun(ports: PlainTranscriptionRunPorts) {
         prompt: run.request.prompt,
         diarize: false,
         profileId: run.request.profileId,
+        ...(run.request.language != null ? { language: run.request.language } : {}),
         runId: run.request.runId,
       });
       ports.onResult(result, run.cancellationRequested);
