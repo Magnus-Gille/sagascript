@@ -23,6 +23,7 @@ pub mod process;
 pub use client::{
     BoostReport, BoostSpec, ClientIdentity, EngineHostClient, EngineHostConfig, HostSnapshot,
     LoadEvent, LoadObserver, LoadSpec, Timeouts, WarmWork, WindowOutput,
+    DEFAULT_GLOSSARY_BOOST_WEIGHT,
 };
 pub use pipeline::{
     CancelToken, JobOptions, Sink, SinkError, StreamError, Transcription, WindowTiming,

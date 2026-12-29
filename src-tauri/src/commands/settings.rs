@@ -403,6 +403,18 @@ pub async fn set_temperature_fallback(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn set_pianissimo_glossary_boost(
+    controller: State<'_, SharedController>,
+    enabled: bool,
+) -> Result<(), CommandError> {
+    persist_and_sync(&controller, |settings| {
+        settings.pianissimo_glossary_boost = enabled;
+    })?;
+    info!("Pianissimo glossary boost: {enabled}");
+    Ok(())
+}
+
 /// The names of the input devices (microphones), the system default first.
 #[tauri::command]
 pub async fn list_input_devices() -> Result<Vec<String>, CommandError> {

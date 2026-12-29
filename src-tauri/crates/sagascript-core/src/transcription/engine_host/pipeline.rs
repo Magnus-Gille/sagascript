@@ -482,11 +482,21 @@ impl EngineHostClient {
         samples: &[f32],
         cancel: &CancelToken,
     ) -> Result<Transcription> {
+        self.transcribe_dictation_with_boost(samples, None, cancel)
+    }
+
+    /// Dictation with optional per-request Pianissimo context biasing (SAGA-298).
+    pub fn transcribe_dictation_with_boost(
+        &self,
+        samples: &[f32],
+        boost: Option<std::sync::Arc<super::client::BoostSpec>>,
+        cancel: &CancelToken,
+    ) -> Result<Transcription> {
         self.transcribe_samples(
             samples,
             JobOptions {
                 priority: Priority::Interactive,
-                boost: None,
+                boost,
             },
             cancel,
             None,

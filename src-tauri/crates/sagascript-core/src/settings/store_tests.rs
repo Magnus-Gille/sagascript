@@ -1247,6 +1247,7 @@ fn every_field_set() -> serde_json::Map<String, serde_json::Value> {
         "whisper_model": "kb-whisper-medium",
         "file_transcription_model": "kb-whisper-large",
         "pianissimo_dictation": false,
+        "pianissimo_glossary_boost": true,
         "engine_prewarm": "off",
         "engine_idle_unload_minutes": 30,
         "recording_quality": "compact",

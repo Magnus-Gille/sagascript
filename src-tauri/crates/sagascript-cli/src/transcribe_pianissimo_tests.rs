@@ -287,6 +287,7 @@ struct Job<'a> {
     flags: &'a [&'a str],
     language: Language,
     glossary: Glossary,
+    default_boost: bool,
 }
 
 impl Default for Job<'_> {
@@ -295,6 +296,7 @@ impl Default for Job<'_> {
             flags: &[],
             language: Language::Swedish,
             glossary: Glossary::default(),
+            default_boost: false,
         }
     }
 }
@@ -314,6 +316,7 @@ fn run_with_out(
             files,
             language: job.language,
             glossary: &job.glossary,
+            default_boost: job.default_boost,
             clipboard: &NoClipboard,
         },
         host,
@@ -684,6 +687,47 @@ fn context_biasing_sends_the_glossary_terms_and_the_terms_file() {
     assert!(run
         .human_lines()
         .contains(&"Context biasing requested: 3 terms, weight 2.5"));
+}
+
+#[test]
+fn saved_glossary_boost_setting_applies_default_weight_when_flag_is_omitted() {
+    let dir = TempDir::new();
+    let engine = FakeEngine::new(vec![EngineReply::says("hej")]);
+
+    let run = run_pianissimo(
+        &Job {
+            glossary: Glossary::parse("OpenRouter = open router\nGrimnir"),
+            default_boost: true,
+            ..Job::default()
+        },
+        &one_file(&dir),
+        &FakeHost::new(engine.clone()),
+    );
+
+    run.result.as_ref().expect("the run succeeds");
+    let boosts = engine.boosts.lock().unwrap();
+    assert_eq!(boosts.len(), 1);
+    let spec = boosts[0].as_ref().expect("saved setting activates boost");
+    assert_eq!(spec.terms, ["OpenRouter", "Grimnir"]);
+    assert_eq!(
+        spec.weight,
+        sagascript_core::transcription::engine_host::DEFAULT_GLOSSARY_BOOST_WEIGHT
+    );
+
+    // An explicit --glossary-boost 0 overrides the saved setting.
+    let disabled_engine = FakeEngine::new(vec![EngineReply::says("hej")]);
+    let disabled = run_pianissimo(
+        &Job {
+            flags: &["--glossary-boost", "0"],
+            glossary: Glossary::parse("OpenRouter = open router"),
+            default_boost: true,
+            ..Job::default()
+        },
+        &one_file(&dir),
+        &FakeHost::new(disabled_engine.clone()),
+    );
+    disabled.result.as_ref().expect("the override run succeeds");
+    assert!(disabled_engine.boosts.lock().unwrap().is_empty());
 }
 
 #[test]

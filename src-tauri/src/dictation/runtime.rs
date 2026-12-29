@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use sagascript_core::error::DictationError;
 use sagascript_core::models::{Language, WhisperModel};
+use sagascript_core::transcription::engine_host::BoostSpec;
 use sagascript_core::transcription::whisper_backend::DictationTimings;
 use sagascript_core::transcription::TranscribeOptions;
 use tauri::Manager;
@@ -25,6 +26,7 @@ pub(super) struct InferenceRequest {
     pub language: Language,
     pub options: TranscribeOptions,
     pub use_pianissimo: bool,
+    pub pianissimo_boost: Option<BoostSpec>,
 }
 
 pub(super) struct InferenceTask {
@@ -127,7 +129,8 @@ impl DictationRuntime for DesktopRuntime {
                 self.0.state::<SharedWhisper>().inner().clone(),
                 request.use_pianissimo,
                 sagascript_core::machine::load,
-            ),
+            )
+            .with_boost(request.pianissimo_boost),
         );
         let task_backend = backend.clone();
         let task = tokio::task::spawn_blocking(move || {

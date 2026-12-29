@@ -22,6 +22,7 @@ const settings: Settings = {
   beam_size: 5,
   temperature_fallback: true,
   vad_enabled: true,
+  pianissimo_glossary_boost: false,
   voice_samples_enabled: false,
   voice_samples_max_mb: 2048,
   engine_prewarm: "on_key_down",

@@ -51,6 +51,8 @@ export interface Settings {
   beam_size: number;
   temperature_fallback: boolean;
   vad_enabled: boolean;
+  /** Opt-in: steer Pianissimo decoding with the active profile's personal dictionary (SAGA-298). */
+  pianissimo_glossary_boost: boolean;
   /** Keep each dictation's audio and text on this computer for later personal fine-tuning (SAGA-616). */
   voice_samples_enabled: boolean;
   /** Cap of the voice-sample folder in megabytes (0 saves nothing). */
@@ -229,6 +231,10 @@ export async function setBeamSize(beamSize: number): Promise<void> {
 
 export async function setTemperatureFallback(enabled: boolean): Promise<void> {
   return invoke("set_temperature_fallback", { enabled });
+}
+
+export async function setPianissimoGlossaryBoost(enabled: boolean): Promise<void> {
+  return invoke("set_pianissimo_glossary_boost", { enabled });
 }
 
 /** Names of the microphones the system offers, the system default first. */

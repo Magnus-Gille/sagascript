@@ -143,7 +143,16 @@ async fn stop_and_transcribe_impl(
     whisper: State<'_, SharedWhisper>,
     allow_empty_not_recording: bool,
 ) -> Result<TrainingTranscript, CommandError> {
-    let (audio, language, effective_model, opts, glossary, use_pianissimo, voice_sample_cap) = {
+    let (
+        audio,
+        language,
+        effective_model,
+        opts,
+        glossary,
+        use_pianissimo,
+        voice_sample_cap,
+        pianissimo_boost,
+    ) = {
         let mut ctrl = lock_controller(&controller);
         // A late/duplicate normal stop racing the hotkey path remains an
         // Ok-empty no-op so it cannot clobber an in-flight transcription.
@@ -183,6 +192,13 @@ async fn stop_and_transcribe_impl(
         let voice_sample_cap = allow_empty_not_recording
             .then(|| sagascript_core::voice_samples::cap_for(ctrl.settings()))
             .flatten();
+        let pianissimo_boost =
+            sagascript_core::transcription::engine_host::BoostSpec::from_glossary(
+                use_pianissimo
+                    && allow_empty_not_recording
+                    && ctrl.settings().pianissimo_glossary_boost,
+                &glossary,
+            );
         (
             audio,
             language,
@@ -191,6 +207,7 @@ async fn stop_and_transcribe_impl(
             glossary,
             use_pianissimo,
             voice_sample_cap,
+            pianissimo_boost,
         )
     };
     let voice_sample_audio = voice_sample_cap.map(|_| audio.clone());
@@ -220,7 +237,8 @@ async fn stop_and_transcribe_impl(
                 whisper.inner().clone(),
                 use_pianissimo,
                 sagascript_core::machine::load,
-            ),
+            )
+            .with_boost(pianissimo_boost),
         );
         let live_ref = live_backend.clone();
         let mut fut = tokio::task::spawn_blocking(move || {

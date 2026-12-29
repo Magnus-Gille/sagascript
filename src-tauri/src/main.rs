@@ -206,6 +206,7 @@ fn build_app(gui_launch_mode: GuiLaunchMode) -> tauri::App {
             commands::apply_training_glossary,
             commands::set_beam_size,
             commands::set_temperature_fallback,
+            commands::set_pianissimo_glossary_boost,
             commands::set_vad_enabled,
             commands::set_engine_prewarm,
             commands::set_engine_idle_unload_minutes,

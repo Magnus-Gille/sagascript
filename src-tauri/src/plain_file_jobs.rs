@@ -194,11 +194,18 @@ pub async fn transcribe_pianissimo(
                 }
             };
             progress(PlainPhase::Loading, None);
+            let settings = sagascript_core::machine::load();
             let backend = Arc::new(PianissimoBackend::start_with_cancel(
                 &run.cancelled,
-                &sagascript_core::machine::load(),
+                &settings,
                 model,
             )?);
+            backend.set_boost(
+                sagascript_core::transcription::engine_host::BoostSpec::from_glossary(
+                    settings.pianissimo_glossary_boost,
+                    &glossary,
+                ),
+            );
             *lock_or_recover(
                 &worker_lease.jobs.pianissimo_backend,
                 PIANISSIMO_BACKEND_LOCK,

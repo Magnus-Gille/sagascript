@@ -273,7 +273,7 @@ mockIPC(async (cmd, args = {}) => {
         { id: "swedish", name: "Swedish", language: "sv", shortcut: "Control+Shift+S" },
         { id: "english", name: "English", language: "en", shortcut: "Control+Shift+E" },
       ], profile_models: { ...profileModels }, profile_glossaries: {}, profile_glossary_migrated: true, initial_prompt: "", beam_size: 0,
-      temperature_fallback: true, vad_enabled: false, voice_samples_enabled: false, voice_samples_max_mb: 2048, ...engineSettings, has_completed_onboarding: true, ...recorderSettings };
+      temperature_fallback: true, vad_enabled: false, pianissimo_glossary_boost: false, voice_samples_enabled: false, voice_samples_max_mb: 2048, ...engineSettings, has_completed_onboarding: true, ...recorderSettings };
     // Mirrors the backend lineup where Pianissimo is supported: Pianissimo and
     // KB-Whisper Large only. `include` keeps a selected retired model listed.
     case "get_file_model_options": {

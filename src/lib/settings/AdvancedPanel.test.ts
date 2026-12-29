@@ -17,6 +17,7 @@ async function openAdvanced(initial: Partial<SettingsValue> = {}, handlers: Comm
   const accepted = {
     set_beam_size: () => {},
     set_temperature_fallback: () => {},
+    set_pianissimo_glossary_boost: () => {},
     set_vad_enabled: () => {},
     set_engine_prewarm: () => {},
     set_engine_idle_unload_minutes: () => {},
@@ -35,6 +36,7 @@ const temperature = () => screen.getByRole("switch", { name: "Temperature fallba
 const vad = () => screen.getByRole("switch", { name: "Voice activity detection" });
 const prewarm = () => screen.findByRole("combobox", { name: "Prepare Pianissimo when" });
 const idle = () => screen.findByRole("combobox", { name: "Unload after idle" });
+const glossaryBoost = () => screen.findByRole("switch", { name: "Steer Pianissimo with dictionary" });
 
 describe("the Advanced section", () => {
   test("starts closed and opens when its summary is pressed", async () => {
@@ -98,17 +100,25 @@ describe("the Pianissimo controls", () => {
 
     expect(screen.queryByRole("combobox", { name: "Prepare Pianissimo when" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Unload after idle" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Steer Pianissimo with dictionary" })).toBeNull();
   });
 
   test("are shown when the engine status reports support, and each sends its command", async () => {
-    const { ipc, user } = await openAdvanced({ engine_prewarm: "on_key_down", engine_idle_unload_minutes: 10 });
+    const { ipc, user } = await openAdvanced({
+      engine_prewarm: "on_key_down",
+      engine_idle_unload_minutes: 10,
+      pianissimo_glossary_boost: false,
+    });
     expect(await prewarm()).toHaveDisplayValue("When I press the dictation key");
     expect(await idle()).toHaveDisplayValue("10 minutes");
+    expect(await glossaryBoost()).toHaveAttribute("aria-checked", "false");
 
     await user.selectOptions(await prewarm(), "Only when needed");
     await user.selectOptions(await idle(), "Never");
+    await user.click(await glossaryBoost());
 
-    await waitFor(() => expect(ipc.callsTo("set_engine_idle_unload_minutes")).toEqual([{ minutes: 0 }]));
+    await waitFor(() => expect(ipc.callsTo("set_pianissimo_glossary_boost")).toEqual([{ enabled: true }]));
+    expect(ipc.callsTo("set_engine_idle_unload_minutes")).toEqual([{ minutes: 0 }]);
     expect(ipc.callsTo("set_engine_prewarm")).toEqual([{ mode: "off" }]);
   });
 

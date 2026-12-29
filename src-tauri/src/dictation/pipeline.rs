@@ -368,30 +368,38 @@ async fn run(
         c.settings()
             .live_model_for_profile(&profile_id)
             .map(|(effective_model, use_pianissimo)| {
+                let glossary = sagascript_core::glossary::Glossary::parse(
+                    &c.settings().effective_glossary_source(Some(&profile_id)),
+                );
+                let pianissimo_boost =
+                    sagascript_core::transcription::engine_host::BoostSpec::from_glossary(
+                        use_pianissimo && c.settings().pianissimo_glossary_boost,
+                        &glossary,
+                    );
                 (
                     c.language(),
                     effective_model,
                     commands::build_transcribe_options_for_profile(c.settings(), Some(&profile_id)),
-                    sagascript_core::glossary::Glossary::parse(
-                        &c.settings().effective_glossary_source(Some(&profile_id)),
-                    ),
+                    glossary,
                     use_pianissimo,
+                    pianissimo_boost,
                 )
             })
     };
-    let (language, effective_model, opts, glossary, use_pianissimo) = match selection {
-        Ok(selection) => selection,
-        Err(refusal) => {
-            let error = refusal.to_string();
-            error!("Cannot resolve profile model: {error}");
-            session.finish(
-                &runtime,
-                TerminalOutcome::ModelSelectionFailed(refusal),
-                None,
-            );
-            return;
-        }
-    };
+    let (language, effective_model, opts, glossary, use_pianissimo, pianissimo_boost) =
+        match selection {
+            Ok(selection) => selection,
+            Err(refusal) => {
+                let error = refusal.to_string();
+                error!("Cannot resolve profile model: {error}");
+                session.finish(
+                    &runtime,
+                    TerminalOutcome::ModelSelectionFailed(refusal),
+                    None,
+                );
+                return;
+            }
+        };
 
     let model_name = if use_pianissimo {
         // Each language has its own Pianissimo checkpoint: name the one in use.
@@ -440,6 +448,7 @@ async fn run(
             language,
             options: opts,
             use_pianissimo,
+            pianissimo_boost,
         });
         let mut fut = inference.task;
 

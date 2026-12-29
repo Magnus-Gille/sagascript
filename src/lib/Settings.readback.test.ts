@@ -62,6 +62,7 @@ function settingsFile(initial: Partial<SettingsValue> = {}) {
     set_engine_prewarm: setter(({ mode }) => ({ engine_prewarm: mode as EnginePrewarm })),
     set_engine_idle_unload_minutes: setter(({ minutes }) => ({ engine_idle_unload_minutes: minutes })),
     set_temperature_fallback: setter(({ enabled }) => ({ temperature_fallback: enabled })),
+    set_pianissimo_glossary_boost: setter(({ enabled }) => ({ pianissimo_glossary_boost: enabled })),
     set_profile_model: setter(({ profileId, modelId }) => ({
       profile_models: { ...file.current.profile_models, [profileId]: modelId },
     })),
