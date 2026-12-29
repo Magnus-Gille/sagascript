@@ -155,7 +155,7 @@ private final class FakeCompiler {
     #expect(floatToHalf(-1e-9) == 0x8000)
 }
 
-private func makeCustomStridedArray<T>(
+private func makeCustomStridedArray<T: BitwiseCopyable>(
     shape: [Int],
     strides: [Int],
     dataType: MLMultiArrayDataType,
@@ -164,17 +164,21 @@ private func makeCustomStridedArray<T>(
 ) throws -> (array: MLMultiArray, buffer: UnsafeMutablePointer<T>) {
     let buffer = UnsafeMutablePointer<T>.allocate(capacity: storageCount)
     buffer.initialize(repeating: fill, count: storageCount)
-    let array = try MLMultiArray(
-        dataPointer: buffer,
-        shape: shape.map { NSNumber(value: $0) },
-        dataType: dataType,
-        strides: strides.map { NSNumber(value: $0) },
-        deallocator: { raw in
-            raw.assumingMemoryBound(to: T.self).deinitialize(count: storageCount)
-            raw.deallocate()
-        }
-    )
-    return (array, buffer)
+    do {
+        let array = try MLMultiArray(
+            dataPointer: buffer,
+            shape: shape.map { NSNumber(value: $0) },
+            dataType: dataType,
+            strides: strides.map { NSNumber(value: $0) },
+            deallocator: { raw in
+                raw.deallocate()
+            }
+        )
+        return (array, buffer)
+    } catch {
+        buffer.deallocate()
+        throw error
+    }
 }
 
 @Test func encoderFramesReadsFloat16Output() throws {
@@ -196,21 +200,22 @@ private func makeCustomStridedArray<T>(
 }
 
 @Test func encoderFramesReadsBothAxisOrdersInFloat32AndFloat16() throws {
-    // [1, T=3, H=4] float32 contiguous: exercises the fast bulk copy path when destination is dense float32.
-    let thF32 = try MLMultiArray(shape: [1, 3, 4], dataType: .float32)
-    let thF32Ptr = thF32.dataPointer.bindMemory(to: Float.self, capacity: 12)
-    for time in 0..<3 { for hidden in 0..<4 { thF32Ptr[time * 4 + hidden] = Float(hidden * 10 + time) } }
-    let thF32Frames = try EncoderFrames(thF32, validLength: 3, hiddenSize: 4)
+    // [1, T=3, H=4] float32: explicit dense strides exercise the contiguous copy path.
+    let thF32 = try makeCustomStridedArray(shape: [1, 3, 4], strides: [12, 4, 1], dataType: .float32, storageCount: 12, fill: Float(0))
+    for time in 0..<3 { for hidden in 0..<4 { thF32.buffer[time * 4 + hidden] = Float(hidden * 10 + time) } }
+    let thF32Frames = try EncoderFrames(thF32.array, validLength: 3, hiddenSize: 4)
     #expect(thF32Frames.count == 3)
     let denseDest = try MLMultiArray(shape: [1, 4, 1], dataType: .float32)
     thF32Frames.copyFrame(2, to: FloatVectorDestination(denseDest, precision: .float32, axis: 1))
-    let densePtr = denseDest.dataPointer.bindMemory(to: Float.self, capacity: 4)
-    #expect((0..<4).map { densePtr[$0] } == [2, 12, 22, 32])
+    let densePtr = denseDest.dataPointer.bindMemory(to: Float.self, capacity: denseDest.count)
+    let denseStride = denseDest.strides[1].intValue
+    #expect((0..<4).map { densePtr[$0 * denseStride] } == [2, 12, 22, 32])
 
     // [1, T=3, H=4] float16 -> float32 and float16 destinations.
     let thF16 = try MLMultiArray(shape: [1, 3, 4], dataType: .float16)
-    let thF16Ptr = thF16.dataPointer.bindMemory(to: UInt16.self, capacity: 12)
-    for time in 0..<3 { for hidden in 0..<4 { thF16Ptr[time * 4 + hidden] = floatToHalf(Float(hidden * 10 + time) + 0.5) } }
+    let thF16Ptr = thF16.dataPointer.bindMemory(to: UInt16.self, capacity: thF16.count)
+    let thF16Strides = thF16.strides.map(\.intValue)
+    for time in 0..<3 { for hidden in 0..<4 { thF16Ptr[time * thF16Strides[1] + hidden * thF16Strides[2]] = floatToHalf(Float(hidden * 10 + time) + 0.5) } }
     let thF16Frames = try EncoderFrames(thF16, validLength: 3, hiddenSize: 4)
     #expect(thF16Frames.count == 3)
     var f32Out = [Float](repeating: -99, count: 4)
@@ -231,10 +236,11 @@ private func makeCustomStridedArray<T>(
     htF32Frames.copyFrame(2, to: FloatVectorDestination(halfDest, precision: .float16, axis: 1))
     #expect((0..<4).map { halfToFloat(halfDestPtr[$0 * halfDestStride]) } == [1.5, 11.5, 21.5, 31.5])
 
-    // Square shape [1, 4, 4] resolves hidden axis to 1 and time axis to 2.
+    // Square shape [1, 4, 4]: pins the intended production tie-break (hidden axis = 1, time axis = 2).
     let square = try MLMultiArray(shape: [1, 4, 4], dataType: .float32)
-    let squarePtr = square.dataPointer.bindMemory(to: Float.self, capacity: 16)
-    for hidden in 0..<4 { for time in 0..<4 { squarePtr[hidden * 4 + time] = Float(hidden * 100 + time) } }
+    let squarePtr = square.dataPointer.bindMemory(to: Float.self, capacity: square.count)
+    let squareStrides = square.strides.map(\.intValue)
+    for hidden in 0..<4 { for time in 0..<4 { squarePtr[hidden * squareStrides[1] + time * squareStrides[2]] = Float(hidden * 100 + time) } }
     let squareFrames = try EncoderFrames(square, validLength: 4, hiddenSize: 4)
     var squareOut = [Float](repeating: 0, count: 4)
     squareOut.withUnsafeMutableBufferPointer { squareFrames.copyFrame(3, to: $0.baseAddress!, stride: 1) }
@@ -256,8 +262,10 @@ private func makeCustomStridedArray<T>(
     let thF16Frames = try EncoderFrames(thF16.array, validLength: 2, hiddenSize: 3)
     let dest = try makeCustomStridedArray(shape: [1, 3, 1], strides: [40, 4, 1], dataType: .float32, storageCount: 40, fill: Float(-555))
     thF16Frames.copyFrame(1, to: FloatVectorDestination(dest.array, precision: .float32, axis: 1))
-    #expect((0..<3).map { dest.buffer[$0 * 4] } == [1.25, 11.25, 21.25])
-    #expect(dest.buffer[1] == -555 && dest.buffer[5] == -555)
+    withExtendedLifetime(dest.array) {
+        #expect((0..<3).map { dest.buffer[$0 * 4] } == [1.25, 11.25, 21.25])
+        #expect(dest.buffer[1] == -555 && dest.buffer[5] == -555)
+    }
 }
 
 @Test func encoderFramesClampsValidLengthAndHandlesEmptyWindow() throws {
@@ -326,13 +334,15 @@ private func makeCustomStridedArray<T>(
     #expect(try converted(source, to: .float32, feature: "test") === source)
     #expect(try converted(half, to: .float16, feature: "test") === half)
 
-    // Strided float16 -> dense float32 conversion.
+    // Strided float16 -> float32 conversion.
     let stridedHalf = try makeCustomStridedArray(shape: [1, 2, 3], strides: [40, 10, 2], dataType: .float16, storageCount: 40, fill: floatToHalf(-1))
     for row in 0..<2 { for col in 0..<3 { stridedHalf.buffer[row * 10 + col * 2] = floatToHalf(Float(row * 10 + col) + 0.25) } }
     let backToFloat = try converted(stridedHalf.array, to: .float32, feature: "mel")
     #expect(backToFloat.dataType == .float32)
-    #expect(backToFloat.strides.map(\.intValue) == [6, 3, 1])
-    #expect((0..<6).map { backToFloat[$0].floatValue } == [0.25, 1.25, 2.25, 10.25, 11.25, 12.25])
+    let backValues = (0..<2).flatMap { row in
+        (0..<3).map { col in backToFloat[[0, row as NSNumber, col as NSNumber]].floatValue }
+    }
+    #expect(backValues == [0.25, 1.25, 2.25, 10.25, 11.25, 12.25])
 
     // Unsupported source dtype fails with EngineHostError(.engine).
     let intArray = try MLMultiArray(shape: [1, 2], dataType: .int32)

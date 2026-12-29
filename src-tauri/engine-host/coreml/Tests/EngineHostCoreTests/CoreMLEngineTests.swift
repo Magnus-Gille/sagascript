@@ -28,7 +28,7 @@ private func writeFloatsLE(_ values: [Float], to url: URL) throws {
 }
 
 private func makeRequest(
-    pcmPath: String = "/tmp/nonexistent.pcm",
+    pcmPath: String,
     offsetSamples: Int = 0,
     numSamples: Int = 4,
     sampleRate: Int = 16_000,
@@ -186,6 +186,7 @@ private func expectEngineError(
         (#"{}"#, "empty"),
         (#"{"abc":"▁hi"}"#, "invalid entry"),
         (#"{"1.5":"▁hi"}"#, "invalid entry"),
+        (#"{"99999999999999999999999":"▁hi"}"#, "invalid entry"),
         (#"{"0":42}"#, "invalid entry"),
         (#"{"0":null}"#, "invalid entry"),
         (#"{"0":["▁hi"]}"#, "invalid entry"),
@@ -209,29 +210,30 @@ private func expectEngineError(
 @Test func transcribePreflightValidatesRequestBeforeNotLoaded() throws {
     let root = try makeTempDir(); defer { try? FileManager.default.removeItem(at: root) }
     let engine = CoreMLEngine(cacheDirectory: root.appendingPathComponent("cache"))
+    let missingPCM = root.appendingPathComponent("nonexistent.pcm").path
 
     expectEngineError(.badRequest, containing: "sample_rate must be 16000") {
-        _ = try engine.transcribe(makeRequest(sampleRate: 8_000), isCancelled: { false })
+        _ = try engine.transcribe(makeRequest(pcmPath: missingPCM, sampleRate: 8_000), isCancelled: { false })
     }
     expectEngineError(.badRequest, containing: "format must be f32le") {
-        _ = try engine.transcribe(makeRequest(format: "s16le"), isCancelled: { false })
+        _ = try engine.transcribe(makeRequest(pcmPath: missingPCM, format: "s16le"), isCancelled: { false })
     }
     expectEngineError(.badRequest, containing: "offset_samples and num_samples must be valid") {
-        _ = try engine.transcribe(makeRequest(offsetSamples: -1, numSamples: 4), isCancelled: { false })
+        _ = try engine.transcribe(makeRequest(pcmPath: missingPCM, offsetSamples: -1, numSamples: 4), isCancelled: { false })
     }
     expectEngineError(.badRequest, containing: "offset_samples and num_samples must be valid") {
-        _ = try engine.transcribe(makeRequest(offsetSamples: 0, numSamples: 0), isCancelled: { false })
+        _ = try engine.transcribe(makeRequest(pcmPath: missingPCM, offsetSamples: 0, numSamples: 0), isCancelled: { false })
     }
     expectEngineError(.badRequest, containing: "offset_samples and num_samples must be valid") {
-        _ = try engine.transcribe(makeRequest(offsetSamples: 0, numSamples: -4), isCancelled: { false })
+        _ = try engine.transcribe(makeRequest(pcmPath: missingPCM, offsetSamples: 0, numSamples: -4), isCancelled: { false })
     }
 
     // Valid request with no loaded model reports .notLoaded even if cancelled.
     expectEngineError(.notLoaded, containing: "No CoreML model is loaded") {
-        _ = try engine.transcribe(makeRequest(), isCancelled: { false })
+        _ = try engine.transcribe(makeRequest(pcmPath: missingPCM), isCancelled: { false })
     }
     expectEngineError(.notLoaded, containing: "No CoreML model is loaded") {
-        _ = try engine.transcribe(makeRequest(), isCancelled: { true })
+        _ = try engine.transcribe(makeRequest(pcmPath: missingPCM), isCancelled: { true })
     }
 
     // Canary and unload are safe with no loaded model.
@@ -276,19 +278,20 @@ private func expectEngineError(
     let engine = CoreMLEngine(cacheDirectory: root.appendingPathComponent("cache"))
 
     // Integer overflow in byteOffset and byteCount.
+    let missingPCM = root.appendingPathComponent("missing.pcm").path
     expectEngineError(.badRequest, containing: "PCM range is too large") {
-        _ = try engine.readSamples(request: makeRequest(offsetSamples: Int.max / 4 + 1, numSamples: 1), paddedTo: 1)
+        _ = try engine.readSamples(request: makeRequest(pcmPath: missingPCM, offsetSamples: Int.max / 4 + 1, numSamples: 1), paddedTo: 1)
     }
     expectEngineError(.badRequest, containing: "PCM range is too large") {
-        _ = try engine.readSamples(request: makeRequest(offsetSamples: 0, numSamples: Int.max / 4 + 1), paddedTo: 1)
+        _ = try engine.readSamples(request: makeRequest(pcmPath: missingPCM, offsetSamples: 0, numSamples: Int.max / 4 + 1), paddedTo: 1)
     }
 
     // Missing PCM file.
     expectEngineError(.badRequest, containing: "Cannot open pcm_path") {
-        _ = try engine.readSamples(request: makeRequest(pcmPath: root.appendingPathComponent("missing.pcm").path), paddedTo: 4)
+        _ = try engine.readSamples(request: makeRequest(pcmPath: missingPCM), paddedTo: 4)
     }
 
-    // Short read: truncated mid-sample and offset past EOF.
+    // Short read: truncated mid-sample, offset past EOF, and combined range past Int.max.
     let pcmURL = root.appendingPathComponent("short.pcm")
     try Data([0, 1, 2, 3, 4, 5]).write(to: pcmURL)  // 6 bytes (< 2 float32 samples)
     expectEngineError(.badRequest, containing: "does not contain the requested range") {
@@ -296,6 +299,9 @@ private func expectEngineError(
     }
     expectEngineError(.badRequest, containing: "does not contain the requested range") {
         _ = try engine.readSamples(request: makeRequest(pcmPath: pcmURL.path, offsetSamples: 2, numSamples: 1), paddedTo: 1)
+    }
+    expectEngineError(.badRequest, containing: "does not contain the requested range") {
+        _ = try engine.readSamples(request: makeRequest(pcmPath: pcmURL.path, offsetSamples: Int.max / 8, numSamples: Int.max / 8 + 1), paddedTo: 1)
     }
 
     // Empty file.
