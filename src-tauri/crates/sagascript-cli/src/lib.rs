@@ -1841,7 +1841,7 @@ mod tests {
                         },
                 } => {
                     assert_eq!(id, "swedish");
-                    assert_eq!(name, "Swedish");
+                    assert_eq!(name.as_deref(), Some("Swedish"));
                     assert_eq!(hotkey.as_deref(), Some("Option+Space"));
                     assert_eq!(language, "sv");
                     assert_eq!(model.as_deref(), Some("pianissimo-sv"));

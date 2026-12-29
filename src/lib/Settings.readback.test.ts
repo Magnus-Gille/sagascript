@@ -282,7 +282,6 @@ describe("a saved change whose read-back fails", () => {
       await user.click(screen.getByRole("button", { name: "Dictate" }));
       found.push(
         screen.getByRole("combobox", { name: "Model for Svenska" }),
-        screen.getByRole("combobox", { name: "Svenska language" }),
         screen.getByRole("textbox", { name: "Profile name" }),
         screen.getByRole("button", { name: "+ Add profile" }),
         screen.getByRole("button", { name: "Svenska Hold to record shortcut" }),
@@ -597,23 +596,20 @@ describe("a rejected change", () => {
     await waitFor(() => expect(select).toHaveDisplayValue(saved));
   });
 
-  test("a profile's language and name go back to the saved ones", async () => {
+  test("a profile's language stays locked and its name goes back to the saved one", async () => {
     const file = settingsFile();
     const { ipc } = await renderSettings(backend(file));
     const user = userEvent.setup();
-    const language = screen.getByRole("combobox", { name: "Svenska language" });
+    expect(screen.queryByRole("combobox", { name: "Svenska language" })).toBeNull();
+    expect(screen.getByLabelText("Svenska language")).toHaveTextContent("Swedish");
     const name = screen.getByRole("textbox", { name: "Profile name" });
-    expect(language).toHaveDisplayValue("Swedish");
 
     file.writeFailure = "disk full";
-    await user.selectOptions(language, "English");
-    expect(await screen.findByRole("alert")).toHaveTextContent("disk full");
-    await waitFor(() => expect(language).toHaveDisplayValue("Swedish"));
-
     await user.clear(name);
     await user.type(name, "Renamed");
     await user.tab();
-    await waitFor(() => expect(ipc.callsTo("set_hotkey_profiles")).toHaveLength(2));
+    await waitFor(() => expect(ipc.callsTo("set_hotkey_profiles")).toHaveLength(1));
+    expect(await screen.findByRole("alert")).toHaveTextContent("disk full");
     await waitFor(() => expect(name).toHaveValue("Svenska"));
     expect(file.current.hotkey_profiles[0].name).toBe("Svenska");
   });

@@ -163,14 +163,17 @@ impl Settings {
     }
 
     /// Replace the profile list and, in the same step, optionally choose a model
-    /// for one profile of the new list. A profile whose language changed and
-    /// whose model no longer fits goes back to Auto with a notice, except the one
-    /// given an explicit `model`, which is checked against the new language
-    /// instead: an incompatible choice is an error. Every profile of the result
-    /// resolves to a model: `replace_hotkey_profiles_gated` checks each one, and
-    /// the chosen model is checked by `set_profile_model_gated`. Refused, with
-    /// nothing changed, when any of that fails. `pianissimo_supported` is the
-    /// platform gate.
+    /// for one profile of the new list. An existing profile's language is locked
+    /// at creation (SAGA-295): attempting to change it to a different language is
+    /// refused with [`SettingsError::ProfileLanguageLocked`] without mutating
+    /// anything. Every profile of the result resolves to a model:
+    /// `replace_hotkey_profiles_gated` checks each one, and the chosen model is
+    /// checked by `set_profile_model_gated`. Refused, with nothing changed, when
+    /// any of that fails. `pianissimo_supported` is the platform gate.
+    ///
+    /// Legacy `set_language` / `config set language` go through
+    /// [`Self::apply_language_selection_gated`] and keep the #260 reset-to-Auto
+    /// safety net via `replace_hotkey_profiles_gated`.
     ///
     /// The one place a profile list is applied: `sagascript config profiles
     /// create|update|remove` and the app's shortcut profiles both end here.
@@ -180,6 +183,19 @@ impl Settings {
         model: Option<(&str, FileModelPreference)>,
         pianissimo_supported: bool,
     ) -> Result<Vec<ModelResetNotice>, SettingsError> {
+        let current_profiles = self.resolved_hotkey_profiles();
+        if let Some((profile, current)) = profiles.iter().find_map(|profile| {
+            current_profiles
+                .iter()
+                .find(|current| current.id == profile.id && current.language != profile.language)
+                .map(|current| (profile, current))
+        }) {
+            return Err(SettingsError::ProfileLanguageLocked {
+                profile_id: profile.id.clone(),
+                language: current.language.display_name(),
+                requested_language: profile.language.display_name(),
+            });
+        }
         let mut candidate = self.clone();
         let mut notices =
             candidate.replace_hotkey_profiles_gated(profiles, pianissimo_supported)?;

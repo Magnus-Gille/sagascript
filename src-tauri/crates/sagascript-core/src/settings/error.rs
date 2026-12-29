@@ -151,6 +151,16 @@ pub enum SettingsError {
     #[error("Invalid profile id '{id}' for personal dictionary file")]
     InvalidProfileFileId { id: String },
 
+    /// A profile's language is locked at creation and cannot be changed in place.
+    #[error(
+        "Profile '{profile_id}' language is locked to {language}; create a new profile for {requested_language} instead"
+    )]
+    ProfileLanguageLocked {
+        profile_id: String,
+        language: &'static str,
+        requested_language: &'static str,
+    },
+
     /// The profile's personal dictionary has aliases for its current language,
     /// so changing the language would orphan them. The user clears the
     /// dictionary first.
@@ -213,6 +223,7 @@ impl SettingsError {
             | Self::ProfileNameMissing { .. }
             | Self::ProfileNameTooLong { .. }
             | Self::InvalidProfileFileId { .. } => "profile_invalid",
+            Self::ProfileLanguageLocked { .. } => "profile_language_locked",
             Self::DictionaryBlocksLanguageChange { .. } => "dictionary_blocks_language_change",
             Self::InactiveProfileDictionary { .. } => "inactive_profile_dictionary",
             Self::Storage(_) => "settings_storage_failed",

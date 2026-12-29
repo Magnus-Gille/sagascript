@@ -1,6 +1,7 @@
 use clap::{Args, Subcommand};
 
 use sagascript_core::error::DictationError;
+use sagascript_core::glossary::Glossary;
 use sagascript_core::machine;
 use sagascript_core::models::Language;
 use sagascript_core::settings::{
@@ -90,15 +91,16 @@ path` for the separate personal dictionary.")]
     /// Manage per-shortcut dictation profiles with language and model
     #[command(long_about = "\
 Manage dictation profiles. Each profile owns its language, shortcut(s), \
-dictionary and model. The model is `auto` (the recommended model for the \
-profile's language, the default), a Whisper model compatible with that \
-language, or the language's Pianissimo model (`pianissimo-sv`, `pianissimo-da`, `pianissimo-no`; each serves only its own language). File transcription has its own \
-separate model choice (`config set file_transcription_model`).
+dictionary and model. A profile's language is locked at creation and cannot be \
+changed in place; create a new profile for another language instead. The model \
+is `auto` (the recommended model for the profile's language, the default), a \
+Whisper model compatible with that language, or the language's Pianissimo model \
+(`pianissimo-sv`, `pianissimo-da`, `pianissimo-no`; each serves only its own \
+language). File transcription has its own separate model choice \
+(`config set file_transcription_model`).
 
-If a profile's language changes to one its model does not support, that \
-profile's model is reset to `auto` and a notice naming the new recommended \
-model is printed to stderr; the command still succeeds and other profiles \
-are never changed. A compatible explicit model is kept.")]
+Multiple profiles per language are allowed, each with its own shortcut, model \
+and dictionary.")]
     Profiles {
         #[command(subcommand)]
         action: ProfileAction,
@@ -113,8 +115,9 @@ pub enum ProfileAction {
     #[command(alias = "add")]
     Create {
         id: String,
+        /// Display name (defaults to the language name)
         #[arg(long)]
-        name: String,
+        name: Option<String>,
         #[arg(long)]
         hotkey: Option<String>,
         #[arg(
@@ -133,6 +136,9 @@ pub enum ProfileAction {
         /// Live dictation model ID (auto, compatible Whisper model, or the language's Pianissimo model: pianissimo-sv, pianissimo-da, pianissimo-no)
         #[arg(long)]
         model: Option<String>,
+        /// Copy the personal dictionary from another existing profile
+        #[arg(long = "copy-dictionary-from")]
+        copy_dictionary_from: Option<String>,
     },
     /// Update a dictation profile
     #[command(alias = "set")]
@@ -169,7 +175,8 @@ Update a setting. The new value takes effect immediately — the GUI \
  hot-reloads changes made via CLI. Legacy language, whisper_model, auto_select_model, \
  pianissimo_dictation, and initial_prompt keys edit the default profile. The \
  initial_prompt alias only merges entries and never erases saved aliases; prefer \
- `config profiles update ID --language ... --model ...`.";
+ `config profiles update ID --model ...` (a profile's language is locked at \
+ creation; use `config profiles create` for another language).";
 
 // The key lists and the table of values in the help come from the key table
 // (`keys::KEYS`), so a key cannot be missing from one of them.
@@ -212,38 +219,7 @@ pub fn run(args: ConfigArgs, out: &Out) -> Result<(), DictationError> {
 
 fn cmd_profiles(action: ProfileAction, out: &Out) -> Result<(), DictationError> {
     match action {
-        ProfileAction::List => {
-            outln!(
-                out,
-                "{:<16} {:<20} {:<28} {:<28} {:<28} {:<12} MODEL",
-                "ID",
-                "NAME",
-                "LEGACY",
-                "PUSH-TO-TALK",
-                "TOGGLE",
-                "LANGUAGE"
-            )?;
-            let settings = machine::load();
-            for profile in settings.resolved_hotkey_profiles() {
-                let model = settings
-                    .profile_models
-                    .get(&profile.id)
-                    .copied()
-                    .unwrap_or(FileModelPreference::Auto);
-                outln!(
-                    out,
-                    "{:<16} {:<20} {:<28} {:<28} {:<28} {:<12} {}",
-                    profile.id,
-                    profile.name,
-                    profile.shortcut,
-                    profile.push_to_talk_shortcut.as_deref().unwrap_or("-"),
-                    profile.toggle_shortcut.as_deref().unwrap_or("-"),
-                    profile.language.id(),
-                    model.id(),
-                )?;
-            }
-            Ok(())
-        }
+        ProfileAction::List => list_profiles(out),
         ProfileAction::Create {
             id,
             name,
@@ -254,59 +230,20 @@ fn cmd_profiles(action: ProfileAction, out: &Out) -> Result<(), DictationError> 
             clear_toggle_shortcut,
             language,
             model,
-        } => {
-            let language = parse_value::<Language>(&language, "language")?;
-            let model = model
-                .as_deref()
-                .map(FileModelPreference::parse_id)
-                .transpose()
-                .map_err(DictationError::from)?;
-            if clear_push_to_talk_shortcut || clear_toggle_shortcut {
-                return Err(DictationError::SettingsError(
-                    "Clear shortcut options are only valid when updating a profile".to_string(),
-                ));
-            }
-            let shortcut = hotkey
-                .or_else(|| push_to_talk_shortcut.clone())
-                .or_else(|| toggle_shortcut.clone())
-                .ok_or_else(|| {
-                    DictationError::SettingsError(
-                        "Specify --hotkey or at least one explicit shortcut".to_string(),
-                    )
-                })?;
-            let hotkey_warnings = [
-                shortcut_warning(&shortcut),
-                push_to_talk_shortcut.as_deref().and_then(shortcut_warning),
-                toggle_shortcut.as_deref().and_then(shortcut_warning),
-            ];
-            let mut profiles = machine::load().resolved_hotkey_profiles();
-            if profiles.iter().any(|profile| profile.id == id) {
-                return Err(DictationError::SettingsError(format!(
-                    "Profile '{id}' already exists"
-                )));
-            }
-            profiles.push(HotkeyProfile {
-                id: id.clone(),
-                name,
-                shortcut,
-                language,
-                push_to_talk_shortcut,
-                toggle_shortcut,
-            });
-            print_notices(
-                &persist_profiles(profiles, model.map(|choice| (id.as_str(), choice)))?,
-                out,
-            );
-            errln!(out, "Created profile {id}");
-            for warning in hotkey_warnings
-                .into_iter()
-                .flatten()
-                .collect::<std::collections::HashSet<_>>()
-            {
-                errln!(out, "Warning: {warning}");
-            }
-            Ok(())
-        }
+            copy_dictionary_from,
+        } => create_profile(
+            id,
+            name,
+            hotkey,
+            push_to_talk_shortcut,
+            toggle_shortcut,
+            clear_push_to_talk_shortcut,
+            clear_toggle_shortcut,
+            language,
+            model,
+            copy_dictionary_from,
+            out,
+        ),
         ProfileAction::Update {
             id,
             name,
@@ -317,95 +254,251 @@ fn cmd_profiles(action: ProfileAction, out: &Out) -> Result<(), DictationError> 
             clear_toggle_shortcut,
             language,
             model,
-        } => {
-            if name.is_none()
-                && hotkey.is_none()
-                && push_to_talk_shortcut.is_none()
-                && toggle_shortcut.is_none()
-                && !clear_push_to_talk_shortcut
-                && !clear_toggle_shortcut
-                && language.is_none()
-                && model.is_none()
-            {
-                return Err(DictationError::SettingsError(
-                    "Specify at least one profile field or shortcut option".to_string(),
-                ));
-            }
-            let hotkey_warnings = [
-                hotkey.as_deref().and_then(shortcut_warning),
-                push_to_talk_shortcut.as_deref().and_then(shortcut_warning),
-                toggle_shortcut.as_deref().and_then(shortcut_warning),
-            ];
-            let language = language
-                .as_deref()
-                .map(|value| parse_value::<Language>(value, "language"))
-                .transpose()?;
-            let model = model
-                .as_deref()
-                .map(FileModelPreference::parse_id)
-                .transpose()
-                .map_err(DictationError::from)?;
-            let loaded_settings = machine::load();
-            let hotkey_mode = loaded_settings.hotkey_mode;
-            let mut profiles = loaded_settings.resolved_hotkey_profiles();
-            let profile = profiles
-                .iter_mut()
-                .find(|profile| profile.id == id)
-                .ok_or_else(|| {
-                    DictationError::from(SettingsError::UnknownProfile { id: id.clone() })
-                })?;
-            if let Some(name) = name {
-                profile.name = name;
-            }
-            apply_profile_shortcut_update(
-                profile,
-                hotkey,
-                push_to_talk_shortcut,
-                toggle_shortcut,
-                clear_push_to_talk_shortcut,
-                clear_toggle_shortcut,
-                hotkey_mode,
-            );
-            if let Some(language) = language {
-                profile.language = language;
-            }
-            print_notices(
-                &persist_profiles(profiles, model.map(|choice| (id.as_str(), choice)))?,
+        } => update_profile(
+            id,
+            name,
+            hotkey,
+            push_to_talk_shortcut,
+            toggle_shortcut,
+            clear_push_to_talk_shortcut,
+            clear_toggle_shortcut,
+            language,
+            model,
+            out,
+        ),
+        ProfileAction::Remove { id } => remove_profile(id, out),
+    }
+}
+
+fn list_profiles(out: &Out) -> Result<(), DictationError> {
+    outln!(
+        out,
+        "{:<16} {:<20} {:<28} {:<28} {:<28} {:<12} {:<20} DICTIONARY",
+        "ID",
+        "NAME",
+        "LEGACY",
+        "PUSH-TO-TALK",
+        "TOGGLE",
+        "LANGUAGE",
+        "MODEL"
+    )?;
+    let settings = machine::load();
+    for profile in settings.resolved_hotkey_profiles() {
+        let model = settings
+            .profile_models
+            .get(&profile.id)
+            .copied()
+            .unwrap_or(FileModelPreference::Auto);
+        let entries = settings
+            .profile_glossaries
+            .get(&profile.id)
+            .map_or(0, |source| Glossary::parse(source).entries().len());
+        outln!(
+            out,
+            "{:<16} {:<20} {:<28} {:<28} {:<28} {:<12} {:<20} {}",
+            profile.id,
+            profile.name,
+            profile.shortcut,
+            profile.push_to_talk_shortcut.as_deref().unwrap_or("-"),
+            profile.toggle_shortcut.as_deref().unwrap_or("-"),
+            profile.language.id(),
+            model.id(),
+            entries,
+        )?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_profile(
+    id: String,
+    name: Option<String>,
+    hotkey: Option<String>,
+    push_to_talk_shortcut: Option<String>,
+    toggle_shortcut: Option<String>,
+    clear_push_to_talk_shortcut: bool,
+    clear_toggle_shortcut: bool,
+    language: String,
+    model: Option<String>,
+    copy_dictionary_from: Option<String>,
+    out: &Out,
+) -> Result<(), DictationError> {
+    let language = parse_value::<Language>(&language, "language")?;
+    let model = model
+        .as_deref()
+        .map(FileModelPreference::parse_id)
+        .transpose()
+        .map_err(DictationError::from)?;
+    if clear_push_to_talk_shortcut || clear_toggle_shortcut {
+        return Err(DictationError::SettingsError(
+            "Clear shortcut options are only valid when updating a profile".to_string(),
+        ));
+    }
+    let shortcut = hotkey
+        .or_else(|| push_to_talk_shortcut.clone())
+        .or_else(|| toggle_shortcut.clone())
+        .ok_or_else(|| {
+            DictationError::SettingsError(
+                "Specify --hotkey or at least one explicit shortcut".to_string(),
+            )
+        })?;
+    let hotkey_warnings = [
+        shortcut_warning(&shortcut),
+        push_to_talk_shortcut.as_deref().and_then(shortcut_warning),
+        toggle_shortcut.as_deref().and_then(shortcut_warning),
+    ];
+    let loaded = machine::load();
+    let (copied_dictionary, cross_language_warning) =
+        prepare_dictionary_copy(&loaded, copy_dictionary_from.as_deref(), language)?;
+    let mut profiles = loaded.resolved_hotkey_profiles();
+    if profiles.iter().any(|profile| profile.id == id) {
+        return Err(DictationError::SettingsError(format!(
+            "Profile '{id}' already exists"
+        )));
+    }
+    let name = name
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| language.display_name().to_string());
+    profiles.push(HotkeyProfile {
+        id: id.clone(),
+        name,
+        shortcut,
+        language,
+        push_to_talk_shortcut,
+        toggle_shortcut,
+    });
+    print_notices(
+        &persist_profiles_with_dictionary(
+            profiles,
+            model.map(|choice| (id.as_str(), choice)),
+            copied_dictionary.map(|source| (id.as_str(), source)),
+        )?,
+        out,
+    );
+    errln!(out, "Created profile {id}");
+    if let Some(warning) = cross_language_warning {
+        errln!(out, "Warning: {warning}");
+    }
+    for warning in hotkey_warnings
+        .into_iter()
+        .flatten()
+        .collect::<std::collections::HashSet<_>>()
+    {
+        errln!(out, "Warning: {warning}");
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_profile(
+    id: String,
+    name: Option<String>,
+    hotkey: Option<String>,
+    push_to_talk_shortcut: Option<String>,
+    toggle_shortcut: Option<String>,
+    clear_push_to_talk_shortcut: bool,
+    clear_toggle_shortcut: bool,
+    language: Option<String>,
+    model: Option<String>,
+    out: &Out,
+) -> Result<(), DictationError> {
+    if name.is_none()
+        && hotkey.is_none()
+        && push_to_talk_shortcut.is_none()
+        && toggle_shortcut.is_none()
+        && !clear_push_to_talk_shortcut
+        && !clear_toggle_shortcut
+        && language.is_none()
+        && model.is_none()
+    {
+        return Err(DictationError::SettingsError(
+            "Specify at least one profile field or shortcut option".to_string(),
+        ));
+    }
+    let hotkey_warnings = [
+        hotkey.as_deref().and_then(shortcut_warning),
+        push_to_talk_shortcut.as_deref().and_then(shortcut_warning),
+        toggle_shortcut.as_deref().and_then(shortcut_warning),
+    ];
+    let language = language
+        .as_deref()
+        .map(|value| parse_value::<Language>(value, "language"))
+        .transpose()?;
+    let model = model
+        .as_deref()
+        .map(FileModelPreference::parse_id)
+        .transpose()
+        .map_err(DictationError::from)?;
+    let loaded_settings = machine::load();
+    let hotkey_mode = loaded_settings.hotkey_mode;
+    let mut profiles = loaded_settings.resolved_hotkey_profiles();
+    let profile = profiles
+        .iter_mut()
+        .find(|profile| profile.id == id)
+        .ok_or_else(|| DictationError::from(SettingsError::UnknownProfile { id: id.clone() }))?;
+    if let Some(name) = name {
+        profile.name = name;
+    }
+    apply_profile_shortcut_update(
+        profile,
+        hotkey,
+        push_to_talk_shortcut,
+        toggle_shortcut,
+        clear_push_to_talk_shortcut,
+        clear_toggle_shortcut,
+        hotkey_mode,
+    );
+    if let Some(requested_language) = language {
+        if requested_language != profile.language {
+            errln!(
                 out,
+                "Hint: Create a new profile instead with `sagascript config profiles create <new-id> --language {} --hotkey <shortcut>` (and optionally `--copy-dictionary-from {id}`).",
+                requested_language.id()
             );
-            errln!(out, "Updated profile {id}");
-            for warning in hotkey_warnings
-                .into_iter()
-                .flatten()
-                .collect::<std::collections::HashSet<_>>()
-            {
-                errln!(out, "Warning: {warning}");
+            return Err(SettingsError::ProfileLanguageLocked {
+                profile_id: id,
+                language: profile.language.display_name(),
+                requested_language: requested_language.display_name(),
             }
-            Ok(())
-        }
-        ProfileAction::Remove { id } => {
-            let stored = machine::load();
-            let dictionary_kept = stored
-                .profile_glossaries
-                .get(&id)
-                .is_some_and(|source| !source.trim().is_empty());
-            let mut profiles = stored.resolved_hotkey_profiles();
-            let original_len = profiles.len();
-            profiles.retain(|profile| profile.id != id);
-            if profiles.len() == original_len {
-                return Err(SettingsError::UnknownProfile { id }.into());
-            }
-            persist_profiles(profiles, None)?;
-            errln!(out, "Removed profile {id}");
-            if dictionary_kept {
-                errln!(
-                    out,
-                    "Its personal dictionary was kept. Inspect it with `sagascript glossary list --profile {id}` or remove it with `sagascript glossary clear --profile {id}`."
-                );
-            }
-            Ok(())
+            .into());
         }
     }
+    print_notices(
+        &persist_profiles(profiles, model.map(|choice| (id.as_str(), choice)))?,
+        out,
+    );
+    errln!(out, "Updated profile {id}");
+    for warning in hotkey_warnings
+        .into_iter()
+        .flatten()
+        .collect::<std::collections::HashSet<_>>()
+    {
+        errln!(out, "Warning: {warning}");
+    }
+    Ok(())
+}
+
+fn remove_profile(id: String, out: &Out) -> Result<(), DictationError> {
+    let stored = machine::load();
+    let dictionary_kept = stored
+        .profile_glossaries
+        .get(&id)
+        .is_some_and(|source| !source.trim().is_empty());
+    let mut profiles = stored.resolved_hotkey_profiles();
+    let original_len = profiles.len();
+    profiles.retain(|profile| profile.id != id);
+    if profiles.len() == original_len {
+        return Err(SettingsError::UnknownProfile { id }.into());
+    }
+    persist_profiles(profiles, None)?;
+    errln!(out, "Removed profile {id}");
+    if dictionary_kept {
+        errln!(
+            out,
+            "Its personal dictionary was kept. Inspect it with `sagascript glossary list --profile {id}` or remove it with `sagascript glossary clear --profile {id}`."
+        );
+    }
+    Ok(())
 }
 
 /// Persist the profile list atomically; the change itself is
@@ -414,13 +507,62 @@ fn persist_profiles(
     profiles: Vec<HotkeyProfile>,
     model: Option<(&str, FileModelPreference)>,
 ) -> Result<Vec<ModelResetNotice>, DictationError> {
+    persist_profiles_with_dictionary(profiles, model, None)
+}
+
+/// Persist the profile list atomically, optionally copying an existing profile's
+/// dictionary into a newly created profile in the same settings update.
+fn persist_profiles_with_dictionary(
+    profiles: Vec<HotkeyProfile>,
+    model: Option<(&str, FileModelPreference)>,
+    copied_dictionary: Option<(&str, String)>,
+) -> Result<Vec<ModelResetNotice>, DictationError> {
     Settings::validate_hotkey_profiles(&profiles).map_err(DictationError::from)?;
     let mut notices = Vec::new();
     machine::try_update::<DictationError, _>(|settings| {
         notices = settings.apply_profiles_change(profiles.clone(), model)?;
+        if let Some((profile_id, source)) = copied_dictionary.as_ref() {
+            settings
+                .profile_glossaries
+                .insert((*profile_id).to_string(), source.clone());
+        }
         Ok(())
     })?;
     Ok(notices)
+}
+
+/// Validate `--copy-dictionary-from` and return the source dictionary text to
+/// copy plus an optional warning when copying across different languages.
+fn prepare_dictionary_copy(
+    settings: &Settings,
+    copy_from: Option<&str>,
+    target_language: Language,
+) -> Result<(Option<String>, Option<String>), DictationError> {
+    let Some(source_id) = copy_from else {
+        return Ok((None, None));
+    };
+    let source_profile = settings.dictation_profile(source_id)?;
+    let source_text = settings
+        .profile_glossaries
+        .get(source_id)
+        .cloned()
+        .unwrap_or_default();
+    if source_text.trim().is_empty() {
+        return Ok((None, None));
+    }
+    if target_language == Language::Auto && Glossary::parse(&source_text).has_aliases() {
+        return Err(DictationError::SettingsError(format!(
+            "Cannot copy aliases from profile '{source_id}' into an auto-detect profile; auto-detect profiles support dictionary hints only"
+        )));
+    }
+    let warning = (source_profile.language != target_language).then(|| {
+        format!(
+            "Copied dictionary from {source_id} ({}) to {}; replacement rules may not fit the new language.",
+            source_profile.language.display_name(),
+            target_language.display_name()
+        )
+    });
+    Ok((Some(source_text), warning))
 }
 
 /// Apply the CLI's profile shortcut options while retaining a legacy-only
@@ -1001,58 +1143,95 @@ mod tests {
     }
 
     #[test]
-    fn profiles_update_language_only_resets_model_with_notice() {
-        let mut settings = pianissimo_sv_settings();
-        let profiles = english_default(&settings);
-        let notices = settings.apply_profiles_change(profiles, None).unwrap();
-        assert_eq!(notices.len(), 1);
-        assert!(
-            notices[0]
-                .message
-                .contains("Recommended (Whisper Base (EN))"),
-            "{}",
-            notices[0].message
-        );
-        assert_eq!(
-            settings.profile_models["default"],
-            FileModelPreference::Auto
-        );
-    }
-
-    #[test]
-    fn profiles_update_language_with_compatible_explicit_model_has_no_notice() {
-        let mut settings = pianissimo_sv_settings();
-        let profiles = english_default(&settings);
-        let choice = FileModelPreference::Whisper(WhisperModel::BaseEn);
-        let notices = settings
-            .apply_profiles_change(profiles, Some(("default", choice)))
-            .unwrap();
-        assert!(notices.is_empty(), "{notices:?}");
-        assert_eq!(settings.profile_models["default"], choice);
-    }
-
-    #[test]
-    fn profiles_update_language_with_incompatible_explicit_model_errors_without_change() {
+    fn profiles_update_language_change_is_rejected_without_change() {
         let mut settings = pianissimo_sv_settings();
         let before = settings.clone();
         let mut candidate = settings.clone();
         let profiles = english_default(&settings);
         let error = candidate
+            .apply_profiles_change(profiles.clone(), None)
+            .unwrap_err();
+        assert_eq!(error.code(), "profile_language_locked");
+        assert!(error.to_string().contains("locked to Swedish"), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("create a new profile for English"),
+            "{error}"
+        );
+        // Same-language update succeeds as a no-op.
+        let same = settings.resolved_hotkey_profiles();
+        let notices = candidate.apply_profiles_change(same, None).unwrap();
+        assert!(notices.is_empty());
+        // Even with a compatible explicit model, changing an existing profile's language is refused.
+        let choice = FileModelPreference::Whisper(WhisperModel::BaseEn);
+        let error = candidate
+            .apply_profiles_change(profiles, Some(("default", choice)))
+            .unwrap_err();
+        assert_eq!(error.code(), "profile_language_locked");
+        assert_eq!(candidate.profile_models, before.profile_models);
+        assert_eq!(candidate.hotkey_profiles, before.hotkey_profiles);
+        settings = before;
+        assert_eq!(settings.default_profile().language, Language::Swedish);
+    }
+
+    #[test]
+    fn profiles_create_with_incompatible_explicit_model_errors_without_change() {
+        let settings = pianissimo_sv_settings();
+        let before = settings.clone();
+        let mut candidate = settings.clone();
+        let mut profiles = settings.resolved_hotkey_profiles();
+        profiles.push(HotkeyProfile {
+            id: "english".into(),
+            name: "English".into(),
+            shortcut: "Super+E".into(),
+            language: Language::English,
+            push_to_talk_shortcut: None,
+            toggle_shortcut: None,
+        });
+        let error = candidate
             .apply_profiles_change(
                 profiles,
                 Some((
-                    "default",
+                    "english",
                     FileModelPreference::Pianissimo(PianissimoModel::Swedish),
                 )),
             )
             .unwrap_err()
             .to_string();
         assert!(error.contains("Pianissimo"), "{error}");
-        // try_update only persists on Ok, so the stored settings stay `before`.
-        assert_eq!(settings.profile_models, before.profile_models);
-        assert_eq!(settings.hotkey_profiles, before.hotkey_profiles);
-        settings = before;
-        assert_eq!(settings.default_profile().language, Language::Swedish);
+        assert_eq!(candidate.profile_models, before.profile_models);
+        assert_eq!(candidate.hotkey_profiles, before.hotkey_profiles);
+    }
+
+    #[test]
+    fn prepare_dictionary_copy_validates_source_aliases_and_warns_cross_language() {
+        let mut settings = pianissimo_sv_settings();
+        settings
+            .profile_glossaries
+            .insert("default".into(), "merge = merch".into());
+
+        // Same language copy: no warning.
+        let (copied, warning) =
+            prepare_dictionary_copy(&settings, Some("default"), Language::Swedish).unwrap();
+        assert_eq!(copied.as_deref(), Some("merge = merch"));
+        assert!(warning.is_none());
+
+        // Cross language copy: warning included.
+        let (copied, warning) =
+            prepare_dictionary_copy(&settings, Some("default"), Language::English).unwrap();
+        assert_eq!(copied.as_deref(), Some("merge = merch"));
+        assert!(warning.is_some_and(|text| text.contains("replacement rules may not fit")));
+
+        // Copying aliases into auto-detect profile is refused.
+        let error =
+            prepare_dictionary_copy(&settings, Some("default"), Language::Auto).unwrap_err();
+        assert!(error.to_string().contains("auto-detect"));
+
+        // Unknown source profile is refused.
+        let error =
+            prepare_dictionary_copy(&settings, Some("missing"), Language::Swedish).unwrap_err();
+        assert!(error.to_string().contains("missing"));
     }
 
     fn shortcut_test_profile(shortcut: &str) -> HotkeyProfile {
@@ -1285,18 +1464,17 @@ mod tests {
                 true,
             )
             .unwrap();
+        // Legacy `replace_hotkey_profiles` safety net still resets incompatible models on language change.
         let mut profiles = settings.resolved_hotkey_profiles();
         for profile in &mut profiles {
             profile.language = Language::English;
         }
-        let choice = FileModelPreference::Whisper(WhisperModel::BaseEn);
-        let notices = settings
-            .apply_profiles_change(profiles, Some(("a", choice)))
-            .unwrap();
-        assert_eq!(notices.len(), 1, "{notices:?}");
-        assert_eq!(notices[0].profile_id, "b");
-        assert!(notices[0].message.contains("'Svenska exakt'"));
-        assert_eq!(settings.profile_models["a"], choice);
+        let notices = settings.replace_hotkey_profiles(profiles).unwrap();
+        assert_eq!(notices.len(), 2, "{notices:?}");
+        assert_eq!(notices[0].profile_id, "a");
+        assert_eq!(notices[1].profile_id, "b");
+        assert!(notices[1].message.contains("'Svenska exakt'"));
+        assert_eq!(settings.profile_models["a"], FileModelPreference::Auto);
         assert_eq!(settings.profile_models["b"], FileModelPreference::Auto);
     }
 

@@ -79,6 +79,11 @@
     "message": "Accessibility permission denied",
     "retryable": false
   },
+  "profile_language_locked": {
+    "code": "profile_language_locked",
+    "message": "Profile 'default' language is locked to Swedish; create a new profile for English instead",
+    "retryable": false
+  },
   "recording_corrupt_track": {
     "code": "recording_corrupt_track",
     "message": "a track file cannot be read as a recording track: not a FLAC file",

@@ -199,3 +199,145 @@ fn a_legacy_file_has_steps_pending_and_loads_as_its_start() {
     }
     assert!(files >= 3, "the table has {files} legacy files");
 }
+
+fn run_raw(settings: &sagascript_testsupport::FakeSettings, args: &[&str]) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sagascript"));
+    isolated_cli_env(&mut command, settings.path());
+    let home = settings.dir().join("home");
+    std::fs::create_dir_all(&home).expect("create isolated home");
+    for key in [
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+    ] {
+        command.env(key, &home);
+    }
+    command.args(args).output().expect("run the sagascript CLI")
+}
+
+#[test]
+fn profiles_create_defaults_name_copies_dictionary_and_list_shows_count() {
+    use sagascript_core::models::Language;
+    use sagascript_core::test_support::settings_ops_table::english;
+
+    let settings = fake_settings();
+    let mut start = english();
+    start.language = Language::Swedish;
+    start.hotkey_profiles[0].language = Language::Swedish;
+    start.profile_glossaries.insert(
+        "default".into(),
+        "OpenRouter = open router\nSagascript".into(),
+    );
+    std::fs::write(
+        settings.path(),
+        serde_json::to_string_pretty(&start).expect("serialize settings"),
+    )
+    .expect("write settings");
+
+    // Create a second Swedish profile without --name and copying the dictionary.
+    let output = run_raw(
+        &settings,
+        &[
+            "config",
+            "profiles",
+            "create",
+            "sv2",
+            "--language",
+            "sv",
+            "--hotkey",
+            "Control+Alt+S",
+            "--copy-dictionary-from",
+            "default",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "create failed:\n{stderr}");
+    assert!(
+        !stderr.contains("replacement rules may not fit"),
+        "{stderr}"
+    );
+
+    let after = store::load_from(settings.path());
+    let sv2 = after.dictation_profile("sv2").expect("sv2 exists");
+    assert_eq!(sv2.name, "Swedish");
+    assert_eq!(
+        after.profile_glossaries.get("sv2").map(String::as_str),
+        Some("OpenRouter = open router\nSagascript")
+    );
+
+    // Cross-language copy warns on stderr and still preserves the source dictionary.
+    let output = run_raw(
+        &settings,
+        &[
+            "config",
+            "profiles",
+            "create",
+            "en1",
+            "--language",
+            "en",
+            "--hotkey",
+            "Control+Alt+E",
+            "--copy-dictionary-from",
+            "default",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "en1 create failed:\n{stderr}");
+    assert!(stderr.contains("replacement rules may not fit"), "{stderr}");
+
+    // `config profiles list` shows DICTIONARY count column.
+    let output = run_raw(&settings, &["config", "profiles", "list"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(
+        stdout.lines().next().unwrap_or("").contains("DICTIONARY"),
+        "{stdout}"
+    );
+    let sv2_line = stdout
+        .lines()
+        .find(|line| line.starts_with("sv2 "))
+        .expect("sv2 row");
+    assert!(sv2_line.trim_end().ends_with(" 2"), "{sv2_line}");
+}
+
+#[test]
+fn profiles_update_language_is_refused_with_actionable_hint() {
+    use sagascript_core::test_support::settings_ops_table::english;
+
+    let settings = fake_settings();
+    let start = english();
+    std::fs::write(
+        settings.path(),
+        serde_json::to_string_pretty(&start).expect("serialize settings"),
+    )
+    .expect("write settings");
+
+    let output = run_raw(
+        &settings,
+        &[
+            "config",
+            "profiles",
+            "update",
+            "default",
+            "--language",
+            "sv",
+        ],
+    );
+    assert!(!output.status.success(), "language change must be rejected");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("locked to English"), "{stderr}");
+    assert!(
+        stderr.contains("sagascript config profiles create"),
+        "{stderr}"
+    );
+
+    let after = store::load_from(settings.path());
+    assert_eq!(
+        after.default_profile().language,
+        start.default_profile().language
+    );
+}

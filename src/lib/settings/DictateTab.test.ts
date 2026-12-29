@@ -36,11 +36,19 @@ const render = (overrides: CommandHandlers = {}) => renderPanel(DictateTab, back
 const missingModel = whisperModel(kbWhisperMedium.id, kbWhisperMedium.display_name, { size_mb: 1530, downloaded: false });
 
 describe("the profile cards", () => {
-  test("a profile shows its name, language, model choices and both shortcuts", async () => {
-    await render();
+  test("an existing profile shows its name, locked language, dictionary size, model choices and both shortcuts", async () => {
+    await render({
+      get_settings: () =>
+        settingsValue({
+          profile_glossaries: { default: "OpenRouter = open router\nSagascript, sagascript" },
+        }),
+    });
 
     expect(screen.getByRole("textbox", { name: "Profile name" })).toHaveValue("Svenska");
-    expect(screen.getByRole("combobox", { name: "Svenska language" })).toHaveValue("sv");
+    expect(screen.queryByRole("combobox", { name: "Svenska language" })).toBeNull();
+    expect(screen.getByLabelText("Svenska language")).toHaveTextContent("Swedish");
+    expect(screen.getByText("Dictionary: 2 entries")).toBeInTheDocument();
+    expect(screen.getByText("Language locked")).toBeInTheDocument();
     const model = screen.getByRole("combobox", { name: "Model for Svenska" });
     expect(
       within(model)
@@ -52,21 +60,37 @@ describe("the profile cards", () => {
     expect(screen.getByRole("button", { name: "Svenska Press to start/stop shortcut" })).toHaveTextContent("Not set");
   });
 
-  test("+ Add profile adds a draft card and captures its Hold to record shortcut until Escape", async () => {
+  test("+ Add profile adds a draft card with editable language defaulting the name, then locks it once saved", async () => {
     const { ipc } = await render();
     const user = userEvent.setup();
 
     await user.click(screen.getByRole("button", { name: "+ Add profile" }));
 
-    const recorder = await screen.findByRole("button", { name: "Profile 2 Hold to record shortcut" });
+    const recorder = await screen.findByRole("button", { name: "English Hold to record shortcut" });
     expect(recorder).toHaveTextContent("Press shortcut...");
     await waitFor(() => expect(recorder).toHaveFocus());
     expect(screen.getAllByRole("textbox", { name: "Profile name" })).toHaveLength(2);
+    expect(screen.getAllByRole("textbox", { name: "Profile name" })[1]).toHaveValue("English");
+    const draftLanguage = screen.getByRole("combobox", { name: "English language" });
+    expect(draftLanguage).toHaveValue("en");
 
+    // Changing language before editing the name keeps the default name in step.
+    await user.selectOptions(draftLanguage, "no");
+    await waitFor(() => expect(screen.getAllByRole("textbox", { name: "Profile name" })[1]).toHaveValue("Norwegian"));
+
+    // Editing the name preserves it across subsequent draft language changes.
+    const draftName = screen.getAllByRole("textbox", { name: "Profile name" })[1];
+    await user.clear(draftName);
+    await user.type(draftName, "Norsk snabb");
+    await user.tab();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Norsk snabb language" }), "da");
+    await waitFor(() => expect(screen.getAllByRole("textbox", { name: "Profile name" })[1]).toHaveValue("Norsk snabb"));
+
+    await user.click(screen.getByRole("button", { name: "Norsk snabb Hold to record shortcut" }));
     await user.keyboard("{Escape}");
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Profile 2 Hold to record shortcut" })).not.toHaveTextContent("Press shortcut..."),
+      expect(screen.getByRole("button", { name: "Norsk snabb Hold to record shortcut" })).not.toHaveTextContent("Press shortcut..."),
     );
     expect(ipc.callsTo("set_hotkey_profiles")).toEqual([]);
   });
@@ -373,7 +397,6 @@ describe("while the window cannot confirm what is saved", () => {
     const controls = () => [
       screen.getByRole("button", { name: "+ Add profile" }),
       screen.getByRole("textbox", { name: "Profile name" }),
-      screen.getByRole("combobox", { name: "Svenska language" }),
       screen.getByRole("combobox", { name: "Model for Svenska" }),
       screen.getByRole("switch", { name: "Auto-paste transcription" }),
     ];

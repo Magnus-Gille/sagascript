@@ -51,9 +51,8 @@ pub enum Surface {
 ///
 /// A model given in the same edit is chosen in the same step by the CLI, which
 /// refuses the whole edit if the model does not fit; the app chooses it with a
-/// command of its own after the list. The table therefore holds only edits whose
-/// model fits, where the two end in the same state; the refusal is tested in
-/// the CLI (`profiles_update_language_with_incompatible_explicit_model_errors_without_change`).
+/// command of its own after the list. Changing an existing profile's language
+/// is refused by `apply_profiles_change` on both surfaces (SAGA-295).
 #[derive(Debug, Clone)]
 pub enum ProfileEdit {
     Create {
@@ -820,17 +819,22 @@ pub fn cases() -> Vec<Case> {
         })
     };
     add(
-        "change another profile's language, its model goes back to Auto",
+        "update a profile keeping the same language",
+        swedish_pinned(),
+        updated("default", Some(Language::Swedish), None),
+    );
+    add(
+        "change another profile's language (refused: language locked)",
         swedish_pinned(),
         updated("work", Some(Language::Swedish), None),
     );
     add(
-        "change the default profile's language, its model goes back to Auto",
+        "change the default profile's language (refused: language locked)",
         swedish_pinned(),
         updated("default", Some(Language::English), None),
     );
     add(
-        "change the default profile's language and choose a model",
+        "change the default profile's language and choose a model (refused: language locked)",
         swedish_pinned(),
         updated(
             "default",
@@ -839,7 +843,7 @@ pub fn cases() -> Vec<Case> {
         ),
     );
     add(
-        "change a language when the dictionary has aliases (refused)",
+        "change a language when the dictionary has aliases (refused: language locked)",
         swedish_with_a_dictionary(),
         updated("default", Some(Language::English), None),
     );
