@@ -829,6 +829,17 @@ impl RecordingTrash for FailingTrash {
     }
 }
 
+fn find_trash_event(log: &str, message: &str) -> serde_json::Value {
+    let matches: Vec<serde_json::Value> = log
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("valid json log line"))
+        .filter(|event: &serde_json::Value| event["fields"]["message"] == message)
+        .collect();
+    assert_eq!(matches.len(), 1, "expected one {message:?} event in: {log}");
+    matches.into_iter().next().expect("one event")
+}
+
 #[test]
 fn deleting_logs_structured_outcome_without_paths_or_titles() {
     let root = TempDir::new();
@@ -843,8 +854,7 @@ fn deleting_logs_structured_outcome_without_paths_or_titles() {
         !ok_log.contains(&root_text) && !ok_log.contains(secret_name),
         "privacy leak in ok log: {ok_log}"
     );
-    let ok_event: serde_json::Value =
-        serde_json::from_str(ok_log.trim()).expect("valid json log event");
+    let ok_event = find_trash_event(&ok_log, "recording moved to trash");
     assert_eq!(ok_event["level"], "INFO");
     assert_eq!(ok_event["fields"]["outcome"], "ok");
     assert!(ok_event["fields"].get("error_code").is_none());
@@ -863,8 +873,7 @@ fn deleting_logs_structured_outcome_without_paths_or_titles() {
         !err_log.contains(&root_text) && !err_log.contains(secret_name),
         "privacy leak in err log: {err_log}"
     );
-    let err_event: serde_json::Value =
-        serde_json::from_str(err_log.trim()).expect("valid json log event");
+    let err_event = find_trash_event(&err_log, "recording move to trash failed");
     assert_eq!(err_event["level"], "WARN");
     assert_eq!(err_event["fields"]["outcome"], "error");
     assert_eq!(err_event["fields"]["error_code"], "unavailable");
@@ -879,8 +888,7 @@ fn deleting_logs_structured_outcome_without_paths_or_titles() {
         !missing_log.contains(&root_text) && !missing_log.contains(missing_name),
         "privacy leak in missing log: {missing_log}"
     );
-    let missing_event: serde_json::Value =
-        serde_json::from_str(missing_log.trim()).expect("valid json log event");
+    let missing_event = find_trash_event(&missing_log, "recording move to trash failed");
     assert_eq!(missing_event["level"], "WARN");
     assert_eq!(missing_event["fields"]["outcome"], "error");
     assert_eq!(missing_event["fields"]["error_code"], "not_found");

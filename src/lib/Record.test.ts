@@ -410,9 +410,12 @@ describe("the list", () => {
       list_recordings: () => {
         calls += 1;
         if (calls === 1) return [talk];
-        return new Promise((resolve) => {
-          finishStaleRefresh = () => resolve([talk]);
-        });
+        if (calls === 2) {
+          return new Promise((resolve) => {
+            finishStaleRefresh = () => resolve([talk]);
+          });
+        }
+        return [];
       },
     });
     const user = await renderRecord(backend);
@@ -425,10 +428,41 @@ describe("the list", () => {
     expect(await screen.findByText("No recordings yet.")).toBeInTheDocument();
 
     finishStaleRefresh?.();
-    // Flush microtasks/renders and confirm the deleted recording stays gone.
-    await Promise.resolve();
-    await Promise.resolve();
+    await waitFor(() => expect(calls).toBe(3));
     expect(screen.getByText("No recordings yet.")).toBeInTheDocument();
+  });
+
+  test("trashing during an in-flight refresh queues a follow-up read so new recordings still appear", async () => {
+    const talk = summary({ folder_name: "2026-11-05 15.30 Talk", title: "Talk", recording_id: "talk-1" });
+    const fresh = summary({ folder_name: "2026-11-05 15.35 Fresh", title: "Fresh", recording_id: "fresh-1" });
+    let finishInFlight: (() => void) | undefined;
+    let calls = 0;
+    const backend = recorderBackend({
+      list_recordings: () => {
+        calls += 1;
+        if (calls === 1) return [talk];
+        if (calls === 2) {
+          // Simulates a refresh triggered externally (e.g. recovery event) that already includes `fresh` and `talk`.
+          return new Promise((resolve) => {
+            finishInFlight = () => resolve([fresh, talk]);
+          });
+        }
+        return [fresh];
+      },
+    });
+    const user = await renderRecord(backend);
+    expect(await screen.findByText("Talk")).toBeInTheDocument();
+
+    backend.emit("recordings-recovered", []);
+    await waitFor(() => expect(finishInFlight).toBeDefined());
+
+    await user.click(screen.getByRole("button", { name: /Move to Trash: Talk/ }));
+    expect(await screen.findByText("No recordings yet.")).toBeInTheDocument();
+
+    finishInFlight?.();
+    expect(await screen.findByText("Fresh")).toBeInTheDocument();
+    expect(screen.queryByText("Talk")).not.toBeInTheDocument();
+    expect(calls).toBe(3);
   });
 });
 

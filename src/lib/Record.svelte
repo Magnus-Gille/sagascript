@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { loadPlatform } from "./platform";
   import { cancelFileTranscription } from "./api";
@@ -194,7 +194,7 @@
   let wasVisible: boolean | undefined;
   $effect(() => {
     const nowVisible = visible;
-    if (nowVisible && wasVisible === false) refreshRecordingsOnFocus();
+    if (nowVisible && wasVisible === false) untrack(() => refreshRecordingsOnFocus());
     wasVisible = nowVisible;
   });
 
@@ -479,6 +479,7 @@
     run(recording, "trash", async () => {
       await deleteRecording(recording.folder_name);
       listVersion++;
+      if (refreshInFlight) refreshQueued = true;
       recordings = recordings.filter((other) => other.folder_name !== recording.folder_name);
       if (playing === recording.folder_name) playing = null;
       if (finished?.summary.folder_name === recording.folder_name) dispatch({ type: "dismiss" });
