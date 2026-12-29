@@ -235,6 +235,13 @@ test("reopening a recording-backed review preserves source provenance through up
   const serialized = recovery.serializeUpdateRecoveryPayload(payload);
   const reopened = recovery.readPersistedUpdateRecoveryPayload(JSON.parse(serialized));
   expect(reopened?.meetings[0].review).toStrictEqual(payload.meetings[0].review);
+
+  const withAec = recordedMeetingRecovery();
+  withAec.meetings[0].review.review.original.recording!.echo_cancelled = true;
+  withAec.meetings[0].review.transcript.recording!.echo_cancelled = true;
+  const serializedAec = recovery.serializeUpdateRecoveryPayload(withAec);
+  const reopenedAec = recovery.readPersistedUpdateRecoveryPayload(JSON.parse(serializedAec));
+  expect(reopenedAec?.meetings[0].review.transcript.recording?.echo_cancelled).toBe(true);
 });
 
 test("recovery rejects recording source maps that do not match the segments", () => {

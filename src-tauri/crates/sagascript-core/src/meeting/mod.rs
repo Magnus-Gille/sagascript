@@ -112,6 +112,9 @@ pub struct MeetingRecording {
     pub recording_id: String,
     pub segment_tracks: BTreeMap<String, RecordingTrack>,
     pub echo_dropped: usize,
+    /// Whether offline adaptive echo cancellation was applied to the microphone track.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub echo_cancelled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

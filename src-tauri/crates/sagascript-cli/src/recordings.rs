@@ -106,7 +106,7 @@ pub enum RecordingsAction {
     /// Transcribe a recording, telling the speakers apart by audio source
     #[cfg(feature = "record")]
     #[command(
-        long_about = "Transcribe a finished recording. A recording with a microphone track and a system-audio track is transcribed track by track and merged by time into one conversation: lines starting 'Me:' come from the microphone, lines starting 'Others:' from what the computer played (the other people on a call). Use --me-label and --others-label to change the names.\n\nWithout headphones the microphone also hears the loudspeakers; a microphone segment that repeats a system segment word for word at the same time is left out as an echo, and the number left out is reported. A recording with one track is transcribed as plain text. A silent track is skipped. A recording that was interrupted must be recovered first ('sagascript recordings recover').\n\nWith --json the output has the text, the model, the tracks used and one entry per turn with its speaker id (me or others), label and times in seconds.",
+        long_about = "Transcribe a finished recording. A recording with a microphone track and a system-audio track is transcribed track by track and merged by time into one conversation: lines starting 'Me:' come from the microphone, lines starting 'Others:' from what the computer played (the other people on a call). Use --me-label and --others-label to change the names.\n\nWithout headphones the microphone also hears the loudspeakers; a microphone segment that repeats a system segment word for word at the same time is left out as an echo, and the number left out is reported. Pass --echo-cancel to apply opt-in offline adaptive echo cancellation to the microphone track using the system audio track before transcription. A recording with one track is transcribed as plain text. A silent track is skipped. A recording that was interrupted must be recovered first ('sagascript recordings recover').\n\nWith --json the output has the text, the model, the tracks used and one entry per turn with its speaker id (me or others), label and times in seconds.",
         after_long_help = "EXAMPLES:\n  sagascript recordings transcribe a1b2c3d4\n  sagascript recordings transcribe a1b2c3d4 --language sv --me-label Magnus --others-label Kund\n  sagascript recordings transcribe a1b2c3d4 --model pianissimo-sv --json"
     )]
     Transcribe {
@@ -866,6 +866,25 @@ mod tests {
             argv.extend_from_slice(flags);
             assert!(Cli::try_parse_from(argv).is_err());
         }
+    }
+
+    #[cfg(feature = "record")]
+    #[test]
+    fn transcribe_echo_cancel_defaults_off_and_parses_when_enabled() {
+        let RecordingsAction::Transcribe {
+            args: default_args, ..
+        } = parse(&["transcribe", "x"])
+        else {
+            panic!("expected transcribe");
+        };
+        assert!(!default_args.echo_cancel);
+
+        let RecordingsAction::Transcribe { args: aec_args, .. } =
+            parse(&["transcribe", "x", "--echo-cancel"])
+        else {
+            panic!("expected transcribe");
+        };
+        assert!(aec_args.echo_cancel);
     }
 
     #[cfg(feature = "record")]

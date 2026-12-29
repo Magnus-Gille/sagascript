@@ -17,8 +17,8 @@ use sagascript_core::glossary::Glossary;
 use sagascript_core::models::{Language, PianissimoModel};
 use sagascript_core::recording::transcribe::{has_signal, track_samples, transcribable_roles};
 use sagascript_core::recording::{
-    merge_by_source, read_recording, render_labelled, segments_from_words, Source, SourceSegment,
-    TimedWord, Turn,
+    cancel_echo_default, merge_by_source, read_recording, render_labelled, segments_from_words,
+    Source, SourceSegment, TimedWord, Turn,
 };
 use sagascript_core::settings::Settings;
 use sagascript_core::transcription::diagnostics::without_prompt_echo;
@@ -89,6 +89,10 @@ pub struct TranscribeArgs {
     /// Label for what the computer played (default: Others)
     #[arg(long, value_name = "NAME", default_value = "Others")]
     pub others_label: String,
+
+    /// Apply offline adaptive echo cancellation to the microphone track using the system audio track
+    #[arg(long)]
+    pub echo_cancel: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -111,6 +115,9 @@ struct TranscriptJson {
     tracks: Vec<String>,
     /// Microphone segments dropped as echo of the system track.
     echo_dropped: usize,
+    /// Whether offline adaptive echo cancellation was applied to the microphone track.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    echo_cancelled: bool,
     text: String,
     turns: Vec<TurnJson>,
 }
@@ -165,26 +172,8 @@ pub(crate) fn run(
     let mut meeting_input = args
         .meeting_json
         .then(sagascript_core::recording::meeting::RecordingMeetingInput::default);
-    let mut mic: Vec<SourceSegment> = Vec::new();
-    let mut system: Vec<SourceSegment> = Vec::new();
-    for (role, source) in &roles {
-        crate::cancel::check()?;
-        errln!(out, "Reading the {role} track...");
-        let samples = track_samples(&folder, role, &crate::cancel::check)?;
-        if let Some(meeting_input) = &mut meeting_input {
-            meeting_input.add_track(*source, &samples, &crate::cancel::check)?;
-        }
-        let segments = if has_signal(&samples)? {
-            engine.track_segments(&samples, role, args.diarize, out)?
-        } else {
-            errln!(out, "The {role} track is silent; skipped.");
-            Vec::new()
-        };
-        match source {
-            Source::Me => mic = segments,
-            Source::Others => system = segments,
-        }
-    }
+    let (mic, system, echo_cancelled) =
+        transcribe_tracks(&folder, &roles, args, &engine, meeting_input.as_mut(), out)?;
 
     let merged = merge_by_source(&mic, &system);
     let turns: Vec<Turn> = merged
@@ -230,6 +219,7 @@ pub(crate) fn run(
             language: prepared.language.id().to_string(),
             tracks: roles.iter().map(|(role, _)| (*role).to_string()).collect(),
             echo_dropped: merged.echo_dropped,
+            echo_cancelled,
             text,
             turns: turns.iter().map(|turn| turn_json(turn, args)).collect(),
         })?;
@@ -244,6 +234,108 @@ pub(crate) fn run(
         outln!(out, "{text}")?;
     }
     Ok(())
+}
+
+fn transcribe_tracks(
+    folder: &Path,
+    roles: &[(&'static str, Source)],
+    args: &TranscribeArgs,
+    engine: &Engine,
+    mut meeting_input: Option<&mut sagascript_core::recording::meeting::RecordingMeetingInput>,
+    out: &Out,
+) -> Result<(Vec<SourceSegment>, Vec<SourceSegment>, bool), DictationError> {
+    let has_both_tracks = roles.iter().any(|(_, s)| *s == Source::Me)
+        && roles.iter().any(|(_, s)| *s == Source::Others);
+    if args.echo_cancel && has_both_tracks {
+        return transcribe_tracks_with_aec(folder, args, engine, meeting_input, out);
+    }
+    if args.echo_cancel && !has_both_tracks {
+        errln!(
+            out,
+            "Echo cancellation needs both microphone and system audio tracks; skipped."
+        );
+    }
+    let mut mic: Vec<SourceSegment> = Vec::new();
+    let mut system: Vec<SourceSegment> = Vec::new();
+    for (role, source) in roles {
+        crate::cancel::check()?;
+        errln!(out, "Reading the {role} track...");
+        let samples = track_samples(folder, role, &crate::cancel::check)?;
+        if let Some(input) = meeting_input.as_deref_mut() {
+            input.add_track(*source, &samples, &crate::cancel::check)?;
+        }
+        let segments = if has_signal(&samples)? {
+            engine.track_segments(&samples, role, args.diarize, out)?
+        } else {
+            errln!(out, "The {role} track is silent; skipped.");
+            Vec::new()
+        };
+        match source {
+            Source::Me => mic = segments,
+            Source::Others => system = segments,
+        }
+    }
+    Ok((mic, system, false))
+}
+
+fn transcribe_tracks_with_aec(
+    folder: &Path,
+    args: &TranscribeArgs,
+    engine: &Engine,
+    meeting_input: Option<&mut sagascript_core::recording::meeting::RecordingMeetingInput>,
+    out: &Out,
+) -> Result<(Vec<SourceSegment>, Vec<SourceSegment>, bool), DictationError> {
+    crate::cancel::check()?;
+    errln!(out, "Reading the mic track...");
+    let mut mic_samples = track_samples(folder, "mic", &crate::cancel::check)?;
+    crate::cancel::check()?;
+    errln!(out, "Reading the system track...");
+    let system_samples = track_samples(folder, "system", &crate::cancel::check)?;
+    let mic_has_signal = has_signal(&mic_samples)?;
+    let sys_has_signal = has_signal(&system_samples)?;
+    let mut echo_cancelled = false;
+    if mic_has_signal && sys_has_signal {
+        crate::cancel::check()?;
+        let aec = cancel_echo_default(&mic_samples, &system_samples);
+        if aec.report.echo_detected {
+            errln!(
+                out,
+                "Echo cancellation applied (delay ~{:.0} ms, {:.1} dB attenuation).",
+                aec.report.estimated_delay_ms,
+                aec.report.attenuation_db
+            );
+            mic_samples = aec.cleaned;
+            echo_cancelled = true;
+        } else {
+            errln!(
+                out,
+                "No significant acoustic echo detected; microphone track left unchanged."
+            );
+        }
+    }
+    if let Some(input) = meeting_input {
+        input.set_echo_cancelled(echo_cancelled);
+        input.add_track(Source::Me, &mic_samples, &crate::cancel::check)?;
+        input.add_track(Source::Others, &system_samples, &crate::cancel::check)?;
+    }
+    let mic_has_signal_after = if echo_cancelled {
+        has_signal(&mic_samples)?
+    } else {
+        mic_has_signal
+    };
+    let mic = if mic_has_signal_after {
+        engine.track_segments(&mic_samples, "mic", args.diarize, out)?
+    } else {
+        errln!(out, "The mic track is silent; skipped.");
+        Vec::new()
+    };
+    let system = if sys_has_signal {
+        engine.track_segments(&system_samples, "system", args.diarize, out)?
+    } else {
+        errln!(out, "The system track is silent; skipped.");
+        Vec::new()
+    };
+    Ok((mic, system, echo_cancelled))
 }
 
 fn turn_json(turn: &Turn, args: &TranscribeArgs) -> TurnJson {
@@ -497,6 +589,29 @@ mod tests {
         assert_eq!(value["speaker"], "others");
         assert_eq!(value["label"], "Remote");
         assert!(value.get("source").is_none());
+    }
+
+    #[test]
+    fn transcript_json_omits_echo_cancelled_when_false_and_includes_when_true() {
+        let base = TranscriptJson {
+            recording_id: "rec-1".into(),
+            model: "base".into(),
+            language: "en".into(),
+            tracks: vec!["mic".into(), "system".into()],
+            echo_dropped: 0,
+            echo_cancelled: false,
+            text: "hi".into(),
+            turns: Vec::new(),
+        };
+        let off = serde_json::to_value(&base).unwrap();
+        assert!(off.get("echo_cancelled").is_none());
+
+        let on = serde_json::to_value(TranscriptJson {
+            echo_cancelled: true,
+            ..base
+        })
+        .unwrap();
+        assert_eq!(on["echo_cancelled"], true);
     }
 
     #[cfg(feature = "diarization")]
