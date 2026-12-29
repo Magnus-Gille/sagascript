@@ -3,11 +3,179 @@
 @preconcurrency import CoreML
 import Foundation
 
-struct TdtEmission {
+struct TdtEmission: Equatable {
     let id: Int
     let frame: Int
     let duration: Int
     let confidence: Double
+}
+
+struct TdtStepPrediction: Equatable {
+    let token: Int
+    let probability: Float
+    let duration: Int
+    var overrodeBlank = false
+}
+
+/// Narrow prediction adapter that decouples the TDT greedy-decoding decision loop
+/// from concrete `MLModel` / tensor prediction calls.
+protocol TdtStepAdapter {
+    mutating func runDecoder(token: Int) throws
+    mutating func runJoint(frame: Int, biasFrame: Int?) throws -> TdtStepPrediction
+    mutating func didEmit(token: Int, frame: Int)
+}
+
+extension TdtStepAdapter {
+    mutating func didEmit(token: Int, frame: Int) {}
+}
+
+enum TdtDecodeLoop {
+    static let maxSymbolsPerStep = 10
+    static let maxTokensPerChunk = 150
+    static let consecutiveBlankLimit = 5
+
+    static func confidence(_ probability: Float) -> Double {
+        guard probability.isFinite else { return 0.1 }
+        return max(0.1, min(1.0, Double(probability)))
+    }
+
+    /// `durationBins` of Parakeet-TDT-v3 are `[0, 1, 2, 3, 4]`, i.e. the model's
+    /// duration class is the frame advance.
+    static func mapDuration(_ bin: Int) throws -> Int {
+        guard bin >= 0 && bin <= 4 else {
+            throw EngineHostError(code: .engine, message: "Duration bin index out of range: \(bin)")
+        }
+        return bin
+    }
+
+    static func decode<S: TdtStepAdapter>(
+        sequenceLength: Int,
+        actualFrames: Int,
+        frameCount: Int,
+        blankID: Int,
+        isLastChunk: Bool,
+        isCancelled: () -> Bool,
+        stepper: inout S
+    ) throws -> [TdtEmission] {
+        guard sequenceLength > 1 else { return [] }
+        let effectiveLength = min(sequenceLength, actualFrames)
+        let lastTimestep = effectiveLength - 1
+        var timeIndices = 0
+        guard timeIndices < effectiveLength else { return [] }
+        var safeTimeIndices = min(timeIndices, lastTimestep)
+        var timeIndicesCurrentLabels = timeIndices
+        var activeMask = true
+
+        try stepper.runDecoder(token: blankID)  // blank doubles as start-of-sequence
+
+        var emissions: [TdtEmission] = []
+        var lastEmissionTimestamp = -1
+        var emissionsAtThisTimestamp = 0
+        var tokensProcessed = 0
+
+        func cancelCheck() throws {
+            if isCancelled() { throw EngineHostError(code: .cancelled, message: "Transcription was cancelled") }
+        }
+
+        while activeMask {
+            try cancelCheck()
+            let decision = try stepper.runJoint(frame: safeTimeIndices, biasFrame: nil)
+            var label = decision.token
+            var score = confidence(decision.probability)
+            var duration = try mapDuration(decision.duration)
+            var blankMask = label == blankID
+
+            let currentTimeIndex = timeIndices
+            if !blankMask && duration == 0 && currentTimeIndex == lastEmissionTimestamp && emissionsAtThisTimestamp >= 1 {
+                duration = 1
+            }
+            if blankMask && duration == 0 { duration = 1 }
+
+            timeIndicesCurrentLabels = timeIndices
+            timeIndices += duration
+            safeTimeIndices = min(timeIndices, lastTimestep)
+            activeMask = timeIndices < effectiveLength
+            var advanceMask = activeMask && blankMask
+
+            // Blank runs reuse the decoder projection: silence does not change the LSTM context.
+            while advanceMask {
+                try cancelCheck()
+                timeIndicesCurrentLabels = timeIndices
+                let inner = try stepper.runJoint(frame: safeTimeIndices, biasFrame: nil)
+                label = inner.token
+                score = confidence(inner.probability)
+                duration = try mapDuration(inner.duration)
+                blankMask = label == blankID
+                if blankMask && duration == 0 { duration = 1 }
+                timeIndices += duration
+                safeTimeIndices = min(timeIndices, lastTimestep)
+                activeMask = timeIndices < effectiveLength
+                advanceMask = activeMask && blankMask
+            }
+
+            if activeMask && label != blankID {
+                tokensProcessed += 1
+                if tokensProcessed > maxTokensPerChunk { break }
+                emissions.append(TdtEmission(
+                    id: label, frame: timeIndicesCurrentLabels, duration: duration, confidence: score
+                ))
+                try stepper.runDecoder(token: label)
+                stepper.didEmit(token: label, frame: timeIndicesCurrentLabels)
+
+                if timeIndicesCurrentLabels == lastEmissionTimestamp {
+                    emissionsAtThisTimestamp += 1
+                } else {
+                    lastEmissionTimestamp = timeIndicesCurrentLabels
+                    emissionsAtThisTimestamp = 1
+                }
+                if emissionsAtThisTimestamp >= maxSymbolsPerStep {
+                    timeIndices = min(timeIndices + 1, lastTimestep)
+                    safeTimeIndices = min(timeIndices, lastTimestep)
+                    emissionsAtThisTimestamp = 0
+                    lastEmissionTimestamp = -1
+                }
+            }
+            activeMask = timeIndices < effectiveLength
+        }
+
+        // End-of-audio flush: only the final (short) window of a transcription.
+        if isLastChunk {
+            var additionalSteps = 0
+            var consecutiveBlanks = 0
+            var finalTimeIndices = timeIndices
+            while additionalSteps < maxSymbolsPerStep && consecutiveBlanks < consecutiveBlankLimit {
+                try cancelCheck()
+                let variations = [
+                    min(finalTimeIndices, frameCount - 1),
+                    min(effectiveLength - 1, frameCount - 1),
+                    min(max(0, effectiveLength - 2), frameCount - 1),
+                ]
+                let flushFrame = min(finalTimeIndices, effectiveLength - 1)
+                let decision = try stepper.runJoint(
+                    frame: variations[additionalSteps % variations.count],
+                    biasFrame: flushFrame
+                )
+                let duration = try mapDuration(decision.duration)
+                if decision.token == blankID {
+                    consecutiveBlanks += 1
+                } else {
+                    consecutiveBlanks = 0
+                    emissions.append(TdtEmission(
+                        id: decision.token,
+                        frame: flushFrame,
+                        duration: duration,
+                        confidence: confidence(decision.probability)
+                    ))
+                    try stepper.runDecoder(token: decision.token)
+                    // Keep the partial matches in step with what the flush emitted.
+                    stepper.didEmit(token: decision.token, frame: flushFrame)
+                }
+                finalTimeIndices = min(finalTimeIndices + max(1, duration), effectiveLength)
+                additionalSteps += 1
+            }
+        }
+        return emissions
+    }
 }
 
 /// Allocates a 64-byte aligned float/int array whose innermost dimension is
@@ -126,9 +294,6 @@ final class TdtDecodeSession {
     private let blankID: Int
     private let encoderHidden: Int
     private let decoderHidden: Int
-    private let maxSymbolsPerStep = 10
-    private let maxTokensPerChunk = 150
-    private let consecutiveBlankLimit = 5
 
     private let target: MLMultiArray
     private let targetLength: MLMultiArray
@@ -229,13 +394,6 @@ final class TdtDecodeSession {
         decoderStepDestination = FloatVectorDestination(decoderStep, precision: decoderStepPrecision, axis: 1)
     }
 
-    private struct Decision {
-        let token: Int
-        let probability: Float
-        let duration: Int
-        var overrodeBlank = false
-    }
-
     /// Runs the prediction network on one token and refreshes `decoderStep`.
     /// The LSTM state is updated in place through the output backings.
     private func runDecoder(token: Int) throws {
@@ -277,7 +435,7 @@ final class TdtDecodeSession {
 
     /// `biasFrame` is the time coordinate for the biasing gap logic (defaults to the encoder frame;
     /// the end-of-audio flush revisits encoder frames out of order, so it passes its own clock).
-    private func runJoint(frames: EncoderFrames, frame: Int, biasFrame: Int? = nil) throws -> Decision {
+    private func runJoint(frames: EncoderFrames, frame: Int, biasFrame: Int? = nil) throws -> TdtStepPrediction {
         frames.copyFrame(frame, to: encoderStepDestination)
         let traceStart = StageTrace.enabled ? StageTrace.now() : 0
         _ = try joint.prediction(from: jointInput, options: jointOptions)
@@ -304,21 +462,7 @@ final class TdtDecodeSession {
                 }
             }
         }
-        return Decision(token: token, probability: probability, duration: duration, overrodeBlank: overrodeBlank)
-    }
-
-    private func confidence(_ probability: Float) -> Double {
-        guard probability.isFinite else { return 0.1 }
-        return max(0.1, min(1.0, Double(probability)))
-    }
-
-    /// `durationBins` of Parakeet-TDT-v3 are `[0, 1, 2, 3, 4]`, i.e. the model's
-    /// duration class is the frame advance.
-    private func mapDuration(_ bin: Int) throws -> Int {
-        guard bin >= 0 && bin <= 4 else {
-            throw EngineHostError(code: .engine, message: "Duration bin index out of range: \(bin)")
-        }
-        return bin
+        return TdtStepPrediction(token: token, probability: probability, duration: duration, overrodeBlank: overrodeBlank)
     }
 
     func decode(
@@ -330,119 +474,31 @@ final class TdtDecodeSession {
     ) throws -> [TdtEmission] {
         guard sequenceLength > 1 else { return [] }
         let frames = try EncoderFrames(encoderOutput, validLength: sequenceLength, hiddenSize: encoderHidden)
-        let effectiveLength = min(sequenceLength, actualFrames)
-        let lastTimestep = effectiveLength - 1
-        var timeIndices = 0
-        guard timeIndices < effectiveLength else { return [] }
-        var safeTimeIndices = min(timeIndices, lastTimestep)
-        var timeIndicesCurrentLabels = timeIndices
-        var activeMask = true
+        struct ModelStepper: TdtStepAdapter {
+            let session: TdtDecodeSession
+            let frames: EncoderFrames
 
-        try runDecoder(token: blankID)  // blank doubles as start-of-sequence
-
-        var emissions: [TdtEmission] = []
-        var lastEmissionTimestamp = -1
-        var emissionsAtThisTimestamp = 0
-        var tokensProcessed = 0
-
-        func cancelCheck() throws {
-            if isCancelled() { throw EngineHostError(code: .cancelled, message: "Transcription was cancelled") }
-        }
-
-        while activeMask {
-            try cancelCheck()
-            let decision = try runJoint(frames: frames, frame: safeTimeIndices)
-            var label = decision.token
-            var score = confidence(decision.probability)
-            var duration = try mapDuration(decision.duration)
-            var blankMask = label == blankID
-
-            let currentTimeIndex = timeIndices
-            if !blankMask && duration == 0 && currentTimeIndex == lastEmissionTimestamp && emissionsAtThisTimestamp >= 1 {
-                duration = 1
-            }
-            if blankMask && duration == 0 { duration = 1 }
-
-            timeIndicesCurrentLabels = timeIndices
-            timeIndices += duration
-            safeTimeIndices = min(timeIndices, lastTimestep)
-            activeMask = timeIndices < effectiveLength
-            var advanceMask = activeMask && blankMask
-
-            // Blank runs reuse the decoder projection: silence does not change the LSTM context.
-            while advanceMask {
-                try cancelCheck()
-                timeIndicesCurrentLabels = timeIndices
-                let inner = try runJoint(frames: frames, frame: safeTimeIndices)
-                label = inner.token
-                score = confidence(inner.probability)
-                duration = try mapDuration(inner.duration)
-                blankMask = label == blankID
-                if blankMask && duration == 0 { duration = 1 }
-                timeIndices += duration
-                safeTimeIndices = min(timeIndices, lastTimestep)
-                activeMask = timeIndices < effectiveLength
-                advanceMask = activeMask && blankMask
+            func runDecoder(token: Int) throws {
+                try session.runDecoder(token: token)
             }
 
-            if activeMask && label != blankID {
-                tokensProcessed += 1
-                if tokensProcessed > maxTokensPerChunk { break }
-                emissions.append(TdtEmission(
-                    id: label, frame: timeIndicesCurrentLabels, duration: duration, confidence: score
-                ))
-                try runDecoder(token: label)
-                bias?.emitted(token: label, frame: timeIndicesCurrentLabels)
-
-                if timeIndicesCurrentLabels == lastEmissionTimestamp {
-                    emissionsAtThisTimestamp += 1
-                } else {
-                    lastEmissionTimestamp = timeIndicesCurrentLabels
-                    emissionsAtThisTimestamp = 1
-                }
-                if emissionsAtThisTimestamp >= maxSymbolsPerStep {
-                    timeIndices = min(timeIndices + 1, lastTimestep)
-                    safeTimeIndices = min(timeIndices, lastTimestep)
-                    emissionsAtThisTimestamp = 0
-                    lastEmissionTimestamp = -1
-                }
+            func runJoint(frame: Int, biasFrame: Int?) throws -> TdtStepPrediction {
+                try session.runJoint(frames: frames, frame: frame, biasFrame: biasFrame)
             }
-            activeMask = timeIndices < effectiveLength
-        }
 
-        // End-of-audio flush: only the final (short) window of a transcription.
-        if isLastChunk {
-            var additionalSteps = 0
-            var consecutiveBlanks = 0
-            var finalTimeIndices = timeIndices
-            while additionalSteps < maxSymbolsPerStep && consecutiveBlanks < consecutiveBlankLimit {
-                try cancelCheck()
-                let variations = [
-                    min(finalTimeIndices, frames.count - 1),
-                    min(effectiveLength - 1, frames.count - 1),
-                    min(max(0, effectiveLength - 2), frames.count - 1),
-                ]
-                let flushFrame = min(finalTimeIndices, effectiveLength - 1)
-                let decision = try runJoint(frames: frames, frame: variations[additionalSteps % variations.count], biasFrame: flushFrame)
-                let duration = try mapDuration(decision.duration)
-                if decision.token == blankID {
-                    consecutiveBlanks += 1
-                } else {
-                    consecutiveBlanks = 0
-                    emissions.append(TdtEmission(
-                        id: decision.token,
-                        frame: flushFrame,
-                        duration: duration,
-                        confidence: confidence(decision.probability)
-                    ))
-                    try runDecoder(token: decision.token)
-                    // Keep the partial matches in step with what the flush emitted.
-                    bias?.emitted(token: decision.token, frame: flushFrame)
-                }
-                finalTimeIndices = min(finalTimeIndices + max(1, duration), effectiveLength)
-                additionalSteps += 1
+            func didEmit(token: Int, frame: Int) {
+                session.bias?.emitted(token: token, frame: frame)
             }
         }
-        return emissions
+        var stepper = ModelStepper(session: self, frames: frames)
+        return try TdtDecodeLoop.decode(
+            sequenceLength: sequenceLength,
+            actualFrames: actualFrames,
+            frameCount: frames.count,
+            blankID: blankID,
+            isLastChunk: isLastChunk,
+            isCancelled: isCancelled,
+            stepper: &stepper
+        )
     }
 }
