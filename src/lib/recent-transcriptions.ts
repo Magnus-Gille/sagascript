@@ -1,8 +1,11 @@
+import type { SpeakerCountHint } from "./meeting-reprocessing-types";
+
 export interface RecentTranscription {
   path: string;
   profileId: string | null;
   prompt: string;
   diarize: boolean;
+  speakerHint?: SpeakerCountHint | null;
 }
 
 /** Session-only re-run requests, without audio or transcript results. */

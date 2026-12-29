@@ -368,3 +368,24 @@ test("dirty drafts and busy or in-flight actions prevent mutation callbacks and 
   finishPlan();
   await waitFor(() => expect(screen.getByRole("button", { name: "Plan reprocessing" })).toBeEnabled());
 });
+
+test("MeetingReprocessing validates and forwards optional speaker-count hints to onPlan", async () => {
+  const { onPlan } = renderReprocessing();
+  const user = userEvent.setup();
+  const input = screen.getByLabelText(/Speakers \(optional\)/);
+  const planButton = screen.getByRole("button", { name: "Plan reprocessing" });
+
+  await user.type(input, "3");
+  await user.click(planButton);
+  expect(onPlan).toHaveBeenLastCalledWith("recluster", 0.34, false, { exact: 3 });
+
+  await user.clear(input);
+  await user.type(input, "4-2");
+  expect(planButton).toBeDisabled();
+
+  await user.clear(input);
+  await user.type(input, "2-4");
+  expect(planButton).toBeEnabled();
+  await user.click(planButton);
+  expect(onPlan).toHaveBeenLastCalledWith("recluster", 0.34, false, { min: 2, max: 4 });
+});

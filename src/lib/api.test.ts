@@ -196,6 +196,12 @@ const contracts: Contract[] = [
     prompt: null,
     profileId: "default",
   }),
+  contract(api.beginMeetingFile, ["/audio/m.wav", null, "default", { exact: 3 }], "begin_meeting_file", {
+    filePath: "/audio/m.wav",
+    prompt: null,
+    profileId: "default",
+    speakerHint: { exact: 3 },
+  }),
   contract(api.getMeetingJob, ["job-1"], "get_meeting_job", { jobId: "job-1" }),
   contract(api.cancelMeetingJob, ["job-1"], "cancel_meeting_job", { jobId: "job-1" }),
   contract(api.createMeetingReview, [transcript], "create_meeting_review", { transcript }),
@@ -255,6 +261,20 @@ const contracts: Contract[] = [
     prompt: "names",
     profileId: "default",
   }),
+  contract(
+    reprocessing.planMeetingReprocessing,
+    [review, "recluster", 0.5, false, "names", "default", { min: 2, max: 4 }],
+    "plan_meeting_reprocessing",
+    {
+      previous: review,
+      mode: "recluster",
+      threshold: 0.5,
+      saveCache: false,
+      prompt: "names",
+      profileId: "default",
+      speakerHint: { min: 2, max: 4 },
+    },
+  ),
   contract(reprocessing.beginMeetingReprocessing, [selectedPlan, review, null, null], "begin_meeting_reprocessing", {
     filePath: "/audio/meeting.wav",
     prompt: null,

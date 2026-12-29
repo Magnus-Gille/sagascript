@@ -908,6 +908,15 @@ mod running_jobs {
             request: Option<ReprocessingRequest>,
             work: impl FnOnce(&MeetingControl<'_>) -> Output + Send + 'static,
         ) -> Result<(String, tauri::async_runtime::JoinHandle<()>), CommandError> {
+            self.begin_with_hint(request, None, work)
+        }
+
+        fn begin_with_hint(
+            &self,
+            request: Option<ReprocessingRequest>,
+            speaker_hint: Option<sagascript_core::diarization::speaker_hint::SpeakerCountHint>,
+            work: impl FnOnce(&MeetingControl<'_>) -> Output + Send + 'static,
+        ) -> Result<(String, tauri::async_runtime::JoinHandle<()>), CommandError> {
             start_job(
                 self.app.handle(),
                 &self.jobs,
@@ -915,6 +924,7 @@ mod running_jobs {
                 "recording.wav".into(),
                 None,
                 None,
+                speaker_hint,
                 request,
                 |_| Box::new(Scripted(Box::new(work))),
             )
@@ -944,6 +954,24 @@ mod running_jobs {
             crate::commands::lock_controller(&self.app.state::<SharedController>())
                 .is_update_result_pending(&format!("meeting:{id}"))
         }
+    }
+
+    #[test]
+    fn invalid_speaker_hint_is_rejected_before_taking_meeting_lease() {
+        let app = App::new();
+        let invalid = sagascript_core::diarization::speaker_hint::SpeakerCountHint {
+            min: Some(4),
+            max: Some(2),
+            ..Default::default()
+        };
+        let error = app
+            .begin_with_hint(None, Some(invalid), |_| unreachable!("must not run"))
+            .expect_err("min > max must be rejected");
+        assert!(matches!(error, CommandError::InvalidInput(_)), "{error:?}");
+        assert!(
+            app.jobs.0.lock().expect("job slot").is_none(),
+            "no meeting job slot should be claimed"
+        );
     }
 
     fn reprocessing_request() -> ReprocessingRequest {

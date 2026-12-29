@@ -4,7 +4,7 @@
 // The app crate's tests fail while this file is out of date.
 import type { PreflightReport } from "./acceptance";
 import type { AppState, BuildInfo, EngineLoadState, EngineStatus, GlossarySuggestion, HotkeyMode, HotkeyProfile, HotkeyStatus, Language, LoadedModelInfo, MeetingJobSnapshot, Settings, TrainingTranscript, VoiceSamplesStatus, WhisperModel } from "./api";
-import type { MeetingReprocessingProposal, ProposalState, ReprocessingMode, ReprocessingRequest, SelectedReprocessingPlan } from "./meeting-reprocessing-types";
+import type { MeetingReprocessingProposal, ProposalState, ReprocessingMode, ReprocessingRequest, SelectedReprocessingPlan, SpeakerCountHint } from "./meeting-reprocessing-types";
 import type { CorrectionFile, CorrectionOperation, MeetingAudioAttachment, MeetingExportFormat, MeetingReview, MeetingReviewState, MeetingTranscript } from "./meeting-types";
 import type { RecordSource, RecordingFinished, RecordingFolderInfo, RecordingQuality, RecordingSessionInfo, RecordingSummary, RecoveryNote } from "./record-types";
 import type { UpdateRecoveryPayload } from "./update-recovery";
@@ -37,8 +37,8 @@ export interface CommandMap {
   apply_training_glossary: { args: { heard: string; corrected: string; profileId: string; accepted: GlossarySuggestion[] }; result: void; error: BackendError };
   /** `meeting_media::attach_meeting_audio(source_sha256: String) -> Result<Option<AudioAttachment>, CommandError>` */
   attach_meeting_audio: { args: { sourceSha256: string }; result: MeetingAudioAttachment | null; error: BackendError };
-  /** `meeting_jobs::begin_meeting_file(file_path: String, prompt: Option<String>, profile_id: Option<String>) -> Result<String, CommandError>` */
-  begin_meeting_file: { args: { filePath: string; prompt?: string | null; profileId?: string | null }; result: string; error: BackendError };
+  /** `meeting_jobs::begin_meeting_file(file_path: String, prompt: Option<String>, profile_id: Option<String>, speaker_hint: Option<sagascript_core::diarization::speaker_hint::SpeakerCountHint>) -> Result<String, CommandError>` */
+  begin_meeting_file: { args: { filePath: string; prompt?: string | null; profileId?: string | null; speakerHint?: SpeakerCountHint | null }; result: string; error: BackendError };
   /** `meeting_jobs::begin_meeting_reprocessing(file_path: String, prompt: Option<String>, profile_id: Option<String>, request: ReprocessingRequest) -> Result<String, CommandError>` */
   begin_meeting_reprocessing: { args: { filePath: string; prompt?: string | null; profileId?: string | null; request: ReprocessingRequest }; result: string; error: BackendError };
   /** `commands::cancel_file_transcription(run_id: String) -> Result<bool, CommandError>` */
@@ -139,8 +139,8 @@ export interface CommandMap {
   open_meeting_review: { args: NoArgs; result: MeetingReviewState | null; error: BackendError };
   /** `commands::open_microphone_settings() -> Result<(), CommandError>` */
   open_microphone_settings: { args: NoArgs; result: void; error: BackendError };
-  /** `meeting_reprocessing_commands::plan_meeting_reprocessing(previous: MeetingReview, mode: ReprocessingMode, threshold: f32, save_cache: bool, prompt: Option<String>, profile_id: Option<String>) -> Result<Option<SelectedReprocessingPlan>, CommandError>` */
-  plan_meeting_reprocessing: { args: { previous: MeetingReview; mode: ReprocessingMode; threshold: number; saveCache: boolean; prompt?: string | null; profileId?: string | null }; result: SelectedReprocessingPlan | null; error: BackendError };
+  /** `meeting_reprocessing_commands::plan_meeting_reprocessing(previous: MeetingReview, mode: ReprocessingMode, threshold: f32, save_cache: bool, prompt: Option<String>, profile_id: Option<String>, speaker_hint: Option<sagascript_core::diarization::speaker_hint::SpeakerCountHint>) -> Result<Option<SelectedReprocessingPlan>, CommandError>` */
+  plan_meeting_reprocessing: { args: { previous: MeetingReview; mode: ReprocessingMode; threshold: number; saveCache: boolean; prompt?: string | null; profileId?: string | null; speakerHint?: SpeakerCountHint | null }; result: SelectedReprocessingPlan | null; error: BackendError };
   /** `meeting_reprocessing_commands::preview_meeting_proposal(proposal: MeetingReprocessingProposal) -> Result<ProposalState, CommandError>` */
   preview_meeting_proposal: { args: { proposal: MeetingReprocessingProposal }; result: ProposalState; error: BackendError };
   /** `commands::recover_recordings() -> Result<Vec<RecoveryNote>, CommandError>` */
@@ -509,7 +509,7 @@ export const COMMAND_ARGUMENTS: {
   apply_meeting_corrections: { required: ["review", "corrections"], optional: [] },
   apply_training_glossary: { required: ["heard", "corrected", "profileId", "accepted"], optional: [] },
   attach_meeting_audio: { required: ["sourceSha256"], optional: [] },
-  begin_meeting_file: { required: ["filePath"], optional: ["prompt", "profileId"] },
+  begin_meeting_file: { required: ["filePath"], optional: ["prompt", "profileId", "speakerHint"] },
   begin_meeting_reprocessing: { required: ["filePath", "request"], optional: ["prompt", "profileId"] },
   cancel_file_transcription: { required: ["runId"], optional: [] },
   cancel_meeting_job: { required: ["jobId"], optional: [] },
@@ -560,7 +560,7 @@ export const COMMAND_ARGUMENTS: {
   open_meeting_proposal: { required: [], optional: [] },
   open_meeting_review: { required: [], optional: [] },
   open_microphone_settings: { required: [], optional: [] },
-  plan_meeting_reprocessing: { required: ["previous", "mode", "threshold", "saveCache"], optional: ["prompt", "profileId"] },
+  plan_meeting_reprocessing: { required: ["previous", "mode", "threshold", "saveCache"], optional: ["prompt", "profileId", "speakerHint"] },
   preview_meeting_proposal: { required: ["proposal"], optional: [] },
   recover_recordings: { required: [], optional: [] },
   rename_meeting_speaker: { required: ["transcript", "speakerId", "label"], optional: [] },
