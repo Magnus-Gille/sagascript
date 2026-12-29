@@ -232,16 +232,18 @@ fn cmd_profiles(action: ProfileAction, out: &Out) -> Result<(), DictationError> 
             model,
             copy_dictionary_from,
         } => create_profile(
-            id,
-            name,
-            hotkey,
-            push_to_talk_shortcut,
-            toggle_shortcut,
-            clear_push_to_talk_shortcut,
-            clear_toggle_shortcut,
-            language,
-            model,
-            copy_dictionary_from,
+            CreateProfileArgs {
+                id,
+                name,
+                hotkey,
+                push_to_talk_shortcut,
+                toggle_shortcut,
+                clear_push_to_talk_shortcut,
+                clear_toggle_shortcut,
+                language,
+                model,
+                copy_dictionary_from,
+            },
             out,
         ),
         ProfileAction::Update {
@@ -255,15 +257,17 @@ fn cmd_profiles(action: ProfileAction, out: &Out) -> Result<(), DictationError> 
             language,
             model,
         } => update_profile(
-            id,
-            name,
-            hotkey,
-            push_to_talk_shortcut,
-            toggle_shortcut,
-            clear_push_to_talk_shortcut,
-            clear_toggle_shortcut,
-            language,
-            model,
+            UpdateProfileArgs {
+                id,
+                name,
+                hotkey,
+                push_to_talk_shortcut,
+                toggle_shortcut,
+                clear_push_to_talk_shortcut,
+                clear_toggle_shortcut,
+                language,
+                model,
+            },
             out,
         ),
         ProfileAction::Remove { id } => remove_profile(id, out),
@@ -309,8 +313,7 @@ fn list_profiles(out: &Out) -> Result<(), DictationError> {
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn create_profile(
+struct CreateProfileArgs {
     id: String,
     name: Option<String>,
     hotkey: Option<String>,
@@ -321,8 +324,33 @@ fn create_profile(
     language: String,
     model: Option<String>,
     copy_dictionary_from: Option<String>,
-    out: &Out,
-) -> Result<(), DictationError> {
+}
+
+struct UpdateProfileArgs {
+    id: String,
+    name: Option<String>,
+    hotkey: Option<String>,
+    push_to_talk_shortcut: Option<String>,
+    toggle_shortcut: Option<String>,
+    clear_push_to_talk_shortcut: bool,
+    clear_toggle_shortcut: bool,
+    language: Option<String>,
+    model: Option<String>,
+}
+
+fn create_profile(args: CreateProfileArgs, out: &Out) -> Result<(), DictationError> {
+    let CreateProfileArgs {
+        id,
+        name,
+        hotkey,
+        push_to_talk_shortcut,
+        toggle_shortcut,
+        clear_push_to_talk_shortcut,
+        clear_toggle_shortcut,
+        language,
+        model,
+        copy_dictionary_from,
+    } = args;
     let language = parse_value::<Language>(&language, "language")?;
     let model = model
         .as_deref()
@@ -347,34 +375,31 @@ fn create_profile(
         push_to_talk_shortcut.as_deref().and_then(shortcut_warning),
         toggle_shortcut.as_deref().and_then(shortcut_warning),
     ];
-    let loaded = machine::load();
-    let (copied_dictionary, cross_language_warning) =
-        prepare_dictionary_copy(&loaded, copy_dictionary_from.as_deref(), language)?;
-    let mut profiles = loaded.resolved_hotkey_profiles();
-    if profiles.iter().any(|profile| profile.id == id) {
-        return Err(DictationError::SettingsError(format!(
-            "Profile '{id}' already exists"
-        )));
-    }
     let name = name
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| language.display_name().to_string());
-    profiles.push(HotkeyProfile {
+    let new_profile = HotkeyProfile {
         id: id.clone(),
         name,
         shortcut,
         language,
         push_to_talk_shortcut,
         toggle_shortcut,
-    });
-    print_notices(
-        &persist_profiles_with_dictionary(
-            profiles,
-            model.map(|choice| (id.as_str(), choice)),
-            copied_dictionary.map(|source| (id.as_str(), source)),
-        )?,
-        out,
-    );
+    };
+    let mut notices = Vec::new();
+    let mut cross_language_warning = None;
+    machine::try_update::<DictationError, _>(|settings| {
+        let (applied_notices, warning) = apply_create_profile(
+            settings,
+            new_profile.clone(),
+            model,
+            copy_dictionary_from.as_deref(),
+        )?;
+        notices = applied_notices;
+        cross_language_warning = warning;
+        Ok(())
+    })?;
+    print_notices(&notices, out);
     errln!(out, "Created profile {id}");
     if let Some(warning) = cross_language_warning {
         errln!(out, "Warning: {warning}");
@@ -389,19 +414,18 @@ fn create_profile(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn update_profile(
-    id: String,
-    name: Option<String>,
-    hotkey: Option<String>,
-    push_to_talk_shortcut: Option<String>,
-    toggle_shortcut: Option<String>,
-    clear_push_to_talk_shortcut: bool,
-    clear_toggle_shortcut: bool,
-    language: Option<String>,
-    model: Option<String>,
-    out: &Out,
-) -> Result<(), DictationError> {
+fn update_profile(args: UpdateProfileArgs, out: &Out) -> Result<(), DictationError> {
+    let UpdateProfileArgs {
+        id,
+        name,
+        hotkey,
+        push_to_talk_shortcut,
+        toggle_shortcut,
+        clear_push_to_talk_shortcut,
+        clear_toggle_shortcut,
+        language,
+        model,
+    } = args;
     if name.is_none()
         && hotkey.is_none()
         && push_to_talk_shortcut.is_none()
@@ -507,62 +531,75 @@ fn persist_profiles(
     profiles: Vec<HotkeyProfile>,
     model: Option<(&str, FileModelPreference)>,
 ) -> Result<Vec<ModelResetNotice>, DictationError> {
-    persist_profiles_with_dictionary(profiles, model, None)
-}
-
-/// Persist the profile list atomically, optionally copying an existing profile's
-/// dictionary into a newly created profile in the same settings update.
-fn persist_profiles_with_dictionary(
-    profiles: Vec<HotkeyProfile>,
-    model: Option<(&str, FileModelPreference)>,
-    copied_dictionary: Option<(&str, String)>,
-) -> Result<Vec<ModelResetNotice>, DictationError> {
     Settings::validate_hotkey_profiles(&profiles).map_err(DictationError::from)?;
     let mut notices = Vec::new();
     machine::try_update::<DictationError, _>(|settings| {
         notices = settings.apply_profiles_change(profiles.clone(), model)?;
-        if let Some((profile_id, source)) = copied_dictionary.as_ref() {
-            settings
-                .profile_glossaries
-                .insert((*profile_id).to_string(), source.clone());
-        }
         Ok(())
     })?;
     Ok(notices)
 }
 
-/// Validate `--copy-dictionary-from` and return the source dictionary text to
-/// copy plus an optional warning when copying across different languages.
-fn prepare_dictionary_copy(
-    settings: &Settings,
+/// Atomically create a profile and either copy a source profile's dictionary
+/// through `settings::glossary_ops` or clear any stale orphaned dictionary
+/// left behind by a previously removed profile with the same id.
+fn apply_create_profile(
+    settings: &mut Settings,
+    new_profile: HotkeyProfile,
+    model: Option<FileModelPreference>,
     copy_from: Option<&str>,
-    target_language: Language,
-) -> Result<(Option<String>, Option<String>), DictationError> {
-    let Some(source_id) = copy_from else {
-        return Ok((None, None));
-    };
-    let source_profile = settings.dictation_profile(source_id)?;
-    let source_text = settings
-        .profile_glossaries
-        .get(source_id)
-        .cloned()
-        .unwrap_or_default();
-    if source_text.trim().is_empty() {
-        return Ok((None, None));
-    }
-    if target_language == Language::Auto && Glossary::parse(&source_text).has_aliases() {
+) -> Result<(Vec<ModelResetNotice>, Option<String>), DictationError> {
+    let id = new_profile.id.clone();
+    let target_language = new_profile.language;
+    let mut next = settings.clone();
+    let mut profiles = next.resolved_hotkey_profiles();
+    if profiles.iter().any(|profile| profile.id == id) {
         return Err(DictationError::SettingsError(format!(
-            "Cannot copy aliases from profile '{source_id}' into an auto-detect profile; auto-detect profiles support dictionary hints only"
+            "Profile '{id}' already exists"
         )));
     }
-    let warning = (source_profile.language != target_language).then(|| {
-        format!(
-            "Copied dictionary from {source_id} ({}) to {}; replacement rules may not fit the new language.",
-            source_profile.language.display_name(),
-            target_language.display_name()
-        )
-    });
-    Ok((Some(source_text), warning))
+    let copied = if let Some(source_id) = copy_from {
+        let source_profile = next.dictation_profile(source_id)?;
+        let source_text = next
+            .profile_glossaries
+            .get(source_id)
+            .cloned()
+            .unwrap_or_default();
+        let warning = (source_profile.language != target_language
+            && !source_text.trim().is_empty())
+        .then(|| {
+            format!(
+                "Copied dictionary from {source_id} ({}) to {}; replacement rules may not fit the new language.",
+                source_profile.language.display_name(),
+                target_language.display_name()
+            )
+        });
+        Some((source_text, warning))
+    } else {
+        None
+    };
+
+    profiles.push(new_profile);
+    Settings::validate_hotkey_profiles(&profiles).map_err(DictationError::from)?;
+    let notices =
+        next.apply_profiles_change(profiles, model.map(|choice| (id.as_str(), choice)))?;
+
+    let warning = match copied {
+        Some((source_text, warning)) if !source_text.trim().is_empty() => {
+            next.set_profile_dictionary(&id, source_text)
+                .map_err(|err| DictationError::SettingsError(err.to_string()))?;
+            warning
+        }
+        // Clear any stale orphaned dictionary from a previously removed profile
+        // with the same id (whether copying from an empty source or not copying).
+        _ => {
+            next.profile_glossaries.remove(&id);
+            None
+        }
+    };
+
+    *settings = next;
+    Ok((notices, warning))
 }
 
 /// Apply the CLI's profile shortcut options while retaining a legacy-only
@@ -1206,31 +1243,88 @@ mod tests {
 
     #[test]
     fn prepare_dictionary_copy_validates_source_aliases_and_warns_cross_language() {
-        let mut settings = pianissimo_sv_settings();
-        settings
-            .profile_glossaries
+        let mut base = pianissimo_sv_settings();
+        base.profile_glossaries
             .insert("default".into(), "merge = merch".into());
 
         // Same language copy: no warning.
-        let (copied, warning) =
-            prepare_dictionary_copy(&settings, Some("default"), Language::Swedish).unwrap();
-        assert_eq!(copied.as_deref(), Some("merge = merch"));
+        let mut same = base.clone();
+        let (_, warning) = apply_create_profile(
+            &mut same,
+            HotkeyProfile {
+                id: "sv-copy".into(),
+                name: "Swedish".into(),
+                shortcut: "Control+Shift+1".into(),
+                language: Language::Swedish,
+                push_to_talk_shortcut: None,
+                toggle_shortcut: None,
+            },
+            None,
+            Some("default"),
+        )
+        .unwrap();
+        assert_eq!(
+            same.profile_glossaries.get("sv-copy").map(String::as_str),
+            Some("merge = merch")
+        );
         assert!(warning.is_none());
 
         // Cross language copy: warning included.
-        let (copied, warning) =
-            prepare_dictionary_copy(&settings, Some("default"), Language::English).unwrap();
-        assert_eq!(copied.as_deref(), Some("merge = merch"));
+        let mut cross = base.clone();
+        let (_, warning) = apply_create_profile(
+            &mut cross,
+            HotkeyProfile {
+                id: "en-copy".into(),
+                name: "English".into(),
+                shortcut: "Control+Shift+2".into(),
+                language: Language::English,
+                push_to_talk_shortcut: None,
+                toggle_shortcut: None,
+            },
+            None,
+            Some("default"),
+        )
+        .unwrap();
+        assert_eq!(
+            cross.profile_glossaries.get("en-copy").map(String::as_str),
+            Some("merge = merch")
+        );
         assert!(warning.is_some_and(|text| text.contains("replacement rules may not fit")));
 
         // Copying aliases into auto-detect profile is refused.
-        let error =
-            prepare_dictionary_copy(&settings, Some("default"), Language::Auto).unwrap_err();
-        assert!(error.to_string().contains("auto-detect"));
+        let mut auto = base.clone();
+        let error = apply_create_profile(
+            &mut auto,
+            HotkeyProfile {
+                id: "auto-copy".into(),
+                name: "Auto-detect".into(),
+                shortcut: "Control+Shift+3".into(),
+                language: Language::Auto,
+                push_to_talk_shortcut: None,
+                toggle_shortcut: None,
+            },
+            None,
+            Some("default"),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("Auto-detect"));
 
         // Unknown source profile is refused.
-        let error =
-            prepare_dictionary_copy(&settings, Some("missing"), Language::Swedish).unwrap_err();
+        let mut missing = base;
+        let error = apply_create_profile(
+            &mut missing,
+            HotkeyProfile {
+                id: "missing-copy".into(),
+                name: "Swedish".into(),
+                shortcut: "Control+Shift+4".into(),
+                language: Language::Swedish,
+                push_to_talk_shortcut: None,
+                toggle_shortcut: None,
+            },
+            None,
+            Some("missing"),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("missing"));
     }
 
@@ -2246,6 +2340,56 @@ mod tests {
         let error = apply_setting_value(&mut settings, "hotkey", "Super+S").unwrap_err();
         assert!(error.to_string().contains("Duplicate hotkey"), "{error}");
         assert_eq!(settings.resolved_shortcuts(), ["Control+Alt+D", "Super+S"]);
+    }
+
+    #[test]
+    fn create_profile_refuses_orphaned_dictionary_and_uses_glossary_ops() {
+        let mut settings = Settings::default();
+        settings
+            .profile_glossaries
+            .insert("reused".into(), "stale = old".into());
+        let profile = HotkeyProfile {
+            id: "reused".into(),
+            name: "Swedish".into(),
+            shortcut: "Control+Shift+S".into(),
+            language: Language::Swedish,
+            push_to_talk_shortcut: None,
+            toggle_shortcut: None,
+        };
+        let err = apply_create_profile(&mut settings, profile, None, None).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                DictationError::Settings(SettingsError::InactiveProfileDictionary { .. })
+            ),
+            "reusing an id with an orphaned dictionary must be refused: {err}"
+        );
+
+        // Copying aliases into an Auto profile is refused atomically via glossary_ops.
+        settings
+            .profile_glossaries
+            .insert("default".into(), "Sagascript = saga script".into());
+        let auto_profile = HotkeyProfile {
+            id: "auto-copy".into(),
+            name: "Auto-detect".into(),
+            shortcut: "Control+Shift+A".into(),
+            language: Language::Auto,
+            push_to_talk_shortcut: None,
+            toggle_shortcut: None,
+        };
+        let err =
+            apply_create_profile(&mut settings, auto_profile, None, Some("default")).unwrap_err();
+        assert!(
+            err.to_string().contains("Auto-detect profiles support"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            !settings
+                .resolved_hotkey_profiles()
+                .iter()
+                .any(|p| p.id == "auto-copy"),
+            "refused copy must leave settings unchanged"
+        );
     }
 
     #[test]

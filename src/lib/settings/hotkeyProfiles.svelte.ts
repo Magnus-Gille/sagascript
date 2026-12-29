@@ -347,6 +347,12 @@ export class HotkeyProfiles {
     if (!saved) select.value = this.#win.session.profileForId(profile.id)?.language ?? profile.language;
   }
 
+  onNameInput(event: Event, profile: HotkeyProfile) {
+    if (profile.id !== this.draftProfileId) return;
+    const input = event.currentTarget as HTMLInputElement;
+    this.#draftUsesDefaultName = input.value === languageLabel(profile.language);
+  }
+
   async onNameBlur(event: Event, profile: HotkeyProfile) {
     const input = event.currentTarget as HTMLInputElement;
     // Leaving an untouched field sends nothing while the window cannot confirm what is saved.

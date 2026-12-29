@@ -100,6 +100,7 @@
           class="profile-name"
           aria-label="Profile name"
           value={profile.name}
+          oninput={(event) => profiles.onNameInput(event, profile)}
           onblur={(event) => profiles.onNameBlur(event, profile)}
           disabled={session.locked}
         />
@@ -118,9 +119,9 @@
             <option value="auto">Auto-detect</option>
           </select>
         {:else}
-          <span class="profile-language-locked" aria-label={`${profile.name} language`} title="Language is locked after creation">
+          <output class="profile-language-locked" aria-label={`${profile.name} language`} title="Language is locked after creation">
             {languageLabel(profile.language)}
-          </span>
+          </output>
         {/if}
       </div>
       <div class="profile-meta">
