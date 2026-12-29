@@ -137,7 +137,6 @@ pub async fn delete_recording(
     let trash = recorder.trash();
     blocking(move || delete_recording_in(&root, &folder_name, active.as_deref(), trash.as_ref()))
         .await??;
-    info!("A recording was moved to the trash");
     Ok(())
 }
 

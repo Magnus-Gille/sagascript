@@ -19,9 +19,15 @@ pub struct RecordingMeetingInput {
     microphone: Option<String>,
     system: Option<String>,
     duration_samples: usize,
+    echo_cancelled: bool,
 }
 
 impl RecordingMeetingInput {
+    /// Record whether offline adaptive echo cancellation was applied to the microphone track.
+    pub fn set_echo_cancelled(&mut self, applied: bool) {
+        self.echo_cancelled = applied;
+    }
+
     pub fn add_track(
         &mut self,
         source: Source,
@@ -131,6 +137,7 @@ impl RecordingMeetingInput {
             recording_id,
             segment_tracks,
             echo_dropped: merged.echo_dropped,
+            echo_cancelled: self.echo_cancelled,
         })?)
     }
 }
@@ -247,5 +254,47 @@ mod tests {
         let original = meeting(0.1, false);
         assert_eq!(original.source_sha256, meeting(0.1, true).source_sha256);
         assert_ne!(original.source_sha256, meeting(0.2, false).source_sha256);
+    }
+
+    #[test]
+    fn echo_cancelled_metadata_is_backwards_compatible() {
+        // Default (off) omits the field for backwards-compatible JSON output.
+        let default_doc = meeting(0.1, false);
+        let default_json = serde_json::to_value(&default_doc).unwrap();
+        assert!(default_json["recording"].get("echo_cancelled").is_none());
+        let reparsed_default: MeetingTranscript = serde_json::from_value(default_json).unwrap();
+        assert!(!reparsed_default.recording.unwrap().echo_cancelled);
+
+        // When enabled, the field is serialized and preserved across round-trip.
+        let mut input = RecordingMeetingInput::default();
+        input.set_echo_cancelled(true);
+        input
+            .add_track(Source::Me, &vec![0.1; 16_000], &|| Ok(()))
+            .unwrap();
+        input
+            .add_track(Source::Others, &vec![0.2; 16_000], &|| Ok(()))
+            .unwrap();
+        let aec_doc = input
+            .into_transcript(
+                "rec-aec".into(),
+                "en",
+                "base",
+                Merged {
+                    turns: vec![Turn {
+                        source: Source::Me,
+                        start: 0.0,
+                        end: 0.5,
+                        text: "hello".into(),
+                        speaker: Some(0),
+                    }],
+                    echo_dropped: 0,
+                },
+                ("Me", "Others"),
+            )
+            .unwrap();
+        let aec_json = serde_json::to_value(&aec_doc).unwrap();
+        assert_eq!(aec_json["recording"]["echo_cancelled"], true);
+        let reparsed_aec: MeetingTranscript = serde_json::from_value(aec_json).unwrap();
+        assert!(reparsed_aec.recording.unwrap().echo_cancelled);
     }
 }

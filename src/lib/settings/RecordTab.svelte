@@ -24,6 +24,7 @@
 <div bind:this={container} hidden={!active}>
   {#if opened}
     <Record
+      visible={active}
       updatePreparing={win.recovery.preparing}
       bind:this={() => win.recovery.recordPanel(), (panel) => win.recovery.setRecordPanel(panel)}
     />

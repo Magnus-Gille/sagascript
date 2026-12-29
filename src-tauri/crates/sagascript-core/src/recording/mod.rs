@@ -35,6 +35,7 @@
 //! CLI while the app starts, a second app instance) from recovering a
 //! recording that is still being written.
 
+pub mod aec;
 pub mod align;
 pub mod by_source;
 pub mod capture;
@@ -71,6 +72,9 @@ pub fn default_recordings_dir() -> PathBuf {
         .join("Sagascript")
 }
 
+pub use aec::{
+    cancel_echo, cancel_echo_cancellable, cancel_echo_default, AecConfig, AecReport, AecResult,
+};
 pub use by_source::{
     merge_by_source, render_labelled, segments_from_words, Merged, Source, SourceSegment,
     TimedWord, Turn,

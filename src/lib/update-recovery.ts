@@ -466,11 +466,19 @@ function normalizeSpeakerHint(value: unknown): Record<string, unknown> | null {
 
 function normalizeRecording(value: unknown, segments: MeetingSegment[]): NonNullable<MeetingTranscript["recording"]> | null {
   const source = record(value);
-  if (!source || !hasOnlyKeys(source, ["recording_id", "segment_tracks", "echo_dropped"])) return null;
+  if (!source || !hasOnlyKeys(source, ["recording_id", "segment_tracks", "echo_dropped", "echo_cancelled"])) return null;
   const id = strictStringValue(source.recording_id, UPDATE_RECOVERY_LIMITS.maxIdLength, false);
   const tracks = record(source.segment_tracks);
   const echoes = source.echo_dropped;
-  if (id === null || Array.from(id).length > 128 || /\p{Cc}/u.test(id) || !tracks || !integerNumber(echoes, 0, Number.MAX_SAFE_INTEGER))
+  const echoCancelled = source.echo_cancelled;
+  if (
+    id === null ||
+    Array.from(id).length > 128 ||
+    /\p{Cc}/u.test(id) ||
+    !tracks ||
+    !integerNumber(echoes, 0, Number.MAX_SAFE_INTEGER) ||
+    (echoCancelled !== undefined && typeof echoCancelled !== "boolean")
+  )
     return null;
 
   const ids = new Set(segments.map((segment) => segment.id));
@@ -481,7 +489,13 @@ function normalizeRecording(value: unknown, segments: MeetingSegment[]): NonNull
     if (!ids.has(segmentId) || (track !== "mic" && track !== "system")) return null;
     normalized.push([segmentId, track]);
   }
-  return { recording_id: id, segment_tracks: Object.fromEntries(normalized), echo_dropped: echoes };
+  const result: NonNullable<MeetingTranscript["recording"]> = {
+    recording_id: id,
+    segment_tracks: Object.fromEntries(normalized),
+    echo_dropped: echoes,
+  };
+  if (echoCancelled === true) result.echo_cancelled = true;
+  return result;
 }
 
 function normalizeTranscript(value: unknown): MeetingTranscript | null {

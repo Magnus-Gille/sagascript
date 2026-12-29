@@ -140,7 +140,12 @@ export const meetingTranscript = object(
       speaker_hint: nullable(speakerCountHint),
       speaker_hint_satisfied: nullable(boolean),
       speaker_hint_delivered: nullable(number),
-      recording: nullable(object({ recording_id: string, segment_tracks: record(literal("mic", "system")), echo_dropped: number })),
+      recording: nullable(
+        object(
+          { recording_id: string, segment_tracks: record(literal("mic", "system")), echo_dropped: number },
+          { optional: { echo_cancelled: boolean } },
+        ),
+      ),
       diarization: nullable(diarizationReport),
     },
   },
