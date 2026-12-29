@@ -55,6 +55,25 @@ fn read_digest_and_header<R: Read>(reader: &mut R) -> Result<(Vec<u8>, String, u
     Ok((header, digest.finish_hex(), total))
 }
 
+/// Detect a browser-playable audio container MIME type from the first bytes of a file.
+pub fn detect_audio_mime(header: &[u8]) -> Option<&'static str> {
+    if header.starts_with(b"RIFF") && header.get(8..12) == Some(b"WAVE") {
+        Some("audio/wav")
+    } else if header.starts_with(b"fLaC") {
+        Some("audio/flac")
+    } else if header.starts_with(b"OggS") {
+        Some("audio/ogg")
+    } else if header.get(4..8) == Some(b"ftyp") {
+        Some("audio/mp4")
+    } else if header.starts_with(b"ID3")
+        || (header.len() >= 2 && header[0] == 0xff && header[1] & 0xe0 == 0xe0)
+    {
+        Some("audio/mpeg")
+    } else {
+        None
+    }
+}
+
 impl MeetingAudio {
     pub fn open(path: &Path, source_sha256: &str) -> Result<Self, MediaError> {
         if source_sha256.len() != 64
@@ -83,21 +102,7 @@ impl MeetingAudio {
         if digest != source_sha256 {
             return Err(MediaError::SourceMismatch);
         }
-        let mime = if header.starts_with(b"RIFF") && header.get(8..12) == Some(b"WAVE") {
-            "audio/wav"
-        } else if header.starts_with(b"fLaC") {
-            "audio/flac"
-        } else if header.starts_with(b"OggS") {
-            "audio/ogg"
-        } else if header.get(4..8) == Some(b"ftyp") {
-            "audio/mp4"
-        } else if header.starts_with(b"ID3")
-            || (header.len() >= 2 && header[0] == 0xff && header[1] & 0xe0 == 0xe0)
-        {
-            "audio/mpeg"
-        } else {
-            return Err(MediaError::Unsupported);
-        };
+        let mime = detect_audio_mime(&header).ok_or(MediaError::Unsupported)?;
         Ok(Self {
             file,
             length,
@@ -229,6 +234,33 @@ mod tests {
         let hash = sha256_hex(&bytes);
         (file, bytes, hash)
     }
+    #[test]
+    fn detects_supported_audio_mime_types_and_rejects_unknown_headers() {
+        assert_eq!(
+            detect_audio_mime(b"fLaC\x00\x00\x00\x22"),
+            Some("audio/flac")
+        );
+        assert_eq!(detect_audio_mime(b"RIFF1234WAVEfmt "), Some("audio/wav"));
+        assert_eq!(detect_audio_mime(b"OggS\x00\x02"), Some("audio/ogg"));
+        assert_eq!(
+            detect_audio_mime(b"\x00\x00\x00\x18ftypM4A "),
+            Some("audio/mp4")
+        );
+        assert_eq!(detect_audio_mime(b"ID3\x04\x00"), Some("audio/mpeg"));
+        assert_eq!(detect_audio_mime(&[0xff, 0xfb]), Some("audio/mpeg"));
+        assert_eq!(detect_audio_mime(&[0xff, 0xe0]), Some("audio/mpeg"));
+
+        for header in [
+            b"".as_slice(),
+            b"RIFF1234AVI ",
+            b"not audio",
+            &[0xff],
+            &[0xff, 0xdf],
+        ] {
+            assert_eq!(detect_audio_mime(header), None, "{header:?}");
+        }
+    }
+
     #[test]
     fn short_reads_accumulate_header_before_format_detection() {
         let bytes = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0test audio contents".to_vec();

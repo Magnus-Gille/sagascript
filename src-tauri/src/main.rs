@@ -35,6 +35,7 @@ mod paste;
 mod paste_completion;
 mod plain_file_jobs;
 mod platform;
+mod recording_media;
 mod recording_session;
 mod settings_watcher;
 mod trash;
@@ -143,6 +144,7 @@ fn build_app(gui_launch_mode: GuiLaunchMode) -> tauri::App {
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("meeting-audio", meeting_media::protocol)
+        .register_asynchronous_uri_scheme_protocol("recording-audio", recording_media::protocol)
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             handle_second_instance(app, args);
         }))
