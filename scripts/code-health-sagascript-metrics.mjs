@@ -13,11 +13,11 @@
 // Heimdall's pinned contract, so existing Code Health ingestion stays green.
 //
 // Usage:
-//   node scripts/code-health-sagascript-metrics.mjs [--output PATH] [--ci-runs-file PATH] [--pipeline-receipt PATH]
+//   node scripts/code-health-sagascript-metrics.mjs [--output PATH] [--ci-runs-file PATH] [--pipeline-receipt REL]
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -34,6 +34,7 @@ const SOURCE_AREAS = [
   { key: "rust_core", dir: "src-tauri/crates/sagascript-core/src", extensions: [".rs"] },
   { key: "rust_cli", dir: "src-tauri/crates/sagascript-cli/src", extensions: [".rs"] },
   { key: "rust_protocol", dir: "src-tauri/crates/sagascript-engine-protocol/src", extensions: [".rs"] },
+  { key: "rust_ort_host", dir: "src-tauri/engine-host/ort/src", extensions: [".rs"] },
   { key: "frontend_ts", dir: "src", extensions: [".ts"] },
   { key: "frontend_svelte", dir: "src", extensions: [".svelte"] },
 ];
@@ -46,38 +47,74 @@ function toPosixRelative(repoRoot, filePath) {
   return relative(repoRoot, filePath).split("\\").join("/");
 }
 
+function isWithinRoot(canonicalRoot, candidateRealPath) {
+  return candidateRealPath === canonicalRoot || candidateRealPath.startsWith(`${canonicalRoot}${sep}`);
+}
+
+function resolveContainedRepoFile(repoRoot, relPath) {
+  if (typeof relPath !== "string" || relPath.length === 0 || isAbsolute(relPath)) return null;
+  const canonicalRoot = realpathSync(repoRoot);
+  const candidate = resolve(canonicalRoot, relPath);
+  if (!isWithinRoot(canonicalRoot, candidate)) return null;
+  if (!existsSync(candidate)) return { exists: false, fullPath: candidate };
+  const realCandidate = realpathSync(candidate);
+  if (!isWithinRoot(canonicalRoot, realCandidate)) return null;
+  return { exists: true, fullPath: realCandidate };
+}
+
 function isTestSourceFile(relPath) {
+  const parts = relPath.split("/");
+  const file = parts[parts.length - 1];
   return (
-    relPath.endsWith("_tests.rs") ||
-    relPath.endsWith(".test.ts") ||
-    relPath.endsWith(".spec.ts") ||
+    file === "tests.rs" ||
+    file === "test_support.rs" ||
+    file.endsWith("_tests.rs") ||
+    file.endsWith(".test.ts") ||
+    file.endsWith(".spec.ts") ||
     relPath.startsWith("src/test/") ||
-    relPath.includes("/tests/")
+    parts.includes("tests") ||
+    parts.includes("test_support") ||
+    parts.includes("testing")
   );
+}
+
+function countLines(content) {
+  if (content.length === 0) return 0;
+  const normalized = content.endsWith("\r\n") ? content.slice(0, -2) : content.endsWith("\n") ? content.slice(0, -1) : content;
+  if (normalized.length === 0) return 1;
+  return normalized.split("\n").length;
 }
 
 /**
  * 1. Clippy policy debt from `src-tauri/clippy-policy-baseline.json`.
  */
 export function measureClippyPolicyDebt(repoRoot = REPO_ROOT, baselineRel = DEFAULT_CLIPPY_BASELINE_REL) {
-  const fullPath = join(repoRoot, baselineRel);
-  if (!existsSync(fullPath)) {
-    return { status: "unknown", reason: "missing-baseline", source: baselineRel };
+  const resolved = resolveContainedRepoFile(repoRoot, baselineRel);
+  if (!resolved || !resolved.exists) {
+    return { status: "unknown", reason: resolved ? "missing-baseline" : "invalid-path", source: baselineRel };
   }
-  const raw = readFileSync(fullPath, "utf8");
+  const raw = readFileSync(resolved.fullPath, "utf8");
   const parsed = JSON.parse(raw);
-  const counts = parsed?.counts ?? {};
+  const counts = parsed?.counts;
+  if (!counts || typeof counts !== "object" || Array.isArray(counts) || Object.keys(counts).length === 0) {
+    return { status: "unknown", reason: "invalid-baseline-shape", source: baselineRel };
+  }
   const byLint = {};
   const byCrate = {};
   let total = 0;
 
   for (const [lint, crateMap] of Object.entries(counts)) {
+    if (!crateMap || typeof crateMap !== "object" || Array.isArray(crateMap)) {
+      return { status: "unknown", reason: "invalid-baseline-shape", source: baselineRel };
+    }
     let lintTotal = 0;
-    for (const [crateName, value] of Object.entries(crateMap ?? {})) {
-      const n = Number(value) || 0;
-      lintTotal += n;
-      byCrate[crateName] = (byCrate[crateName] ?? 0) + n;
-      total += n;
+    for (const [crateName, value] of Object.entries(crateMap)) {
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+        return { status: "unknown", reason: "invalid-baseline-shape", source: baselineRel };
+      }
+      lintTotal += value;
+      byCrate[crateName] = (byCrate[crateName] ?? 0) + value;
+      total += value;
     }
     byLint[lint] = lintTotal;
   }
@@ -100,9 +137,9 @@ export function measureArchitectureDrift(
   apiTestRel = DEFAULT_API_TEST_REL,
   architectureRel = DEFAULT_ARCHITECTURE_REL,
 ) {
-  const apiPath = join(repoRoot, apiTestRel);
-  const archPath = join(repoRoot, architectureRel);
-  if (!existsSync(apiPath) || !existsSync(archPath)) {
+  const apiResolved = resolveContainedRepoFile(repoRoot, apiTestRel);
+  const archResolved = resolveContainedRepoFile(repoRoot, architectureRel);
+  if (!apiResolved?.exists || !archResolved?.exists) {
     return {
       status: "unknown",
       reason: "missing-source",
@@ -110,27 +147,31 @@ export function measureArchitectureDrift(
     };
   }
 
-  const apiText = readFileSync(apiPath, "utf8");
+  const apiText = readFileSync(apiResolved.fullPath, "utf8");
   const blockMatch = /const COMMANDS_WITHOUT_A_CALLER[^=]*=\s*\{([\s\S]*?)\n\};/.exec(apiText);
+  const archText = readFileSync(archResolved.fullPath, "utf8");
+  const startMatch = /^## 6\. Known drift and planned changes\s*$/m.exec(archText);
+  if (!blockMatch || !startMatch) {
+    return {
+      status: "unknown",
+      reason: "missing-expected-markers",
+      sources: [apiTestRel, architectureRel],
+    };
+  }
+
   const commandsWithoutCaller = [];
-  if (blockMatch) {
-    for (const line of blockMatch[1].split("\n")) {
-      const entry = /^\s*([a-z0-9_]+)\s*:/.exec(line);
-      if (entry) commandsWithoutCaller.push(entry[1]);
-    }
+  for (const line of blockMatch[1].split("\n")) {
+    const entry = /^\s*([a-z0-9_]+)\s*:/.exec(line);
+    if (entry) commandsWithoutCaller.push(entry[1]);
   }
   commandsWithoutCaller.sort();
 
-  const archText = readFileSync(archPath, "utf8");
-  const startMatch = /^## 6\. Known drift and planned changes\s*$/m.exec(archText);
+  const rest = archText.slice(startMatch.index + startMatch[0].length);
+  const nextHeading = /^## /m.exec(rest);
+  const sectionBody = nextHeading ? rest.slice(0, nextHeading.index) : rest;
   let knownDriftBullets = 0;
-  if (startMatch) {
-    const rest = archText.slice(startMatch.index + startMatch[0].length);
-    const nextHeading = /^## /m.exec(rest);
-    const sectionBody = nextHeading ? rest.slice(0, nextHeading.index) : rest;
-    for (const line of sectionBody.split("\n")) {
-      if (/^- /.test(line)) knownDriftBullets += 1;
-    }
+  for (const line of sectionBody.split("\n")) {
+    if (/^- /.test(line)) knownDriftBullets += 1;
   }
 
   return {
@@ -151,8 +192,8 @@ function percentile(sorted, p) {
 
 /**
  * 3. PR-CI wall time p50/p90 from a JSON array of GitHub Actions workflow runs
- *    (`[{ createdAt, updatedAt, conclusion?, status?, event? }]`).
- *    Returns `status: "not_collected"` when no runs file is supplied (never 0).
+ *    (`[{ createdAt, updatedAt, conclusion, status?, event? }]`).
+ *    Requires completed successful runs and returns `status: "not_collected"` when omitted.
  */
 export function measurePrCiWallTime(runs, { maxSingleRunMinutes = 90 } = {}) {
   if (!Array.isArray(runs)) {
@@ -161,8 +202,10 @@ export function measurePrCiWallTime(runs, { maxSingleRunMinutes = 90 } = {}) {
   const durations = [];
   let excludedReruns = 0;
   for (const run of runs) {
-    if (run.event && run.event !== "pull_request") continue;
-    if (run.conclusion && run.conclusion !== "success") continue;
+    if (!run || typeof run !== "object") continue;
+    if (run.event !== undefined && run.event !== "pull_request") continue;
+    if (run.status !== undefined && run.status !== "completed") continue;
+    if (run.conclusion !== "success") continue;
     if (!run.createdAt || !run.updatedAt) continue;
     const startMs = Date.parse(run.createdAt);
     const endMs = Date.parse(run.updatedAt);
@@ -189,13 +232,18 @@ export function measurePrCiWallTime(runs, { maxSingleRunMinutes = 90 } = {}) {
   };
 }
 
-function walkFiles(dir, extensions, out = []) {
+function walkFiles(dir, canonicalRoot, extensions, out = []) {
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === "target" || entry.name === "node_modules" || entry.name.startsWith(".")) continue;
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) walkFiles(full, extensions, out);
-    else if (extensions.some((ext) => entry.name.endsWith(ext))) out.push(full);
+    if (lstatSync(full).isSymbolicLink()) continue;
+    if (entry.isDirectory()) {
+      walkFiles(full, canonicalRoot, extensions, out);
+    } else if (entry.isFile() && extensions.some((ext) => entry.name.endsWith(ext))) {
+      const real = realpathSync(full);
+      if (isWithinRoot(canonicalRoot, real)) out.push(real);
+    }
   }
   return out;
 }
@@ -204,23 +252,24 @@ function walkFiles(dir, extensions, out = []) {
  * 4. Repo-wide non-test source size & >500-line file inventory across all areas.
  */
 export function measureRepoWideSize(repoRoot = REPO_ROOT, lineThreshold = LARGE_FILE_LINE_THRESHOLD) {
+  const canonicalRoot = realpathSync(repoRoot);
   const byArea = {};
   const largeFiles = [];
   let totalFiles = 0;
   let totalLines = 0;
 
   for (const area of SOURCE_AREAS) {
-    const rootDir = join(repoRoot, area.dir);
-    const files = walkFiles(rootDir, area.extensions);
+    const rootDir = join(canonicalRoot, area.dir);
+    const files = walkFiles(rootDir, canonicalRoot, area.extensions);
     let areaFiles = 0;
     let areaLines = 0;
     let areaOverThreshold = 0;
 
     for (const fullPath of files) {
-      const rel = toPosixRelative(repoRoot, fullPath);
+      const rel = toPosixRelative(canonicalRoot, fullPath);
       if (isTestSourceFile(rel)) continue;
       const content = readFileSync(fullPath, "utf8");
-      const lines = content.length === 0 ? 0 : content.split("\n").length;
+      const lines = countLines(content);
       areaFiles += 1;
       areaLines += lines;
       totalFiles += 1;
@@ -251,19 +300,28 @@ export function measureRepoWideSize(repoRoot = REPO_ROOT, lineThreshold = LARGE_
   };
 }
 
+function sanitizeRuntimeIdentifier(value) {
+  if (typeof value !== "string" || value.length === 0) return null;
+  if (value.includes("/") || value.includes("\\")) return basename(value);
+  return value;
+}
+
 /**
  * 5. Audio/AI pipeline health from a pinned reference receipt (aggregate numbers only, no transcript).
  */
 export function measureAudioAiPipelineHealth(repoRoot = REPO_ROOT, receiptRel = DEFAULT_PIPELINE_RECEIPT_REL) {
-  const fullPath = join(repoRoot, receiptRel);
-  if (!existsSync(fullPath)) {
+  const resolved = resolveContainedRepoFile(repoRoot, receiptRel);
+  if (!resolved) {
+    return { status: "unknown", reason: "invalid-receipt-path", source: null };
+  }
+  if (!resolved.exists) {
     return { status: "unknown", reason: "missing-receipt", source: receiptRel };
   }
-  const raw = readFileSync(fullPath, "utf8");
+  const raw = readFileSync(resolved.fullPath, "utf8");
   const receipt = JSON.parse(raw);
 
-  // Support both the SoU40 A/B receipt shape and the M5 single-run receipt shape.
-  if (receipt.full_recording_runs) {
+  // Support the SoU40 A/B receipt shape.
+  if (receipt.full_recording_runs && typeof receipt.full_recording_runs === "object") {
     const versions = Object.keys(receipt.full_recording_runs);
     const completedVersion = versions.find((v) => receipt.full_recording_runs[v]?.status === "completed") ?? versions[versions.length - 1];
     const run = receipt.full_recording_runs[completedVersion];
@@ -276,7 +334,7 @@ export function measureAudioAiPipelineHealth(repoRoot = REPO_ROOT, receiptRel = 
       source_sha256: sha256Text(raw),
       source_revision: receipt.source_revision ?? null,
       platform: receipt.observed_platform ?? null,
-      onnx_runtime: run?.onnx_runtime ?? completedVersion ?? null,
+      onnx_runtime: sanitizeRuntimeIdentifier(run?.onnx_runtime ?? completedVersion),
       wall_seconds: run?.wall_seconds ?? null,
       peak_memory_bytes: run?.observed_darwin_peak_physical_footprint_bytes ?? run?.observed_peak_rss_bytes ?? null,
       speaker_count: run?.speaker_count ?? null,
@@ -285,15 +343,28 @@ export function measureAudioAiPipelineHealth(repoRoot = REPO_ROOT, receiptRel = 
     };
   }
 
+  // Single-run M5 receipt shape: require completed status (when present) plus numeric wall & peak memory.
+  const peakMemoryBytes =
+    typeof receipt.max_rss_kb === "number" && Number.isFinite(receipt.max_rss_kb)
+      ? receipt.max_rss_kb * 1024
+      : typeof receipt.cgroup_memory_peak_bytes === "number" && Number.isFinite(receipt.cgroup_memory_peak_bytes)
+        ? receipt.cgroup_memory_peak_bytes
+        : null;
+  const hasWall = typeof receipt.wall_seconds === "number" && Number.isFinite(receipt.wall_seconds);
+  const completedOk = receipt.status === undefined || receipt.status === "completed";
+  if (!completedOk || !hasWall || peakMemoryBytes === null) {
+    return { status: "unknown", reason: "unsupported-receipt-shape", source: receiptRel };
+  }
+
   return {
     status: "measured",
     source: receiptRel,
     source_sha256: sha256Text(raw),
     source_revision: receipt.source_revision ?? null,
     platform: receipt.platform ?? "linux-x86_64-cpu",
-    onnx_runtime: receipt.ort_lib_location ?? null,
-    wall_seconds: receipt.wall_seconds ?? null,
-    peak_memory_bytes: receipt.max_rss_kb ? receipt.max_rss_kb * 1024 : (receipt.cgroup_memory_peak_bytes ?? null),
+    onnx_runtime: sanitizeRuntimeIdentifier(receipt.ort_lib_location),
+    wall_seconds: receipt.wall_seconds,
+    peak_memory_bytes: peakMemoryBytes,
     speaker_count: receipt.speaker_count ?? null,
     der_collar_0_25: receipt.der_collar_0_25 ?? null,
     der_collar_0_00: receipt.der_collar_0_00 ?? null,
