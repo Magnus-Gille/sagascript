@@ -11,25 +11,27 @@
 //! file-controlled allocations) and rejects implausible declarations before
 //! Symphonia probes or decodes the stream.
 
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 
 use crate::error::DictationError;
 
-/// Maximum declared sample count in an ISOMP4 `stsz` box (16M samples ≈ 64 MiB `Vec<u32>`).
+/// Maximum declared sample count in a variable-size ISOMP4 `stsz` box (16M samples ≈ 64 MiB `Vec<u32>`).
 const MAX_MP4_STSZ_SAMPLES: u32 = 16_000_000;
 /// Maximum declared single packet/sample size in ISOMP4 or leaf element size in MKV (64 MiB).
 const MAX_PACKET_OR_LEAF_BYTES: u64 = 64 * 1024 * 1024;
 /// Maximum ISOMP4 box nesting depth and total boxes visited during preflight.
 const MAX_MP4_DEPTH: usize = 16;
-const MAX_MP4_BOXES: usize = 4096;
+const MAX_MP4_BOXES: usize = 16_384;
 /// Maximum Matroska/WebM EBML nesting depth and elements visited during preflight.
 const MAX_MKV_DEPTH: usize = 16;
-const MAX_MKV_ELEMENTS: usize = 65_536;
+const MAX_MKV_ELEMENTS: usize = 250_000;
 /// Maximum Ogg pages and header bytes scanned to locate the Vorbis setup packet.
-const MAX_OGG_HEADER_PAGES: usize = 64;
+const MAX_OGG_HEADER_PAGES: usize = 256;
 const MAX_OGG_SETUP_PACKET_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum total floats allocated across all Vorbis setup codebooks (16M floats = 64 MiB).
 const MAX_VORBIS_CODEBOOK_FLOATS: u64 = 16_000_000;
+/// Maximum total entries across all Vorbis setup codebooks (guards `dimensions == 0` bypass).
+const MAX_VORBIS_CODEBOOK_ENTRIES: u64 = 1_000_000;
 /// Maximum `CodecPrivate` payload scanned in MKV for Xiph-laced Vorbis setup headers.
 const MAX_MKV_CODEC_PRIVATE_BYTES: usize = 2 * 1024 * 1024;
 
@@ -44,23 +46,46 @@ pub(crate) fn validate_media_container<R: Read + Seek>(
     reader: &mut R,
     file_len: u64,
 ) -> Result<(), DictationError> {
+    let mut buffered = BufReader::new(reader);
+    let mut start_offset = 0u64;
     let mut magic = [0u8; 12];
-    let n = read_up_to(reader, &mut magic)?;
-    reader.seek(SeekFrom::Start(0)).map_err(|e| {
+    let mut n = read_up_to(&mut buffered, &mut magic)?;
+
+    // Symphonia's probe skips leading ID3v2 tags before inspecting container magic.
+    if n >= 10 && &magic[..3] == b"ID3" {
+        let tag_size = (u64::from(magic[6] & 0x7F) << 21)
+            | (u64::from(magic[7] & 0x7F) << 14)
+            | (u64::from(magic[8] & 0x7F) << 7)
+            | u64::from(magic[9] & 0x7F);
+        let footer = if (magic[5] & 0x10) != 0 { 10u64 } else { 0u64 };
+        let next_pos = 10u64.saturating_add(tag_size).saturating_add(footer);
+        if next_pos < file_len {
+            start_offset = next_pos;
+            buffered.seek(SeekFrom::Start(start_offset)).map_err(|e| {
+                DictationError::FileDecodeError(format!("Failed to seek past ID3v2 header: {e}"))
+            })?;
+            n = read_up_to(&mut buffered, &mut magic)?;
+        }
+    }
+
+    buffered.seek(SeekFrom::Start(start_offset)).map_err(|e| {
         DictationError::FileDecodeError(format!("Failed to rewind audio file: {e}"))
     })?;
 
     if n >= 4 && &magic[..4] == b"OggS" {
-        validate_ogg_vorbis(reader, file_len)?;
+        validate_ogg_vorbis(&mut buffered, file_len)?;
     } else if n >= 4 && magic[..4] == [0x1A, 0x45, 0xDF, 0xA3] {
-        validate_mkv_ebml(reader, file_len)?;
+        validate_mkv_ebml(&mut buffered, start_offset, file_len)?;
     } else if n >= 8 && is_isomp4_top_box(&magic[4..8]) {
-        validate_isomp4(reader, file_len)?;
+        validate_isomp4(&mut buffered, start_offset, file_len)?;
     }
 
-    reader.seek(SeekFrom::Start(0)).map_err(|e| {
-        DictationError::FileDecodeError(format!("Failed to rewind audio file: {e}"))
-    })?;
+    buffered
+        .into_inner()
+        .seek(SeekFrom::Start(0))
+        .map_err(|e| {
+            DictationError::FileDecodeError(format!("Failed to rewind audio file: {e}"))
+        })?;
     Ok(())
 }
 
@@ -104,9 +129,13 @@ fn is_isomp4_container_box(fourcc: &[u8; 4]) -> bool {
     )
 }
 
-fn validate_isomp4<R: Read + Seek>(reader: &mut R, file_len: u64) -> Result<(), DictationError> {
+fn validate_isomp4<R: Read + Seek>(
+    reader: &mut R,
+    start_offset: u64,
+    file_len: u64,
+) -> Result<(), DictationError> {
     let mut visited = 0usize;
-    walk_mp4_boxes(reader, 0, file_len, file_len, 0, &mut visited)
+    walk_mp4_boxes(reader, start_offset, file_len, file_len, 0, &mut visited)
 }
 
 fn walk_mp4_boxes<R: Read + Seek>(
@@ -149,7 +178,7 @@ fn walk_mp4_boxes<R: Read + Seek>(
         let payload_start = pos.saturating_add(header_len);
         let box_end = pos.saturating_add(box_size).min(end);
 
-        if &fourcc == b"stsz" {
+        if fourcc == *b"stsz" {
             validate_mp4_stsz(reader, payload_start, box_end, file_len)?;
         } else if is_isomp4_container_box(&fourcc) {
             walk_mp4_boxes(reader, payload_start, box_end, file_len, depth + 1, visited)?;
@@ -184,11 +213,6 @@ fn validate_mp4_stsz<R: Read + Seek>(
     let uniform_sample_size = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
     let sample_count = u32::from_be_bytes([header[8], header[9], header[10], header[11]]);
 
-    if sample_count > MAX_MP4_STSZ_SAMPLES {
-        return Err(preflight_error(
-            "ISOMP4 stsz sample count exceeds safe limit",
-        ));
-    }
     if u64::from(uniform_sample_size) > MAX_PACKET_OR_LEAF_BYTES
         || (file_len > 0 && u64::from(uniform_sample_size) > file_len)
     {
@@ -196,7 +220,15 @@ fn validate_mp4_stsz<R: Read + Seek>(
             "ISOMP4 stsz uniform sample size exceeds safe limit",
         ));
     }
+    // Only variable-size stsz tables allocate `Vec<u32>` of `sample_count` in Symphonia.
+    // Uncompressed QuickTime/MOV PCM uses a fixed `uniform_sample_size` with 1 sample per
+    // frame (>16M samples for >5.8 min at 48 kHz) and allocates no table.
     if uniform_sample_size == 0 && sample_count > 0 {
+        if sample_count > MAX_MP4_STSZ_SAMPLES {
+            return Err(preflight_error(
+                "ISOMP4 stsz sample count exceeds safe limit",
+            ));
+        }
         let table_bytes = u64::from(sample_count).saturating_mul(4);
         let available_table_bytes = payload_len.saturating_sub(12);
         if table_bytes > available_table_bytes {
@@ -309,21 +341,26 @@ fn is_mkv_master_element(id: u32) -> bool {
     )
 }
 
-fn validate_mkv_ebml<R: Read + Seek>(reader: &mut R, file_len: u64) -> Result<(), DictationError> {
+fn validate_mkv_ebml<R: Read + Seek>(
+    reader: &mut R,
+    start_offset: u64,
+    file_len: u64,
+) -> Result<(), DictationError> {
     let mut visited = 0usize;
-    walk_ebml_elements(reader, 0, file_len, file_len, 0, &mut visited)
+    walk_ebml_elements(reader, start_offset, file_len, 0, false, &mut visited)?;
+    Ok(())
 }
 
 fn walk_ebml_elements<R: Read + Seek>(
     reader: &mut R,
     start: u64,
     end: u64,
-    file_len: u64,
     depth: usize,
+    inside_cluster: bool,
     visited: &mut usize,
-) -> Result<(), DictationError> {
+) -> Result<u64, DictationError> {
     if depth > MAX_MKV_DEPTH {
-        return Ok(());
+        return Ok(start);
     }
     let mut pos = start;
     while pos < end && *visited < MAX_MKV_ELEMENTS {
@@ -334,29 +371,50 @@ fn walk_ebml_elements<R: Read + Seek>(
         let Some((id, id_len)) = read_ebml_id(reader)? else {
             break;
         };
+        // An unknown-size Cluster ends as soon as the next sibling Cluster or top-level
+        // Segment section starts, so clusters never nest recursively.
+        if inside_cluster
+            && matches!(
+                id,
+                0x1F43_B675 | 0x1C53_BB6B | 0x1254_C367 | 0x1941_A469 | 0x1043_A770 | 0x114D_9B74
+            )
+        {
+            return Ok(pos);
+        }
         let Some((size_opt, size_len)) = read_ebml_size(reader)? else {
             break;
         };
         let data_start = pos.saturating_add(id_len).saturating_add(size_len);
-        let remaining_file = file_len.saturating_sub(data_start);
 
         if is_mkv_master_element(id) {
             let child_end = match size_opt {
                 Some(sz) => data_start.saturating_add(sz).min(end),
                 None => end,
             };
-            walk_ebml_elements(reader, data_start, child_end, file_len, depth + 1, visited)?;
-            if child_end <= pos {
+            let resumed = walk_ebml_elements(
+                reader,
+                data_start,
+                child_end,
+                depth + 1,
+                id == 0x1F43_B675,
+                visited,
+            )?;
+            let next = if size_opt.is_none() {
+                resumed
+            } else {
+                child_end
+            };
+            if next <= pos {
                 break;
             }
-            pos = child_end;
+            pos = next;
         } else {
             let Some(size) = size_opt else {
                 return Err(preflight_error(
                     "MKV/WebM leaf EBML element has unknown size",
                 ));
             };
-            if size > MAX_PACKET_OR_LEAF_BYTES || (file_len > 0 && size > remaining_file) {
+            if size > MAX_PACKET_OR_LEAF_BYTES {
                 return Err(preflight_error(
                     "MKV/WebM EBML element length exceeds safe allocation bounds",
                 ));
@@ -369,13 +427,13 @@ fn walk_ebml_elements<R: Read + Seek>(
                 }
             }
             let next = data_start.saturating_add(size);
-            if next <= pos {
+            if next <= pos || next > end {
                 break;
             }
             pos = next;
         }
     }
-    Ok(())
+    Ok(pos)
 }
 
 fn validate_xiph_vorbis_codec_private(data: &[u8]) -> Result<(), DictationError> {
@@ -454,12 +512,16 @@ fn validate_ogg_vorbis<R: Read + Seek>(
         let mut offset = 0usize;
         for &seg_len in &seg_table[..seg_count] {
             let n = usize::from(seg_len);
-            if packet.len().saturating_add(n) > MAX_OGG_SETUP_PACKET_BYTES {
-                return Err(preflight_error(
-                    "Ogg header packet exceeds safe preflight size",
-                ));
+            let is_comment_or_non_setup = packet.len() >= 7
+                && (&packet[..7] == b"\x03vorbis" || packet.starts_with(b"OpusTags"));
+            if !is_comment_or_non_setup {
+                if packet.len().saturating_add(n) > MAX_OGG_SETUP_PACKET_BYTES {
+                    return Err(preflight_error(
+                        "Ogg header packet exceeds safe preflight size",
+                    ));
+                }
+                packet.extend_from_slice(&body[offset..offset + n]);
             }
-            packet.extend_from_slice(&body[offset..offset + n]);
             offset += n;
             if seg_len < 255 {
                 if packet.len() >= 7 && &packet[..7] == b"\x01vorbis" {
@@ -531,6 +593,12 @@ fn lookup1_values(entries: u32, dimensions: u32) -> u64 {
         return 0;
     }
     let mut r = (f64::from(entries).powf(1.0 / f64::from(dimensions))).floor() as u64;
+    while r > 0
+        && r.checked_pow(dimensions)
+            .is_none_or(|p| p > u64::from(entries))
+    {
+        r -= 1;
+    }
     while r
         .saturating_add(1)
         .checked_pow(dimensions)
@@ -551,6 +619,7 @@ fn validate_vorbis_setup_packet(packet: &[u8]) -> Result<(), DictationError> {
     };
     let codebook_count = cb_count_minus_1 + 1;
     let mut total_floats: u64 = 0;
+    let mut total_entries: u64 = 0;
 
     for _ in 0..codebook_count {
         let Some(sync) = br.read_bits(24) else {
@@ -568,7 +637,11 @@ fn validate_vorbis_setup_packet(packet: &[u8]) -> Result<(), DictationError> {
 
         let floats = u64::from(entries).saturating_mul(u64::from(dimensions));
         total_floats = total_floats.saturating_add(floats);
-        if floats > MAX_VORBIS_CODEBOOK_FLOATS || total_floats > MAX_VORBIS_CODEBOOK_FLOATS {
+        total_entries = total_entries.saturating_add(u64::from(entries));
+        if floats > MAX_VORBIS_CODEBOOK_FLOATS
+            || total_floats > MAX_VORBIS_CODEBOOK_FLOATS
+            || total_entries > MAX_VORBIS_CODEBOOK_ENTRIES
+        {
             return Err(preflight_error(
                 "Vorbis codebook entries*dimensions exceeds safe allocation limit",
             ));
@@ -688,9 +761,9 @@ mod tests {
 
     #[test]
     fn rejects_crafted_mp4_huge_stsz_sample_count() {
-        // Small MP4 claiming 500_000_000 samples in stsz (~2 GiB Vec<u32> in Symphonia).
+        // Small MP4 claiming 500_000_000 variable-size samples in stsz (~2 GiB Vec<u32> in Symphonia).
         let mut stsz_payload = vec![0u8; 12];
-        stsz_payload[4..8].copy_from_slice(&16u32.to_be_bytes()); // uniform sample size
+        stsz_payload[4..8].copy_from_slice(&0u32.to_be_bytes()); // variable sample sizes
         stsz_payload[8..12].copy_from_slice(&500_000_000u32.to_be_bytes());
         let stbl = mp4_box(b"stbl", &mp4_box(b"stsz", &stsz_payload));
         let moov = mp4_box(
@@ -701,12 +774,52 @@ mod tests {
         file_bytes.extend_from_slice(&moov);
 
         let len = file_bytes.len() as u64;
-        let mut cursor = Cursor::new(file_bytes);
+        let mut cursor = Cursor::new(file_bytes.clone());
         let err = validate_media_container(&mut cursor, len).unwrap_err();
         assert!(
             err.to_string().contains("ISOMP4 stsz sample count"),
             "unexpected error: {err}"
         );
+
+        // Prepending an ID3v2 tag must not bypass container preflight.
+        let mut with_id3 = vec![b'I', b'D', b'3', 3, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0];
+        with_id3.extend_from_slice(&file_bytes);
+        let id3_len = with_id3.len() as u64;
+        assert!(validate_media_container(&mut Cursor::new(with_id3), id3_len).is_err());
+    }
+
+    #[test]
+    fn admits_long_uniform_pcm_quicktime_mov_and_rejects_zero_dim_vorbis() {
+        // QuickTime/MOV uncompressed PCM with fixed uniform_sample_size = 4 and 30M frames
+        // (>10 min at 48 kHz) allocates no per-sample table in Symphonia and must be admitted.
+        let mut stsz_payload = vec![0u8; 12];
+        stsz_payload[4..8].copy_from_slice(&4u32.to_be_bytes());
+        stsz_payload[8..12].copy_from_slice(&30_000_000u32.to_be_bytes());
+        let stbl = mp4_box(b"stbl", &mp4_box(b"stsz", &stsz_payload));
+        let moov = mp4_box(
+            b"moov",
+            &mp4_box(b"trak", &mp4_box(b"mdia", &mp4_box(b"minf", &stbl))),
+        );
+        let mut mov = mp4_box(b"ftyp", b"qt  \0\0\0\0qt  ");
+        mov.extend_from_slice(&moov);
+        let len = mov.len() as u64;
+        validate_media_container(&mut Cursor::new(mov), len).unwrap();
+
+        // Vorbis codebook with dimensions=0 and 2M entries must still be rejected.
+        let mut id_pkt = b"\x01vorbis".to_vec();
+        id_pkt.extend_from_slice(&[0u8; 23]);
+        let mut setup_pkt = b"\x05vorbis".to_vec();
+        setup_pkt.push(0);
+        setup_pkt.extend_from_slice(&[0x42, 0x43, 0x56]);
+        setup_pkt.extend_from_slice(&0u16.to_le_bytes()); // dimensions = 0
+        let entries: u32 = 2_000_000;
+        setup_pkt.push((entries & 0xFF) as u8);
+        setup_pkt.push(((entries >> 8) & 0xFF) as u8);
+        setup_pkt.push(((entries >> 16) & 0xFF) as u8);
+        let mut ogg = ogg_page(0x02, &id_pkt);
+        ogg.extend_from_slice(&ogg_page(0x00, &setup_pkt));
+        let ogg_len = ogg.len() as u64;
+        assert!(validate_media_container(&mut Cursor::new(ogg), ogg_len).is_err());
     }
 
     #[test]
