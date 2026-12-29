@@ -1092,27 +1092,38 @@ pub fn delete_recording_in(
     active: Option<&str>,
     trash: &dyn RecordingTrash,
 ) -> Result<(), CommandError> {
-    let folder = recording_folder(root, folder_name)?;
-    if active == Some(folder_name) {
-        return Err(busy("That recording is still being made."));
-    }
-    // The lock decides, not this instance's own bookkeeping: the CLI or a
-    // second app instance may be writing the recording. It is held for the
-    // whole move, which keeps recovery and a second remover out, and any
-    // failure to establish ownership refuses the move.
-    //
-    // Windows cannot rename a folder that has an open file in it, so there the
-    // lock is let go once ownership is established, just before the move
-    // (SAGA-600). What it protected still holds: a writer or recovery that
-    // takes the lock afterwards has an open file in the folder, which makes
-    // the shell refuse the move; the recording stays where it is.
-    let removal = lock_recording_for_removal(root, folder_name)?;
-    if trash.needs_folder_unlocked() {
+    let result = (|| {
+        let folder = recording_folder(root, folder_name)?;
+        if active == Some(folder_name) {
+            return Err(busy("That recording is still being made."));
+        }
+        // The lock decides, not this instance's own bookkeeping: the CLI or a
+        // second app instance may be writing the recording. It is held for the
+        // whole move, which keeps recovery and a second remover out, and any
+        // failure to establish ownership refuses the move.
+        //
+        // Windows cannot rename a folder that has an open file in it, so there the
+        // lock is let go once ownership is established, just before the move
+        // (SAGA-600). What it protected still holds: a writer or recovery that
+        // takes the lock afterwards has an open file in the folder, which makes
+        // the shell refuse the move; the recording stays where it is.
+        let removal = lock_recording_for_removal(root, folder_name)?;
+        if trash.needs_folder_unlocked() {
+            drop(removal);
+            return trash.move_to_trash(&folder);
+        }
+        let moved = trash.move_to_trash(&folder);
         drop(removal);
-        return trash.move_to_trash(&folder);
+        moved
+    })();
+    match &result {
+        Ok(()) => tracing::info!(outcome = "ok", "recording moved to trash"),
+        Err(error) => tracing::warn!(
+            outcome = "error",
+            error_code = error.code(),
+            "recording move to trash failed"
+        ),
     }
-    let result = trash.move_to_trash(&folder);
-    drop(removal);
     result
 }
 
