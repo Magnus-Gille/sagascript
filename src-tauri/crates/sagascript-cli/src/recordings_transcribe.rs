@@ -17,8 +17,8 @@ use sagascript_core::glossary::Glossary;
 use sagascript_core::models::{Language, PianissimoModel};
 use sagascript_core::recording::transcribe::{has_signal, track_samples, transcribable_roles};
 use sagascript_core::recording::{
-    cancel_echo_default, merge_by_source, read_recording, render_labelled, segments_from_words,
-    Source, SourceSegment, TimedWord, Turn,
+    cancel_echo_cancellable, merge_by_source, read_recording, render_labelled, segments_from_words,
+    AecConfig, Source, SourceSegment, TimedWord, Turn,
 };
 use sagascript_core::settings::Settings;
 use sagascript_core::transcription::diagnostics::without_prompt_echo;
@@ -115,8 +115,8 @@ struct TranscriptJson {
     tracks: Vec<String>,
     /// Microphone segments dropped as echo of the system track.
     echo_dropped: usize,
-    /// Whether offline adaptive echo cancellation was applied to the microphone track.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Whether offline adaptive echo cancellation attenuated and replaced the microphone audio.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     echo_cancelled: bool,
     text: String,
     turns: Vec<TurnJson>,
@@ -278,6 +278,55 @@ fn transcribe_tracks(
     Ok((mic, system, false))
 }
 
+fn apply_aec_preserving_provenance(
+    mic_samples: Vec<f32>,
+    system_samples: &[f32],
+    meeting_input: Option<&mut sagascript_core::recording::meeting::RecordingMeetingInput>,
+    check: &dyn Fn() -> Result<(), DictationError>,
+    out: &Out,
+) -> Result<(Vec<f32>, bool), DictationError> {
+    // Always fingerprint the raw aligned tracks from disk so `source_sha256`
+    // stays independent of any AEC algorithm changes.
+    let mut meeting_input = meeting_input;
+    if let Some(input) = meeting_input.as_deref_mut() {
+        input.add_track(Source::Me, &mic_samples, check)?;
+        input.add_track(Source::Others, system_samples, check)?;
+    }
+
+    let aec = cancel_echo_cancellable(&mic_samples, system_samples, &AecConfig::default(), check)?;
+    let (transcribe_mic, echo_cancelled) = match aec.cleaned {
+        Some(cleaned) => {
+            errln!(
+                out,
+                "Echo cancellation applied (delay ~{:.0} ms, {:.1} dB attenuation).",
+                aec.report.estimated_delay_ms,
+                aec.report.attenuation_db
+            );
+            (cleaned, true)
+        }
+        None if aec.report.echo_detected => {
+            errln!(
+                out,
+                "Echo detected (delay ~{:.0} ms) but attenuation ({:.1} dB) was below threshold; microphone track left unchanged.",
+                aec.report.estimated_delay_ms,
+                aec.report.attenuation_db
+            );
+            (mic_samples, false)
+        }
+        None => {
+            errln!(
+                out,
+                "No significant acoustic echo detected; microphone track left unchanged."
+            );
+            (mic_samples, false)
+        }
+    };
+    if let Some(input) = meeting_input {
+        input.set_echo_cancelled(echo_cancelled);
+    }
+    Ok((transcribe_mic, echo_cancelled))
+}
+
 fn transcribe_tracks_with_aec(
     folder: &Path,
     args: &TranscribeArgs,
@@ -287,44 +336,35 @@ fn transcribe_tracks_with_aec(
 ) -> Result<(Vec<SourceSegment>, Vec<SourceSegment>, bool), DictationError> {
     crate::cancel::check()?;
     errln!(out, "Reading the mic track...");
-    let mut mic_samples = track_samples(folder, "mic", &crate::cancel::check)?;
+    let mic_samples = track_samples(folder, "mic", &crate::cancel::check)?;
     crate::cancel::check()?;
     errln!(out, "Reading the system track...");
     let system_samples = track_samples(folder, "system", &crate::cancel::check)?;
     let mic_has_signal = has_signal(&mic_samples)?;
     let sys_has_signal = has_signal(&system_samples)?;
-    let mut echo_cancelled = false;
-    if mic_has_signal && sys_has_signal {
-        crate::cancel::check()?;
-        let aec = cancel_echo_default(&mic_samples, &system_samples);
-        if aec.report.echo_detected {
-            errln!(
-                out,
-                "Echo cancellation applied (delay ~{:.0} ms, {:.1} dB attenuation).",
-                aec.report.estimated_delay_ms,
-                aec.report.attenuation_db
-            );
-            mic_samples = aec.cleaned;
-            echo_cancelled = true;
-        } else {
-            errln!(
-                out,
-                "No significant acoustic echo detected; microphone track left unchanged."
-            );
+    let (transcribe_mic, echo_cancelled) = if mic_has_signal && sys_has_signal {
+        apply_aec_preserving_provenance(
+            mic_samples,
+            &system_samples,
+            meeting_input,
+            &crate::cancel::check,
+            out,
+        )?
+    } else {
+        if let Some(input) = meeting_input {
+            input.add_track(Source::Me, &mic_samples, &crate::cancel::check)?;
+            input.add_track(Source::Others, &system_samples, &crate::cancel::check)?;
+            input.set_echo_cancelled(false);
         }
-    }
-    if let Some(input) = meeting_input {
-        input.set_echo_cancelled(echo_cancelled);
-        input.add_track(Source::Me, &mic_samples, &crate::cancel::check)?;
-        input.add_track(Source::Others, &system_samples, &crate::cancel::check)?;
-    }
+        (mic_samples, false)
+    };
     let mic_has_signal_after = if echo_cancelled {
-        has_signal(&mic_samples)?
+        has_signal(&transcribe_mic)?
     } else {
         mic_has_signal
     };
     let mic = if mic_has_signal_after {
-        engine.track_segments(&mic_samples, "mic", args.diarize, out)?
+        engine.track_segments(&transcribe_mic, "mic", args.diarize, out)?
     } else {
         errln!(out, "The mic track is silent; skipped.");
         Vec::new()
@@ -589,6 +629,79 @@ mod tests {
         assert_eq!(value["speaker"], "others");
         assert_eq!(value["label"], "Remote");
         assert!(value.get("source").is_none());
+    }
+
+    #[test]
+    fn aec_provenance_hashes_raw_audio_while_returning_cleaned_mic() {
+        use sagascript_core::recording::meeting::RecordingMeetingInput;
+        use sagascript_core::recording::Merged;
+        use std::f32::consts::TAU;
+
+        let len = 16_000 * 4;
+        let far: Vec<f32> = (0..len)
+            .map(|i| {
+                let t = i as f32 / 16_000.0;
+                0.25 * (TAU * 220.0 * t).sin() + 0.15 * (TAU * 710.0 * t).sin()
+            })
+            .collect();
+        let delay = 400usize; // 25 ms
+        let raw_mic: Vec<f32> = (0..len)
+            .map(|i| {
+                if i >= delay {
+                    0.5 * far[i - delay]
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+
+        let make_doc = |input: RecordingMeetingInput| {
+            input
+                .into_transcript(
+                    "rec-1".into(),
+                    "en",
+                    "base",
+                    Merged {
+                        turns: vec![Turn {
+                            source: Source::Others,
+                            start: 0.0,
+                            end: 1.0,
+                            text: "hello".into(),
+                            speaker: Some(0),
+                        }],
+                        echo_dropped: 0,
+                    },
+                    ("Me", "Others"),
+                )
+                .unwrap()
+        };
+
+        let mut baseline_input = RecordingMeetingInput::default();
+        baseline_input
+            .add_track(Source::Me, &raw_mic, &|| Ok(()))
+            .unwrap();
+        baseline_input
+            .add_track(Source::Others, &far, &|| Ok(()))
+            .unwrap();
+        let baseline = make_doc(baseline_input);
+
+        let (out, captured) = Out::capture();
+        let mut aec_input = RecordingMeetingInput::default();
+        let (cleaned, applied) = apply_aec_preserving_provenance(
+            raw_mic.clone(),
+            &far,
+            Some(&mut aec_input),
+            &|| Ok(()),
+            &out,
+        )
+        .unwrap();
+        let with_aec = make_doc(aec_input);
+
+        assert!(applied);
+        assert_ne!(cleaned, raw_mic);
+        assert_eq!(with_aec.source_sha256, baseline.source_sha256);
+        assert!(with_aec.recording.unwrap().echo_cancelled);
+        assert!(captured.stderr().contains("Echo cancellation applied"));
     }
 
     #[test]

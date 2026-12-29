@@ -6,21 +6,30 @@
 //! deterministic, bounded-memory waveform-domain echo canceller:
 //!
 //! 1. **Coarse delay estimation**: decimated, pre-emphasized normalized
-//!    cross-correlation across far-end-active frames searches `0..=max_delay_ms`
-//!    (default 100 ms) and refines around the peak at full sample rate. A small
-//!    causal pre-delay margin keeps early energy inside the FIR span.
+//!    cross-correlation across far-end-active frames searches
+//!    `min_delay_ms..=max_delay_ms` (default `-250 ms..=350 ms`, covering
+//!    Bluetooth latency and minor negative stream offsets) and refines around
+//!    the peak at full sample rate. Both lag selection and the coupling
+//!    threshold compare the same full-rate correlation metric. A small causal
+//!    pre-delay margin keeps early energy inside the FIR span, while
+//!    [`AecReport::estimated_delay_samples`] / [`AecReport::estimated_delay_ms`]
+//!    report the true signed acoustic lag.
 //! 2. **Two-path PBFDAF**: a Partitioned Block Frequency-Domain Adaptive Filter
-//!    with overlap-save and gradient constraint runs a background (shadow)
-//!    filter and a foreground (output) filter. The foreground outputs strictly
-//!    linear subtraction `e = d - y_hat`, preserving near-end speech during
-//!    double-talk without nonlinear gating or voice deletion.
-//! 3. **Double-talk protection (DTD)**: Geigel energy checks plus
-//!    post-convergence residual-to-echo and error-to-mic correlation freeze
-//!    shadow updates during strong near-end speech, while the two-path gate
-//!    copies `shadow -> foreground` only on sustained residual energy reduction.
-//!
-//! If no acoustic coupling is detected (e.g. headphones or silent far-end), the
-//! microphone signal is returned unchanged with `echo_detected = false`.
+//!    with overlap-save and causal gradient constraint runs a background
+//!    (shadow) filter and a foreground (output) filter. The foreground outputs
+//!    strictly linear subtraction `e = d - y_hat` (falling back to `d` on any
+//!    block where `e_fg > e_d`), preserving near-end speech during double-talk
+//!    without nonlinear gating or voice deletion.
+//! 3. **Gain-normalized double-talk protection (DTD)**: Geigel energy checks
+//!    scaled by the estimated acoustic coupling gain (so a loud mic with a
+//!    quiet system track does not freeze adaptation), plus post-convergence
+//!    residual-to-echo and error-to-mic correlation, freeze shadow updates
+//!    during strong near-end speech. Transfers `shadow -> foreground` require
+//!    sustained residual energy reduction.
+//! 4. **Measured attenuation gate**: echo cancellation is only applied
+//!    (`report.applied = true`, `cleaned = Some(...)`) when both correlation
+//!    exceeds `min_echo_correlation` and measured attenuation meets
+//!    `min_attenuation_db`. Otherwise `cleaned` is `None` (no copy of `near`).
 
 use std::f64::consts::TAU;
 
@@ -36,8 +45,8 @@ const NUM_BINS: usize = BLOCK_SIZE + 1;
 const DELAY_DECIM: usize = 4;
 /// Frame length in milliseconds for selecting far-end-active delay windows.
 const DELAY_FRAME_MS: usize = 250;
-/// Maximum number of active frames included in coarse delay estimation (20 s).
-const MAX_DELAY_FRAMES: usize = 80;
+/// Maximum number of active frames included in coarse delay estimation (8 s).
+const MAX_DELAY_FRAMES: usize = 32;
 /// Minimum RMS for a frame or block to be treated as containing signal.
 const SILENCE_RMS: f64 = 1e-3;
 /// Small floor to prevent division by zero.
@@ -46,46 +55,59 @@ const EPS: f64 = 1e-12;
 const MAX_PARTITIONS: usize = 32;
 /// Minimum acceptable normalized cross-correlation peak to treat tracks as coupled.
 pub const DEFAULT_MIN_ECHO_CORRELATION: f64 = 0.12;
+/// Minimum measured attenuation (dB) required to apply the cleaned track.
+pub const DEFAULT_MIN_ATTENUATION_DB: f64 = 3.0;
+/// Number of adaptive blocks processed between cancellation checks (~1 s at 16 kHz).
+const CANCEL_CHECK_INTERVAL_BLOCKS: usize = 64;
 
 /// Configuration for offline adaptive echo cancellation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AecConfig {
     /// Sample rate of both input tracks in Hz.
     pub sample_rate: u32,
-    /// Maximum speaker-to-microphone acoustic delay searched in milliseconds.
-    pub max_delay_ms: u32,
+    /// Minimum signed speaker-to-microphone delay searched in milliseconds.
+    pub min_delay_ms: i32,
+    /// Maximum signed speaker-to-microphone delay searched in milliseconds.
+    pub max_delay_ms: i32,
     /// Adaptive FIR tail length in milliseconds.
     pub filter_length_ms: u32,
-    /// Causal pre-delay margin subtracted from the detected peak lag.
+    /// Causal pre-delay margin subtracted from the detected peak lag before filtering.
     pub pre_delay_ms: u32,
     /// Normalized cross-correlation threshold below which echo cancellation is skipped.
     pub min_echo_correlation: f64,
+    /// Minimum measured echo attenuation (dB) required to apply the filtered audio.
+    pub min_attenuation_db: f64,
 }
 
 impl Default for AecConfig {
     fn default() -> Self {
         Self {
             sample_rate: TARGET_SAMPLE_RATE,
-            max_delay_ms: 100,
+            min_delay_ms: -250,
+            max_delay_ms: 350,
             filter_length_ms: 96,
             pre_delay_ms: 8,
             min_echo_correlation: DEFAULT_MIN_ECHO_CORRELATION,
+            min_attenuation_db: DEFAULT_MIN_ATTENUATION_DB,
         }
     }
 }
 
-/// Diagnostic summary produced by [`cancel_echo`].
+/// Diagnostic summary produced by [`cancel_echo`] / [`cancel_echo_cancellable`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct AecReport {
-    /// Coarse lag applied to align `far` with `near`, in samples.
-    pub estimated_delay_samples: usize,
-    /// Coarse lag applied to align `far` with `near`, in milliseconds.
+    /// Estimated signed acoustic lag of `far` relative to `near`, in samples.
+    pub estimated_delay_samples: isize,
+    /// Estimated signed acoustic lag of `far` relative to `near`, in milliseconds.
     pub estimated_delay_ms: f64,
-    /// Peak normalized cross-correlation found during delay estimation (`[0, 1]`).
+    /// Peak full-rate normalized cross-correlation found during delay estimation (`[0, 1]`).
     pub delay_correlation: f64,
-    /// Whether echo coupling exceeded the threshold and filtering was applied.
+    /// Whether acoustic coupling exceeded `min_echo_correlation`.
     pub echo_detected: bool,
-    /// Estimated energy reduction on far-end-active blocks, in dB (`>= 0`).
+    /// Whether the filtered track passed `min_attenuation_db` and is returned in `cleaned`.
+    pub applied: bool,
+    /// Measured echo attenuation in dB (`>= 0`). Computed over single-talk far-end
+    /// blocks when present, otherwise over non-fallback far-end-active blocks.
     pub attenuation_db: f64,
     /// Fraction of far-end-active blocks where double-talk detection froze adaptation.
     pub double_talk_fraction: f64,
@@ -96,9 +118,10 @@ pub struct AecReport {
 /// Output of offline echo cancellation.
 #[derive(Debug, Clone)]
 pub struct AecResult {
-    /// Microphone signal after echo cancellation (same length as `near`).
-    pub cleaned: Vec<f32>,
-    /// Diagnostics describing delay estimation and filter behavior.
+    /// Filtered microphone signal (same length as `near`) when `report.applied` is `true`,
+    /// or `None` on passthrough so callers reuse the original buffer without copying.
+    pub cleaned: Option<Vec<f32>>,
+    /// Diagnostics describing delay estimation, filter behavior, and gating.
     pub report: AecReport,
 }
 
@@ -222,7 +245,6 @@ impl Radix2Fft {
         for (k, &val) in spectrum.iter().enumerate().take(half).skip(1) {
             self.scratch[self.n - k] = Complex::new(val.re, -val.im);
         }
-        // Keep DC and Nyquist strictly real.
         self.scratch[0].im = 0.0;
         self.scratch[half].im = 0.0;
         self.transform(true);
@@ -241,8 +263,12 @@ fn sanitize(sample: f32) -> f64 {
     }
 }
 
-fn ms_to_samples(ms: u32, sample_rate: u32) -> usize {
+fn ms_to_samples_unsigned(ms: u32, sample_rate: u32) -> usize {
     ((u64::from(ms) * u64::from(sample_rate)) / 1000) as usize
+}
+
+fn ms_to_samples_signed(ms: i32, sample_rate: u32) -> isize {
+    ((i64::from(ms) * i64::from(sample_rate)) / 1000) as isize
 }
 
 /// Box-average decimate by `DELAY_DECIM` followed by first-order pre-emphasis
@@ -252,6 +278,7 @@ fn decimate_preemphasis(samples: &[f32]) -> Vec<f64> {
     let mut out = Vec::with_capacity(out_len);
     let mut prev = 0.0;
     let inv = 1.0 / (DELAY_DECIM as f64);
+    // `slice::as_chunks` stabilized in Rust 1.88 (matches workspace MSRV).
     for chunk in samples.as_chunks::<DELAY_DECIM>().0 {
         let mut sum = 0.0;
         for &s in chunk {
@@ -319,26 +346,30 @@ fn select_delay_frames(near: &[f64], far: &[f64], frame_len: usize) -> Vec<usize
         .collect()
 }
 
+/// Normalized cross-correlation at a signed lag `lag` (`far[t - lag]` aligned to `near[t]`).
 fn normalized_corr_at_lag(
     near: &[f64],
     far: &[f64],
     frame_starts: &[usize],
     frame_len: usize,
-    lag: usize,
+    lag: isize,
 ) -> f64 {
     let mut cross = 0.0;
     let mut near_e = 0.0;
     let mut far_e = 0.0;
-    let overlap = near.len().min(far.len());
+    let n_len = near.len() as isize;
+    let f_len = far.len() as isize;
     for &start in frame_starts {
-        let end = (start + frame_len).min(overlap);
-        let begin = start.max(lag);
-        if begin >= end {
+        let begin_i = (start as isize).max(lag).max(0);
+        let end_i = ((start + frame_len) as isize).min(n_len).min(f_len + lag);
+        if begin_i >= end_i {
             continue;
         }
-        let near_slice = &near[begin..end];
-        let far_slice = &far[(begin - lag)..(end - lag)];
-        for (&n, &f) in near_slice.iter().zip(far_slice.iter()) {
+        let begin = begin_i as usize;
+        let end = end_i as usize;
+        let f_begin = (begin_i - lag) as usize;
+        let f_end = (end_i - lag) as usize;
+        for (&n, &f) in near[begin..end].iter().zip(far[f_begin..f_end].iter()) {
             cross += n * f;
             near_e += n * n;
             far_e += f * f;
@@ -352,27 +383,48 @@ fn normalized_corr_at_lag(
     }
 }
 
-/// Estimate speaker-to-mic peak lag (in samples) and its normalized correlation.
-fn estimate_delay(near: &[f32], far: &[f32], config: &AecConfig) -> (usize, f64) {
+struct DelayEstimate {
+    peak_lag: isize,
+    peak_corr: f64,
+    coupling_gain: f64,
+}
+
+/// Estimate speaker-to-mic peak signed lag (in samples), full-rate normalized
+/// correlation, and least-squares echo coupling gain.
+fn estimate_delay<E>(
+    near: &[f32],
+    far: &[f32],
+    config: &AecConfig,
+    check_cancel: &dyn Fn() -> Result<(), E>,
+) -> Result<DelayEstimate, E> {
+    let zero = DelayEstimate {
+        peak_lag: 0,
+        peak_corr: 0.0,
+        coupling_gain: 1.0,
+    };
     let overlap = near.len().min(far.len());
-    if overlap == 0 || config.sample_rate == 0 {
-        return (0, 0.0);
+    if overlap == 0 || config.sample_rate == 0 || config.min_delay_ms > config.max_delay_ms {
+        return Ok(zero);
     }
-    let max_delay_samples = ms_to_samples(config.max_delay_ms, config.sample_rate);
-    let max_delay_dec = max_delay_samples / DELAY_DECIM;
-    let near_dec = decimate_preemphasis(&near[..overlap]);
-    let far_dec = decimate_preemphasis(&far[..overlap]);
+    let min_delay_samples = ms_to_samples_signed(config.min_delay_ms, config.sample_rate);
+    let max_delay_samples = ms_to_samples_signed(config.max_delay_ms, config.sample_rate);
+    let decim = DELAY_DECIM as isize;
+    let min_delay_dec = min_delay_samples / decim;
+    let max_delay_dec = max_delay_samples / decim;
+
+    let near_dec = decimate_preemphasis(near);
+    let far_dec = decimate_preemphasis(far);
     let dec_rate = (config.sample_rate as usize) / DELAY_DECIM;
     let frame_len_dec = (dec_rate * DELAY_FRAME_MS / 1000)
         .max(16)
         .min(near_dec.len());
     let mut frames_dec = select_delay_frames(&near_dec, &far_dec, frame_len_dec);
     if frames_dec.is_empty() {
-        // Fall back to the whole overlap when audio is shorter than one 250 ms frame.
-        if near_dec.len() > max_delay_dec + 1 {
+        let span = max_delay_dec.saturating_sub(min_delay_dec).max(0) as usize;
+        if near_dec.len().min(far_dec.len()) > span / 2 + 1 && near_dec.len() > 16 {
             frames_dec.push(0);
         } else {
-            return (0, 0.0);
+            return Ok(zero);
         }
     }
     let actual_frame_len = if frames_dec.len() == 1 && frames_dec[0] == 0 {
@@ -381,9 +433,12 @@ fn estimate_delay(near: &[f32], far: &[f32], config: &AecConfig) -> (usize, f64)
         frame_len_dec
     };
 
-    let mut best_dec_lag = 0usize;
-    let mut best_dec_corr = 0.0;
-    for lag in 0..=max_delay_dec {
+    let mut best_dec_lag = 0isize;
+    let mut best_dec_corr = -1.0;
+    for (step, lag) in (min_delay_dec..=max_delay_dec).enumerate() {
+        if step % 256 == 0 {
+            check_cancel()?;
+        }
         let corr = normalized_corr_at_lag(&near_dec, &far_dec, &frames_dec, actual_frame_len, lag);
         if corr > best_dec_corr {
             best_dec_corr = corr;
@@ -391,52 +446,61 @@ fn estimate_delay(near: &[f32], far: &[f32], config: &AecConfig) -> (usize, f64)
         }
     }
 
-    // Refine at full sample rate around the coarse peak on the best frames.
+    // Refine at full sample rate around the coarse peak on the top single-talk frames.
+    // `best_corr` starts at `-1.0` so both lag selection and thresholding use the exact
+    // same full-rate correlation metric.
     let refine_frames = frames_dec.len().min(16);
-    let center = best_dec_lag * DELAY_DECIM;
-    let lo = center.saturating_sub(DELAY_DECIM);
-    let hi = center.saturating_add(DELAY_DECIM).min(max_delay_samples);
+    let center = best_dec_lag * decim;
+    let lo = (center - decim).max(min_delay_samples);
+    let hi = (center + decim).min(max_delay_samples);
     let full_frame_len = actual_frame_len * DELAY_DECIM;
 
-    let mut best_lag = center.min(max_delay_samples);
-    let mut best_corr = best_dec_corr;
-
-    // Precompute pre-emphasized windows for the top frames once.
     let mut near_wins = Vec::with_capacity(refine_frames);
     let mut far_wins = Vec::with_capacity(refine_frames);
     let mut win_starts = Vec::with_capacity(refine_frames);
-    let mut far_pad_left = Vec::with_capacity(refine_frames);
+    let mut far_offsets = Vec::with_capacity(refine_frames);
+    let pad_left = hi.max(0) as usize;
+    let pad_right = (-lo).max(0) as usize;
     for &start_dec in frames_dec.iter().take(refine_frames) {
         let start = start_dec * DELAY_DECIM;
-        let end = (start + full_frame_len).min(overlap);
+        let end = (start + full_frame_len).min(near.len());
         if end <= start {
             continue;
         }
-        let far_begin = start.saturating_sub(hi);
+        let far_begin = start.saturating_sub(pad_left);
+        let far_end = end.saturating_add(pad_right).min(far.len());
+        if far_end <= far_begin {
+            continue;
+        }
         near_wins.push(preemphasize_slice(near, start, end - start));
-        far_wins.push(preemphasize_slice(far, far_begin, end - far_begin));
-        win_starts.push(start);
-        far_pad_left.push(start - far_begin);
+        far_wins.push(preemphasize_slice(far, far_begin, far_end - far_begin));
+        win_starts.push(start as isize);
+        far_offsets.push(far_begin as isize);
     }
 
+    let mut best_lag = center.clamp(min_delay_samples, max_delay_samples);
+    let mut best_corr = -1.0;
+    let mut best_gain = 1.0;
     for lag in lo..=hi {
+        check_cancel()?;
         let mut cross = 0.0;
         let mut near_e = 0.0;
         let mut far_e = 0.0;
         for i in 0..near_wins.len() {
             let n_win = &near_wins[i];
             let f_win = &far_wins[i];
-            let start = win_starts[i];
-            let pad = far_pad_left[i];
-            let skip = lag.saturating_sub(start);
-            if skip >= n_win.len() {
+            let n_start = win_starts[i];
+            let f_start = far_offsets[i];
+            let begin_i = n_start.max(f_start + lag);
+            let end_i = (n_start + n_win.len() as isize).min(f_start + f_win.len() as isize + lag);
+            if begin_i >= end_i {
                 continue;
             }
-            let f_start = (pad + skip).saturating_sub(lag);
-            let count = (n_win.len() - skip).min(f_win.len().saturating_sub(f_start));
-            for j in 0..count {
-                let n = n_win[skip + j];
-                let f = f_win[f_start + j];
+            let n_lo = (begin_i - n_start) as usize;
+            let n_hi = (end_i - n_start) as usize;
+            let f_lo = (begin_i - lag - f_start) as usize;
+            let f_hi = (end_i - lag - f_start) as usize;
+            for (&n, &f) in n_win[n_lo..n_hi].iter().zip(f_win[f_lo..f_hi].iter()) {
                 cross += n * f;
                 near_e += n * n;
                 far_e += f * f;
@@ -451,10 +515,17 @@ fn estimate_delay(near: &[f32], far: &[f32], config: &AecConfig) -> (usize, f64)
         if corr > best_corr {
             best_corr = corr;
             best_lag = lag;
+            if far_e > EPS {
+                best_gain = (cross.abs() / far_e).clamp(0.01, 10.0);
+            }
         }
     }
 
-    (best_lag, best_corr)
+    Ok(DelayEstimate {
+        peak_lag: best_lag,
+        peak_corr: best_corr.max(0.0),
+        coupling_gain: best_gain,
+    })
 }
 
 /// Two-path Partitioned Block Frequency-Domain Adaptive Filter (MDF / PBFDAF).
@@ -467,6 +538,7 @@ struct TwoPathPbfdaf {
     w_fg: Vec<Vec<Complex>>,
     w_bg: Vec<Vec<Complex>>,
     s_x: Vec<f64>,
+    s_x_initialized: bool,
     y_spec: Vec<Complex>,
     e_spec: Vec<Complex>,
     grad_spec: Vec<Complex>,
@@ -485,13 +557,18 @@ struct TwoPathPbfdaf {
     double_talk_blocks: usize,
     active_in_energy: f64,
     active_out_energy: f64,
+    single_talk_blocks: usize,
+    single_talk_in_energy: f64,
+    single_talk_out_energy: f64,
     recent_far_energy: Vec<f64>,
     far_energy_pos: usize,
+    geigel_energy_ratio: f64,
 }
 
 impl TwoPathPbfdaf {
-    fn new(partitions: usize) -> Self {
+    fn new(partitions: usize, coupling_gain: f64) -> Self {
         let p = partitions.clamp(1, MAX_PARTITIONS);
+        let coupling_energy = (coupling_gain * coupling_gain).clamp(1e-4, 100.0);
         Self {
             partitions: p,
             fft: Radix2Fft::new(FFT_SIZE),
@@ -501,6 +578,7 @@ impl TwoPathPbfdaf {
             w_fg: vec![vec![Complex::default(); NUM_BINS]; p],
             w_bg: vec![vec![Complex::default(); NUM_BINS]; p],
             s_x: vec![0.0; NUM_BINS],
+            s_x_initialized: false,
             y_spec: vec![Complex::default(); NUM_BINS],
             e_spec: vec![Complex::default(); NUM_BINS],
             grad_spec: vec![Complex::default(); NUM_BINS],
@@ -519,8 +597,13 @@ impl TwoPathPbfdaf {
             double_talk_blocks: 0,
             active_in_energy: 0.0,
             active_out_energy: 0.0,
+            single_talk_blocks: 0,
+            single_talk_in_energy: 0.0,
+            single_talk_out_energy: 0.0,
             recent_far_energy: vec![0.0; p],
             far_energy_pos: 0,
+            // Geigel triggers when mic energy is >6 dB above the estimated echo energy.
+            geigel_energy_ratio: 4.0 * coupling_energy,
         }
     }
 
@@ -580,7 +663,8 @@ impl TwoPathPbfdaf {
         self.e_pad[BLOCK_SIZE..FFT_SIZE].copy_from_slice(&self.e_bg);
         self.fft.forward_real(&self.e_pad, &mut self.e_spec);
 
-        let reg = 1e-3 * (FFT_SIZE as f64);
+        let mean_s_x = self.s_x.iter().sum::<f64>() / (NUM_BINS as f64);
+        let reg = (1e-2 * mean_s_x).max(1e-8 * (FFT_SIZE as f64));
         for m in 0..self.partitions {
             let slot = (self.head + m) % self.partitions;
             for k in 0..NUM_BINS {
@@ -619,13 +703,12 @@ impl TwoPathPbfdaf {
         let active_thresh = (BLOCK_SIZE as f64) * SILENCE_RMS * SILENCE_RMS;
 
         if max_far_e < active_thresh {
-            // Entire delay line is silent: pass microphone through untouched.
             out_block.copy_from_slice(d_block);
             return;
         }
 
-        // Update smoothed per-bin far-end power across all partitions.
-        let beta = 0.8;
+        // Update smoothed per-bin far-end power (seed from first active block).
+        let beta = if self.s_x_initialized { 0.8 } else { 0.0 };
         for k in 0..NUM_BINS {
             let mut p_k = 0.0;
             for m in 0..self.partitions {
@@ -634,8 +717,8 @@ impl TwoPathPbfdaf {
             }
             self.s_x[k] = beta * self.s_x[k] + (1.0 - beta) * p_k;
         }
+        self.s_x_initialized = true;
 
-        // Run both filter paths.
         self.predict(true);
         self.predict(false);
 
@@ -658,12 +741,14 @@ impl TwoPathPbfdaf {
 
         let far_active = e_x >= active_thresh;
         let mut is_double_talk = false;
+        let mut fell_back = false;
+
         if far_active {
             self.active_blocks += 1;
             self.active_in_energy += e_d;
 
             let fg_converged = self.fg_erle_smooth > 1.8;
-            let geigel_dt = e_d > 4.0 * max_far_e;
+            let geigel_dt = e_d > self.geigel_energy_ratio * max_far_e;
             let corr_de = if e_d * e_fg > EPS {
                 cov_d_efg.abs() / (e_d * e_fg).sqrt()
             } else {
@@ -676,7 +761,6 @@ impl TwoPathPbfdaf {
             }
         }
 
-        // Update foreground/background relationship before gradient step.
         if far_active && e_d > EPS {
             if e_fg > 1.5 * e_d {
                 self.fg_div_streak += 1;
@@ -715,12 +799,24 @@ impl TwoPathPbfdaf {
                 e_fg = e_bg;
             }
 
+            // Never emit audio louder than the raw microphone block.
+            let block_out_energy = if e_fg > e_d {
+                fell_back = true;
+                e_d
+            } else {
+                e_fg
+            };
+
             let block_erle = e_d / e_fg.max(EPS);
             self.fg_erle_smooth = 0.85 * self.fg_erle_smooth + 0.15 * block_erle.min(100.0);
-            self.active_out_energy += e_fg;
+            self.active_out_energy += block_out_energy;
+            if !is_double_talk {
+                self.single_talk_blocks += 1;
+                self.single_talk_in_energy += e_d;
+                self.single_talk_out_energy += block_out_energy;
+            }
         }
 
-        // Adapt background filter only when far-end is active and DTD has not frozen it.
         if far_active && !is_double_talk {
             let step = if self.fg_erle_smooth > 1.8 {
                 0.35
@@ -730,20 +826,28 @@ impl TwoPathPbfdaf {
             self.update_background(step);
         }
 
-        // Guard against any non-finite value entering output.
-        for (dst, (&ef, &d)) in out_block
-            .iter_mut()
-            .zip(self.e_fg.iter().zip(d_block.iter()))
-        {
-            *dst = if ef.is_finite() { ef } else { d };
+        if fell_back {
+            out_block.copy_from_slice(d_block);
+        } else {
+            for (dst, (&ef, &d)) in out_block
+                .iter_mut()
+                .zip(self.e_fg.iter().zip(d_block.iter()))
+            {
+                *dst = if ef.is_finite() { ef } else { d };
+            }
         }
     }
 
     fn attenuation_db(&self) -> f64 {
-        if self.active_in_energy <= EPS || self.active_out_energy <= EPS {
+        let (e_in, e_out) = if self.single_talk_blocks > 0 && self.single_talk_in_energy > EPS {
+            (self.single_talk_in_energy, self.single_talk_out_energy)
+        } else {
+            (self.active_in_energy, self.active_out_energy)
+        };
+        if e_in <= EPS || e_out <= EPS {
             return 0.0;
         }
-        let ratio = self.active_in_energy / self.active_out_energy;
+        let ratio = e_in / e_out;
         if ratio <= 1.0 {
             0.0
         } else {
@@ -760,27 +864,43 @@ impl TwoPathPbfdaf {
     }
 }
 
-/// Run offline adaptive echo cancellation with default settings (16 kHz, 100 ms max delay).
+/// Run offline adaptive echo cancellation with default settings (16 kHz, -250..=350 ms delay).
 pub fn cancel_echo_default(near: &[f32], far: &[f32]) -> AecResult {
     cancel_echo(near, far, &AecConfig::default())
 }
 
 /// Remove acoustic echo of `far` (system audio) from `near` (microphone).
-///
-/// The returned `cleaned` slice always has the exact length of `near`. When no
-/// acoustic coupling is detected (silent far-end or correlation below
-/// `config.min_echo_correlation`), `cleaned` is a copy of `near` and
-/// `report.echo_detected` is `false`.
 pub fn cancel_echo(near: &[f32], far: &[f32], config: &AecConfig) -> AecResult {
-    let filter_len_samples = ms_to_samples(config.filter_length_ms, config.sample_rate);
+    match cancel_echo_cancellable::<std::convert::Infallible>(near, far, config, &|| Ok(())) {
+        Ok(result) => result,
+        Err(never) => match never {},
+    }
+}
+
+/// Cancellable variant of [`cancel_echo`] for long recordings.
+///
+/// `check_cancel` is invoked during delay estimation and every ~1 s of filtered
+/// audio. When no coupling is detected or measured attenuation is below
+/// `config.min_attenuation_db`, `cleaned` is `None` and `report.applied` is `false`.
+pub fn cancel_echo_cancellable<E>(
+    near: &[f32],
+    far: &[f32],
+    config: &AecConfig,
+    check_cancel: &dyn Fn() -> Result<(), E>,
+) -> Result<AecResult, E> {
+    let filter_len_samples = ms_to_samples_unsigned(config.filter_length_ms, config.sample_rate);
     let partitions = filter_len_samples
         .max(BLOCK_SIZE)
         .div_ceil(BLOCK_SIZE)
         .clamp(1, MAX_PARTITIONS);
     let effective_filter_len = partitions * BLOCK_SIZE;
 
-    let passthrough = |delay_samples: usize, delay_correlation: f64| AecResult {
-        cleaned: near.to_vec(),
+    let passthrough = |delay_samples: isize,
+                       delay_correlation: f64,
+                       echo_detected: bool,
+                       attenuation_db: f64,
+                       double_talk_fraction: f64| AecResult {
+        cleaned: None,
         report: AecReport {
             estimated_delay_samples: delay_samples,
             estimated_delay_ms: if config.sample_rate > 0 {
@@ -789,33 +909,45 @@ pub fn cancel_echo(near: &[f32], far: &[f32], config: &AecConfig) -> AecResult {
                 0.0
             },
             delay_correlation,
-            echo_detected: false,
-            attenuation_db: 0.0,
-            double_talk_fraction: 0.0,
+            echo_detected,
+            applied: false,
+            attenuation_db,
+            double_talk_fraction,
             filter_len: effective_filter_len,
         },
     };
 
     if near.is_empty() || far.is_empty() || config.sample_rate == 0 {
-        return passthrough(0, 0.0);
+        return Ok(passthrough(0, 0.0, false, 0.0, 0.0));
     }
 
-    let (peak_lag, peak_corr) = estimate_delay(near, far, config);
-    let pre_delay_samples = ms_to_samples(config.pre_delay_ms, config.sample_rate);
-    let aligned_delay = peak_lag.saturating_sub(pre_delay_samples);
-
-    if peak_corr < config.min_echo_correlation {
-        return passthrough(aligned_delay, peak_corr);
+    let delay = estimate_delay(near, far, config, check_cancel)?;
+    if delay.peak_corr < config.min_echo_correlation {
+        return Ok(passthrough(
+            delay.peak_lag,
+            delay.peak_corr,
+            false,
+            0.0,
+            0.0,
+        ));
     }
 
-    let mut filter = TwoPathPbfdaf::new(partitions);
+    let pre_delay_samples =
+        ms_to_samples_unsigned(config.pre_delay_ms, config.sample_rate) as isize;
+    let aligned_delay = delay.peak_lag - pre_delay_samples;
+
+    let mut filter = TwoPathPbfdaf::new(partitions, delay.coupling_gain);
     let mut cleaned = Vec::with_capacity(near.len());
     let mut d_block = [0.0_f64; BLOCK_SIZE];
     let mut x_block = [0.0_f64; BLOCK_SIZE];
     let mut out_block = [0.0_f64; BLOCK_SIZE];
 
+    let far_len = far.len() as isize;
     let num_blocks = near.len().div_ceil(BLOCK_SIZE);
     for b in 0..num_blocks {
+        if b % CANCEL_CHECK_INTERVAL_BLOCKS == 0 {
+            check_cancel()?;
+        }
         let start = b * BLOCK_SIZE;
         let count = (near.len() - start).min(BLOCK_SIZE);
         d_block.fill(0.0);
@@ -823,11 +955,9 @@ pub fn cancel_echo(near: &[f32], far: &[f32], config: &AecConfig) -> AecResult {
         for i in 0..count {
             let idx = start + i;
             d_block[i] = sanitize(near[idx]);
-            if idx >= aligned_delay {
-                let far_idx = idx - aligned_delay;
-                if far_idx < far.len() {
-                    x_block[i] = sanitize(far[far_idx]);
-                }
+            let far_idx = idx as isize - aligned_delay;
+            if far_idx >= 0 && far_idx < far_len {
+                x_block[i] = sanitize(far[far_idx as usize]);
             }
         }
         filter.process_block(&d_block, &x_block, &mut out_block);
@@ -836,19 +966,32 @@ pub fn cancel_echo(near: &[f32], far: &[f32], config: &AecConfig) -> AecResult {
         }
     }
 
-    let estimated_delay_ms = aligned_delay as f64 * 1000.0 / f64::from(config.sample_rate);
-    AecResult {
-        cleaned,
+    let attenuation_db = filter.attenuation_db();
+    let double_talk_fraction = filter.double_talk_fraction();
+    if attenuation_db < config.min_attenuation_db {
+        return Ok(passthrough(
+            delay.peak_lag,
+            delay.peak_corr,
+            true,
+            attenuation_db,
+            double_talk_fraction,
+        ));
+    }
+
+    let estimated_delay_ms = delay.peak_lag as f64 * 1000.0 / f64::from(config.sample_rate);
+    Ok(AecResult {
+        cleaned: Some(cleaned),
         report: AecReport {
-            estimated_delay_samples: aligned_delay,
+            estimated_delay_samples: delay.peak_lag,
             estimated_delay_ms,
-            delay_correlation: peak_corr,
+            delay_correlation: delay.peak_corr,
             echo_detected: true,
-            attenuation_db: filter.attenuation_db(),
-            double_talk_fraction: filter.double_talk_fraction(),
+            applied: true,
+            attenuation_db,
+            double_talk_fraction,
             filter_len: effective_filter_len,
         },
-    }
+    })
 }
 
 #[cfg(test)]
@@ -868,21 +1011,18 @@ mod tests {
         let mut lp2 = 0.0_f64;
         for i in 0..len {
             let t = i as f64 / f64::from(RATE);
-            // Syllabic amplitude modulation with pauses.
             let syllable = (TAU * 3.1 * t + seed as f64 * 0.13).sin();
             let env = if syllable > -0.25 {
                 ((syllable + 0.25) / 1.25).powf(0.7)
             } else {
                 0.0
             };
-            // Slowly drifting fundamental pitch.
             let f0 = base_f0 + 18.0 * (TAU * 0.8 * t).sin();
             let voiced = 0.50 * (TAU * f0 * t).sin()
                 + 0.30 * (TAU * 2.0 * f0 * t + 0.3).sin()
                 + 0.20 * (TAU * 3.0 * f0 * t + 0.7).sin()
                 + 0.10 * (TAU * 5.0 * f0 * t + 1.1).sin();
             let white = rng.range(-10_000, 10_000) as f64 / 10_000.0;
-            // Two-pole low-pass for realistic colored noise spectrum.
             lp1 = 0.65 * lp1 + 0.35 * white;
             lp2 = 0.55 * lp2 + 0.45 * lp1;
             let s = env * (0.18 * voiced + 0.55 * lp2);
@@ -891,11 +1031,10 @@ mod tests {
         out
     }
 
-    /// Apply a realistic multi-tap room impulse response with given bulk delay.
+    /// Apply a realistic multi-tap room impulse response with given signed bulk delay.
     fn convolve_rir(far: &[f32], delay_ms: f64, gain: f64) -> Vec<f32> {
-        let base_delay = (delay_ms * f64::from(RATE) / 1000.0).round() as usize;
-        // Direct path plus early reflections and decaying tail.
-        let taps: &[(usize, f64)] = &[
+        let base_delay = (delay_ms * f64::from(RATE) / 1000.0).round() as isize;
+        let taps: &[(isize, f64)] = &[
             (0, 0.72),
             (47, -0.34),
             (113, 0.25),
@@ -904,13 +1043,14 @@ mod tests {
             (467, 0.08),
             (619, -0.05),
         ];
+        let far_len = far.len() as isize;
         let mut out = vec![0.0_f32; far.len()];
         for (i, slot) in out.iter_mut().enumerate() {
             let mut sum = 0.0_f64;
             for &(offset, coeff) in taps {
-                let d = base_delay + offset;
-                if i >= d {
-                    sum += f64::from(far[i - d]) * coeff;
+                let src = i as isize - (base_delay + offset);
+                if src >= 0 && src < far_len {
+                    sum += f64::from(far[src as usize]) * coeff;
                 }
             }
             *slot = (gain * sum) as f32;
@@ -985,19 +1125,24 @@ mod tests {
     #[test]
     fn pure_far_end_leak_at_minus_15_db_and_minus_6_db_is_strongly_attenuated() {
         let far = synthetic_speech(8.0, 101, 135.0);
-        // Evaluate steady-state attenuation after the initial 1.5 s convergence window.
         let eval_start = (1.5 * f64::from(RATE)) as usize;
         for (gain_db, delay_ms) in [(-15.0, 5.0), (-15.0, 42.0), (-6.0, 28.0), (-6.0, 80.0)] {
             let echo = convolve_rir(&far, delay_ms, gain_from_db(gain_db));
             let res = cancel_echo_default(&echo, &far);
             assert!(
-                res.report.echo_detected,
-                "expected echo detected for {gain_db} dB @ {delay_ms} ms (corr={:.3})",
-                res.report.delay_correlation
+                res.report.echo_detected && res.report.applied,
+                "expected echo detected and applied for {gain_db} dB @ {delay_ms} ms ({:?})",
+                res.report
             );
-            assert_eq!(res.cleaned.len(), echo.len());
-            let total_db = db_reduction(&echo, &res.cleaned);
-            let steady_db = db_reduction(&echo[eval_start..], &res.cleaned[eval_start..]);
+            assert!(
+                (res.report.estimated_delay_ms - delay_ms).abs() <= 2.0,
+                "expected true acoustic delay ~{delay_ms} ms, got {:.2} ms",
+                res.report.estimated_delay_ms
+            );
+            let cleaned = res.cleaned.as_deref().expect("applied returns cleaned");
+            assert_eq!(cleaned.len(), echo.len());
+            let total_db = db_reduction(&echo, cleaned);
+            let steady_db = db_reduction(&echo[eval_start..], &cleaned[eval_start..]);
             assert!(
                 steady_db > 20.0,
                 "expected >20 dB steady-state ERLE for {gain_db} dB @ {delay_ms} ms, got {steady_db:.2} dB (total {total_db:.2} dB, report={:?})",
@@ -1011,14 +1156,90 @@ mod tests {
     }
 
     #[test]
+    fn bluetooth_long_delay_and_negative_lag_are_aligned_and_cancelled() {
+        let far = synthetic_speech(8.0, 909, 142.0);
+        let eval_start = (2.0 * f64::from(RATE)) as usize;
+        for delay_ms in [-40.0, 180.0, 260.0] {
+            let echo = convolve_rir(&far, delay_ms, gain_from_db(-9.0));
+            let res = cancel_echo_default(&echo, &far);
+            assert!(
+                res.report.applied,
+                "expected echo cancelled at {delay_ms} ms ({:?})",
+                res.report
+            );
+            assert!(
+                (res.report.estimated_delay_ms - delay_ms).abs() <= 2.0,
+                "expected true lag ~{delay_ms} ms, got {:.2} ms",
+                res.report.estimated_delay_ms
+            );
+            let cleaned = res.cleaned.as_deref().expect("cleaned audio");
+            let eval_end = if delay_ms < 0.0 {
+                echo.len() - ((-delay_ms) * f64::from(RATE) / 1000.0) as usize
+            } else {
+                echo.len()
+            };
+            let steady_db =
+                db_reduction(&echo[eval_start..eval_end], &cleaned[eval_start..eval_end]);
+            assert!(
+                steady_db > 20.0,
+                "expected >20 dB steady ERLE at {delay_ms} ms, got {steady_db:.2} dB ({:?})",
+                res.report
+            );
+            eprintln!(
+                "extended_delay {delay_ms:.0}ms: steady={steady_db:.2}dB est_delay={:.1}ms corr={:.3}",
+                res.report.estimated_delay_ms, res.report.delay_correlation
+            );
+        }
+    }
+
+    #[test]
+    fn loud_mic_with_quiet_system_track_does_not_freeze_geigel() {
+        let far_full = synthetic_speech(8.0, 1111, 130.0);
+        let far_quiet = scale_to_rms(&far_full, 0.02);
+        // Acoustic coupling makes mic echo +12 dB louder than the digital far-end track.
+        let echo = convolve_rir(&far_quiet, 30.0, gain_from_db(12.0));
+        let res = cancel_echo_default(&echo, &far_quiet);
+        assert!(
+            res.report.applied,
+            "gain-normalized Geigel should not freeze ({:?})",
+            res.report
+        );
+        let eval_start = (1.5 * f64::from(RATE)) as usize;
+        let cleaned = res.cleaned.as_deref().expect("cleaned audio");
+        let steady_db = db_reduction(&echo[eval_start..], &cleaned[eval_start..]);
+        assert!(
+            steady_db > 20.0,
+            "expected >20 dB steady ERLE with +12 dB gain mismatch, got {steady_db:.2} dB ({:?})",
+            res.report
+        );
+        eprintln!(
+            "gain_mismatch +12dB: steady={steady_db:.2}dB dt_frac={:.2}",
+            res.report.double_talk_fraction
+        );
+    }
+
+    #[test]
+    fn insufficient_attenuation_returns_passthrough_without_claiming_applied() {
+        let far = synthetic_speech(4.0, 1212, 135.0);
+        let echo = convolve_rir(&far, 25.0, gain_from_db(-9.0));
+        let config = AecConfig {
+            min_attenuation_db: 60.0,
+            ..AecConfig::default()
+        };
+        let res = cancel_echo(&echo, &far, &config);
+        assert!(res.report.echo_detected);
+        assert!(!res.report.applied);
+        assert!(res.cleaned.is_none());
+    }
+
+    #[test]
     fn pure_local_speech_with_silent_far_end_is_preserved() {
         let local = synthetic_speech(5.0, 202, 165.0);
         let silent_far = vec![0.0_f32; local.len()];
         let res = cancel_echo_default(&local, &silent_far);
         assert!(!res.report.echo_detected);
-        assert_eq!(res.cleaned, local);
-        let preserved = energy(&res.cleaned) / energy(&local);
-        assert!(preserved > 0.9999, "preserved={preserved}");
+        assert!(!res.report.applied);
+        assert!(res.cleaned.is_none());
     }
 
     #[test]
@@ -1026,8 +1247,9 @@ mod tests {
         let local = synthetic_speech(6.0, 303, 185.0);
         let remote = synthetic_speech(6.0, 404, 118.0);
         let res = cancel_echo_default(&local, &remote);
-        let preserved = energy(&res.cleaned) / energy(&local);
-        let corr = correlation(&res.cleaned, &local);
+        let output = res.cleaned.as_deref().unwrap_or(&local);
+        let preserved = energy(output) / energy(&local);
+        let corr = correlation(output, &local);
         assert!(
             preserved > 0.99 && corr > 0.995,
             "headphone speech damaged: preserved={preserved:.4} corr={corr:.4} report={:?}",
@@ -1037,7 +1259,6 @@ mod tests {
 
     #[test]
     fn equal_energy_double_talk_preserves_near_end_speech_and_attenuates_echo() {
-        // 3 s remote-only warm-up, 4 s simultaneous equal-energy double-talk, 3 s remote-only.
         let far = synthetic_speech(10.0, 505, 128.0);
         let echo = convolve_rir(&far, 35.0, gain_from_db(-6.0));
         let dt_start = 3 * RATE as usize;
@@ -1053,10 +1274,10 @@ mod tests {
         }
 
         let res = cancel_echo_default(&near, &far);
-        assert!(res.report.echo_detected, "report={:?}", res.report);
+        assert!(res.report.applied, "report={:?}", res.report);
 
-        // During double-talk, the cleaned output should match the true local speech closely.
-        let out_dt = &res.cleaned[dt_start..dt_end];
+        let cleaned = res.cleaned.as_deref().expect("cleaned audio");
+        let out_dt = &cleaned[dt_start..dt_end];
         let local_energy = energy(&local_dt);
         let err_dt: Vec<f32> = out_dt
             .iter()
@@ -1078,8 +1299,7 @@ mod tests {
             "double-talk damaged near-end: projection={projection_ratio:.4} corr={local_corr:.4} echo_err_red={residual_vs_local_db:.2}dB report={:?}",
             res.report
         );
-        // Check pure-echo tail after double-talk is still strongly attenuated.
-        let tail_db = db_reduction(&echo[dt_end..], &res.cleaned[dt_end..]);
+        let tail_db = db_reduction(&echo[dt_end..], &cleaned[dt_end..]);
         assert!(
             tail_db > 15.0,
             "expected >15 dB echo reduction after double-talk, got {tail_db:.2} dB (report={:?})",
@@ -1100,33 +1320,43 @@ mod tests {
         let near: Vec<f32> = echo.iter().zip(local.iter()).map(|(e, l)| e + l).collect();
 
         let res = cancel_echo_default(&near, &far);
+        let output = res.cleaned.as_deref().unwrap_or(&near);
         let local_energy = energy(&local);
-        let dot: f64 = res
-            .cleaned
+        let dot: f64 = output
             .iter()
             .zip(local.iter())
             .map(|(&o, &l)| f64::from(o) * f64::from(l))
             .sum();
         let projection_ratio = dot / local_energy;
-        let local_corr = correlation(&res.cleaned, &local);
+        let local_corr = correlation(output, &local);
         assert!(
             projection_ratio >= 0.95,
             "from-start double-talk damaged near-end: projection={projection_ratio:.4} corr={local_corr:.4} report={:?}",
             res.report
         );
         eprintln!(
-            "double_talk (from sample 0): proj={projection_ratio:.4} corr={local_corr:.4} echo_detected={} dt_frac={:.2}",
-            res.report.echo_detected, res.report.double_talk_fraction
+            "double_talk (from sample 0): proj={projection_ratio:.4} corr={local_corr:.4} applied={} dt_frac={:.2}",
+            res.report.applied, res.report.double_talk_fraction
         );
     }
 
     #[test]
+    fn cancellation_stops_processing_early() {
+        let far = synthetic_speech(4.0, 1313, 135.0);
+        let echo = convolve_rir(&far, 25.0, gain_from_db(-6.0));
+        let res = cancel_echo_cancellable(&echo, &far, &AecConfig::default(), &|| Err("cancelled"));
+        assert_eq!(res.unwrap_err(), "cancelled");
+    }
+
+    #[test]
     fn empty_short_and_non_finite_inputs_never_panic() {
-        assert!(cancel_echo_default(&[], &[]).cleaned.is_empty());
-        assert_eq!(cancel_echo_default(&[0.1, 0.2], &[]).cleaned, [0.1, 0.2]);
+        assert!(cancel_echo_default(&[], &[]).cleaned.is_none());
+        assert!(cancel_echo_default(&[0.1, 0.2], &[]).cleaned.is_none());
         let near = vec![f32::NAN, f32::INFINITY, 0.1, -0.1];
         let far = vec![0.2, f32::NEG_INFINITY, 0.1, -0.1];
         let res = cancel_echo_default(&near, &far);
-        assert_eq!(res.cleaned.len(), near.len());
+        if let Some(cleaned) = res.cleaned {
+            assert_eq!(cleaned.len(), near.len());
+        }
     }
 }
