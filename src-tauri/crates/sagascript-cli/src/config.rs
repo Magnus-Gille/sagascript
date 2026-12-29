@@ -481,8 +481,8 @@ fn update_profile(args: UpdateProfileArgs, out: &Out) -> Result<(), DictationErr
             );
             return Err(SettingsError::ProfileLanguageLocked {
                 profile_id: id,
-                language: profile.language.display_name(),
-                requested_language: requested_language.display_name(),
+                language: profile.language,
+                requested_language,
             }
             .into());
         }

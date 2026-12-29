@@ -153,12 +153,14 @@ pub enum SettingsError {
 
     /// A profile's language is locked at creation and cannot be changed in place.
     #[error(
-        "Profile '{profile_id}' language is locked to {language}; create a new profile for {requested_language} instead"
+        "Profile '{profile_id}' language is locked to {}; create a new profile for {} instead",
+        language.display_name(),
+        requested_language.display_name()
     )]
     ProfileLanguageLocked {
         profile_id: String,
-        language: &'static str,
-        requested_language: &'static str,
+        language: crate::models::Language,
+        requested_language: crate::models::Language,
     },
 
     /// The profile's personal dictionary has aliases for its current language,

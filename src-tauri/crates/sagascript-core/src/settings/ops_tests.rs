@@ -298,8 +298,8 @@ fn profile_change_refuses_changing_an_existing_profiles_language() {
         error,
         SettingsError::ProfileLanguageLocked {
             profile_id: "default".into(),
-            language: "Swedish",
-            requested_language: "English",
+            language: Language::Swedish,
+            requested_language: Language::English,
         }
     );
     assert_eq!(error.code(), "profile_language_locked");

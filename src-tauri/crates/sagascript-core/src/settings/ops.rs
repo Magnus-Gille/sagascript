@@ -192,8 +192,8 @@ impl Settings {
         }) {
             return Err(SettingsError::ProfileLanguageLocked {
                 profile_id: profile.id.clone(),
-                language: current.language.display_name(),
-                requested_language: profile.language.display_name(),
+                language: current.language,
+                requested_language: profile.language,
             });
         }
         let mut candidate = self.clone();
