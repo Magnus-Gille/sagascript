@@ -12,7 +12,7 @@ use crate::error::DictationError;
 use crate::models::{Language, WhisperModel};
 
 use super::entry::{segment_mean_logprob, whisper_threads, DecodeFlags, DecodePath};
-use super::stitch::strip_timestamp_tokens;
+use super::stitch::{contains_no_speech_marker, strip_timestamp_tokens};
 use super::{
     effective_diarization_decoder_config, ContextProfile, TranscribeOptions, TranscriptSegment,
     WhisperBackend,
@@ -279,8 +279,8 @@ impl WhisperBackend {
                     let mut coverage_segments = Vec::with_capacity(n_segments as usize);
                     for i in 0..n_segments {
                         let Some(segment) = state.get_segment(i) else { continue };
-                        let text = match segment.to_str() {
-                            Ok(text) => strip_timestamp_tokens(text).trim().to_string(),
+                        let raw_text = match segment.to_str() {
+                            Ok(text) => text,
                             Err(error) => {
                                 warn!(
                                     "Segment {i} failed UTF-8 conversion, dropping from transcript: {error}"
@@ -288,6 +288,10 @@ impl WhisperBackend {
                                 continue;
                             }
                         };
+                        if contains_no_speech_marker(raw_text) {
+                            continue;
+                        }
+                        let text = strip_timestamp_tokens(raw_text).trim().to_string();
                         if text.is_empty() {
                             continue;
                         }
@@ -317,6 +321,12 @@ impl WhisperBackend {
                     let mut coverage_segments = Vec::with_capacity(n_segments as usize);
                     for i in 0..n_segments {
                         let Some(segment) = state.get_segment(i) else { continue };
+                        if segment
+                            .to_bytes()
+                            .is_ok_and(|bytes| contains_no_speech_marker(&String::from_utf8_lossy(bytes)))
+                        {
+                            continue;
+                        }
                         if let Some(text) = meaningful_whisper_segment_coverage_text(&segment, i) {
                             coverage_segments.push(TranscriptSegment {
                                 start: segment.start_timestamp() as f64 / 100.0 + t_offset,
@@ -373,6 +383,9 @@ enum Granularity {
 /// Return meaningful text after stripping generated timestamp/special tokens.
 fn meaningful_coverage_text(bytes: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(bytes);
+    if contains_no_speech_marker(&text) {
+        return None;
+    }
     let text = strip_timestamp_tokens(&text).trim().to_string();
     (!text.is_empty()).then_some(text)
 }
@@ -505,6 +518,20 @@ pub fn group_tokens_into_words(tokens: &[TokenTiming]) -> Vec<(f64, f64, String)
     let mut resolved: Vec<(f64, f64, String)> = Vec::with_capacity(words.len());
 
     for acc in &words {
+        // BPE can split Whisper special/timestamp markers across multiple
+        // subword tokens (e.g. " <", "|", "nospeech", "|>" or "<", "|", "36.08",
+        // "|>"), bypassing the per-token `contains("<|")` guard above. Strip
+        // any assembled `<|...|>` markers before emitting the word.
+        let text = if acc.text.contains("<|") {
+            let cleaned = strip_timestamp_tokens(&acc.text);
+            let cleaned = cleaned.trim();
+            if cleaned.is_empty() {
+                continue;
+            }
+            cleaned.to_string()
+        } else {
+            acc.text.clone()
+        };
         let (start, end) = match (acc.t_min, acc.t_max) {
             (Some(s), Some(e)) => {
                 last_valid_end = e;
@@ -515,7 +542,7 @@ pub fn group_tokens_into_words(tokens: &[TokenTiming]) -> Vec<(f64, f64, String)
                 (last_valid_end, last_valid_end)
             }
         };
-        resolved.push((start, end, acc.text.clone()));
+        resolved.push((start, end, text));
     }
 
     resolved
