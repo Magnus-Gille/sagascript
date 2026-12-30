@@ -18,7 +18,9 @@ use sagascript_core::meeting::pipeline::language_routing::{
     detect_and_route_file_model_cancellable, has_ready_language_detector, should_auto_route_file,
 };
 use sagascript_core::models::{FileModel, Language, PianissimoModel};
-use sagascript_core::recording::transcribe::{has_signal, track_samples, transcribable_roles};
+use sagascript_core::recording::transcribe::{
+    has_signal, plain_track_segments, should_diarize_source, track_samples, transcribable_roles,
+};
 use sagascript_core::recording::{
     cancel_echo_cancellable, merge_by_source, read_recording, render_labelled, segments_from_words,
     AecConfig, Source, SourceSegment, TimedWord, Turn,
@@ -313,15 +315,24 @@ fn transcribe_tracks(
     }
     let mut mic: Vec<SourceSegment> = Vec::new();
     let mut system: Vec<SourceSegment> = Vec::new();
-    for (role, source) in roles {
+    // Process `system` before `mic` so a silent `system` track still diarizes `mic`.
+    let mut ordered_roles: Vec<_> = roles.to_vec();
+    ordered_roles.sort_by_key(|(_, source)| usize::from(*source != Source::Others));
+    let mut system_has_signal = false;
+    for (role, source) in ordered_roles {
         crate::cancel::check()?;
         errln!(out, "Reading the {role} track...");
         let samples = track_samples(folder, role, &crate::cancel::check)?;
         if let Some(input) = meeting_input.as_deref_mut() {
-            input.add_track(*source, &samples, &crate::cancel::check)?;
+            input.add_track(source, &samples, &crate::cancel::check)?;
         }
         let segments = if has_signal(&samples)? {
-            engine.track_segments(&samples, role, args.diarize, out)?
+            if source == Source::Others {
+                system_has_signal = true;
+            }
+            let diarize_this_track =
+                args.diarize && should_diarize_source(source, system_has_signal);
+            engine.track_segments(&samples, role, diarize_this_track, args.diarize, out)?
         } else {
             errln!(out, "The {role} track is silent; skipped.");
             Vec::new()
@@ -420,13 +431,14 @@ fn transcribe_tracks_with_aec(
         mic_has_signal
     };
     let mic = if mic_has_signal_after {
-        engine.track_segments(&transcribe_mic, "mic", args.diarize, out)?
+        let diarize_mic = args.diarize && should_diarize_source(Source::Me, sys_has_signal);
+        engine.track_segments(&transcribe_mic, "mic", diarize_mic, args.diarize, out)?
     } else {
         errln!(out, "The mic track is silent; skipped.");
         Vec::new()
     };
     let system = if sys_has_signal {
-        engine.track_segments(&system_samples, "system", args.diarize, out)?
+        engine.track_segments(&system_samples, "system", args.diarize, args.diarize, out)?
     } else {
         errln!(out, "The system track is silent; skipped.");
         Vec::new()
@@ -536,6 +548,7 @@ impl Engine {
         samples: &[f32],
         role: &str,
         diarize: bool,
+        word_level: bool,
         out: &Out,
     ) -> Result<Vec<SourceSegment>, DictationError> {
         #[cfg(feature = "diarization")]
@@ -548,23 +561,46 @@ impl Engine {
         }
         #[cfg(not(feature = "diarization"))]
         debug_assert!(!diarize);
+        if word_level {
+            errln!(out, "Transcribing the {role} track...");
+            return Ok(plain_track_segments(self.word_times(samples)?));
+        }
         self.segments(samples, role, out)
     }
 
-    #[cfg(feature = "diarization")]
-    fn diarized_segments(&self, samples: &[f32]) -> Result<Vec<SourceSegment>, DictationError> {
-        use sagascript_core::meeting::pipeline::inference::InferenceBackend;
-        use sagascript_core::recording::transcribe::{diarize_track, pianissimo_word_times};
-
-        diarize_track(samples, &crate::cancel::check, || match self {
+    fn word_times(&self, samples: &[f32]) -> Result<Vec<(f64, f64, String)>, DictationError> {
+        use sagascript_core::recording::transcribe::pianissimo_word_times;
+        match self {
             Self::Whisper {
                 backend,
                 language,
                 options,
                 ..
-            } => backend
-                .transcribe_for_diarization(samples, *language, options.prompt.as_deref(), options)
-                .map(|result| result.segments),
+            } => {
+                #[cfg(feature = "diarization")]
+                {
+                    use sagascript_core::meeting::pipeline::inference::InferenceBackend;
+                    backend
+                        .transcribe_for_diarization(
+                            samples,
+                            *language,
+                            options.prompt.as_deref(),
+                            options,
+                        )
+                        .map(|result| result.segments)
+                }
+                #[cfg(not(feature = "diarization"))]
+                {
+                    let request = TranscribeRequest::new(samples, *language, options);
+                    backend.transcribe_segments(request).map(|segments| {
+                        without_prompt_echo(segments, options.prompt.as_deref())
+                            .into_iter()
+                            .filter(|segment| segment.no_speech_prob <= MAX_NO_SPEECH_PROB)
+                            .map(|segment| (segment.start, segment.end, segment.text))
+                            .collect()
+                    })
+                }
+            }
             Self::Pianissimo { backend, .. } => {
                 let result = backend.transcribe_with_cancel(
                     samples,
@@ -573,7 +609,14 @@ impl Engine {
                 )?;
                 pianissimo_word_times(&result)
             }
-        })
+        }
+    }
+
+    #[cfg(feature = "diarization")]
+    fn diarized_segments(&self, samples: &[f32]) -> Result<Vec<SourceSegment>, DictationError> {
+        use sagascript_core::recording::transcribe::diarize_track;
+
+        diarize_track(samples, &crate::cancel::check, || self.word_times(samples))
     }
 
     /// The timed segments of one track's samples.
