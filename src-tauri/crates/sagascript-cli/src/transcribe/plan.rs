@@ -117,18 +117,18 @@ pub(super) fn plan_run_with(
             "--correct-names is not available with --diarize or --meeting-json".to_string(),
         ));
     }
-    let needs_whisper = wants_diarization
+    #[cfg(feature = "diarization")]
+    let has_diarize_cache = args.diarize && args.diarize_cache.is_some();
+    #[cfg(not(feature = "diarization"))]
+    let has_diarize_cache = false;
+
+    let needs_whisper = has_diarize_cache
         || args.vad
         || args.beam_size.is_some()
         || args.parallel.is_some()
         || args.correct_hints
         || args.prompt.is_some()
         || args.prompt_file.is_some();
-
-    #[cfg(feature = "diarization")]
-    let has_diarize_cache = args.diarize && args.diarize_cache.is_some();
-    #[cfg(not(feature = "diarization"))]
-    let has_diarize_cache = false;
 
     let explicit_auto = args.language.is_some() && language == Language::Auto;
     if should_auto_route_file(&stored, args.profile.as_deref(), explicit_auto)
