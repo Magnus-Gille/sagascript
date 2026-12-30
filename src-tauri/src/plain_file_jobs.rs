@@ -384,10 +384,6 @@ fn map_stage_percent(start: u8, end: u8, pct: u8) -> u8 {
 }
 
 /// Run the same speaker attribution and echo handling as the recordings CLI.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal recording source pipeline helper"
-)]
 fn transcribe_recording_sources(
     folder: &std::path::Path,
     run: &RunControl,
@@ -424,18 +420,30 @@ fn transcribe_recording_sources(
     let check = || run.check();
     let mut meeting_input = model_identity.map(|_| RecordingMeetingInput::default());
     let mut system_has_signal = false;
-    let mut track_index: usize = 0;
+    let track_index = std::cell::Cell::new(0_usize);
+    let last_pct = std::cell::Cell::new(0_u8);
+    let emit_progress = |phase: PlainPhase, pct: u8| {
+        let next = pct.min(100).max(last_pct.get());
+        last_pct.set(next);
+        progress(phase, Some(next));
+    };
     let mut result = transcribe_sources(
         folder,
         &roles,
         &check,
         |_| {
-            let base = if track_index == 0 { 2 } else { 52 };
-            progress(PlainPhase::Decoding, Some(base));
+            let base = if track_index.get() == 0 {
+                2
+            } else if separate_remote_speakers {
+                72
+            } else {
+                52
+            };
+            emit_progress(PlainPhase::Decoding, base);
         },
         |source, samples| {
-            let current_index = track_index;
-            track_index += 1;
+            let current_index = track_index.get();
+            track_index.set(current_index + 1);
             if let Some(input) = &mut meeting_input {
                 input.add_track(source, samples, &check)?;
             }
@@ -473,51 +481,53 @@ fn transcribe_recording_sources(
             if let Some((d_start, d_end)) = diarize_range {
                 if !sagascript_core::diarization::model::all_models_downloaded() {
                     return Err(DictationError::DiarizationError(
-                        "Download the speaker diarization models before separating remote speakers."
+                        "Download the speaker diarization models before separating speakers."
                             .into(),
                     ));
                 }
-                progress(PlainPhase::Preparing, Some(d_start));
-                return sagascript_core::recording::transcribe::diarize_track_with_progress(
+                emit_progress(PlainPhase::Preparing, d_start);
+                let segments = sagascript_core::recording::transcribe::diarize_track_with_progress(
                     samples,
                     &check,
                     |pct| {
-                        progress(
+                        emit_progress(
                             PlainPhase::Preparing,
-                            Some(map_stage_percent(d_start, d_end, pct)),
+                            map_stage_percent(d_start, d_end, pct),
                         );
                     },
                     || {
                         let (t_start, t_end) = transcribe_range;
-                        progress(PlainPhase::Transcribing, Some(t_start));
+                        emit_progress(PlainPhase::Transcribing, t_start);
                         words(samples, &|pct| {
-                            progress(
+                            emit_progress(
                                 PlainPhase::Transcribing,
-                                Some(map_stage_percent(t_start, t_end, pct)),
+                                map_stage_percent(t_start, t_end, pct),
                             );
                         })
                     },
-                );
+                )?;
+                emit_progress(PlainPhase::Transcribing, transcribe_range.1);
+                return Ok(segments);
             }
             #[cfg(not(feature = "diarization"))]
             let _ = diarize_range;
 
             let (t_start, t_end) = transcribe_range;
-            progress(PlainPhase::Transcribing, Some(t_start));
+            emit_progress(PlainPhase::Transcribing, t_start);
             let timed_words = words(samples, &|pct| {
-                progress(
+                emit_progress(
                     PlainPhase::Transcribing,
-                    Some(map_stage_percent(t_start, t_end, pct)),
+                    map_stage_percent(t_start, t_end, pct),
                 );
             })?;
-            progress(PlainPhase::Transcribing, Some(t_end));
+            emit_progress(PlainPhase::Transcribing, t_end);
             Ok(plain_track_segments(timed_words))
         },
     )?;
     if result.turns.is_empty() {
         return Err(DictationError::NoAudioCaptured);
     }
-    progress(PlainPhase::Finalizing, Some(98));
+    emit_progress(PlainPhase::Finalizing, 98);
     for turn in &mut result.turns {
         turn.text = glossary.correct_text(&turn.text).0;
     }

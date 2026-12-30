@@ -1001,7 +1001,7 @@ describe("lifecycle", () => {
     const user = await renderRecord(backend);
     await screen.findByText("Call");
 
-    const toggle = screen.getByRole("checkbox", { name: /Separate multiple remote speakers/ });
+    const toggle = screen.getByRole("checkbox", { name: /Separate multiple speakers/ });
     expect(toggle).not.toBeChecked();
 
     await user.click(toggle);

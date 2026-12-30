@@ -1010,7 +1010,7 @@
           bind:checked={separateRemoteSpeakers}
           disabled={Boolean(transcribeRun || reviewRun)}
         />
-        <span>Separate multiple remote speakers <span class="muted">(group calls — slower)</span></span>
+        <span>Separate multiple speakers <span class="muted">(group calls or shared mic — slower)</span></span>
       </label>
     {/if}
     {#if needsRecovery}

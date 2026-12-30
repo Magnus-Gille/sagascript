@@ -283,7 +283,9 @@ pub async fn transcribe_recording(
     Ok(Some(text))
 }
 
-/// Transcribe a finished recording for review, using the same timed speakers as the CLI.
+/// Transcribe a finished recording for review, defaulting to 1-on-1 source
+/// separation and optionally diarizing multiple speakers (matching the CLI's
+/// default vs `--diarize`).
 #[expect(
     clippy::too_many_arguments,
     reason = "Tauri command with injected state plus folder, run ID, and speaker separation toggle"
