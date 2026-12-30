@@ -224,6 +224,10 @@ pub(crate) fn ensure_transcribable(
 /// Transcribe the saved recording with the selected file model. A recording
 /// with system audio keeps its source and speaker labels. Return the text only
 /// to the Record tab, without pasting or persisting it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri command with injected state plus folder, optional language, and run ID"
+)]
 #[tauri::command]
 pub async fn transcribe_recording(
     app: tauri::AppHandle,
@@ -233,6 +237,7 @@ pub async fn transcribe_recording(
     activity: State<'_, Arc<crate::update_activity::UpdateActivity>>,
     folder_name: String,
     language: Option<Language>,
+    run_id: Option<String>,
 ) -> Result<Option<String>, CommandError> {
     let root = recorder_settings(&controller).recordings_dir();
     let active = recorder.active_folder_name();
@@ -252,12 +257,13 @@ pub async fn transcribe_recording(
         })
     })
     .await??;
+    let run_id = run_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let text = transcribe_plain_input(
         app,
         &controller,
         jobs.inner().clone(),
         activity.inner(),
-        uuid::Uuid::new_v4().to_string(),
+        run_id,
         input,
         PlainOptions {
             prompt: None,
