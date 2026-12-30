@@ -12,11 +12,19 @@ export interface TranscriptLine {
 }
 
 const SPEAKER_COLOR_COUNT = 6;
-const SPEAKER_LINE_RE = /^([A-Za-zÅÄÖåäö][A-Za-z0-9ÅÄÖåäö _-]{0,31}):\s+(.*)$/;
+// Only match speaker prefixes actually produced by the recording pipeline
+// (Microphone / System audio / Me / Others / Speaker, with optional 1-based index)
+// so ordinary prose like "Note: …" or "Okay: …" is never mislabelled as a speaker.
+const SPEAKER_LINE_RE = /^((?:Microphone|System audio|Me|Others|Speaker)(?: \d+)?):\s+(.*)$/;
 
 export function parseTranscriptLines(raw: string): TranscriptLine[] {
-  const speakerColors = new Map<string, number>();
   const lines = raw.split(/\r?\n/);
+  const hasSpeakerLabels = lines.some((line) => SPEAKER_LINE_RE.test(line));
+  if (!hasSpeakerLabels) {
+    return raw.trim().length > 0 ? [{ speaker: null, colorIndex: null, text: raw }] : [];
+  }
+
+  const speakerColors = new Map<string, number>();
   const result: TranscriptLine[] = [];
 
   for (const line of lines) {

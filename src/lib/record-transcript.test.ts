@@ -21,10 +21,9 @@ describe("parseTranscriptLines", () => {
     ]);
   });
 
-  it("keeps unlabelled plain transcripts intact", () => {
-    expect(parseTranscriptLines("Hello from the recording.")).toEqual([
-      { speaker: null, colorIndex: null, text: "Hello from the recording." },
-    ]);
+  it("keeps unlabelled plain transcripts intact without mislabelling colons in prose", () => {
+    const raw = "Okay: fine\n\nNext paragraph here.";
+    expect(parseTranscriptLines(raw)).toEqual([{ speaker: null, colorIndex: null, text: raw }]);
   });
 
   it("appends wrapped continuation lines to the current speaker turn", () => {

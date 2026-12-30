@@ -476,13 +476,13 @@
       const progress = subscribeTauriEvent("plain-transcription-progress", (event) => {
         if (event.runId === id && transcribeRun?.id === id) {
           transcribeRun.phase = event.phase;
-          transcribeRun.percent = typeof event.percent === "number" ? event.percent : null;
+          transcribeRun.percent = typeof event.percent === "number" ? Math.max(0, Math.min(100, Math.round(event.percent))) : null;
         }
       });
       transcribeProgress = progress;
       try {
         await progress.ready.catch(() => undefined);
-        if (transcribeProgress !== progress || transcribeRun?.id !== id || transcribeCancelling) return;
+        if (transcribeProgress !== progress || transcribeRun?.id !== id || transcribeCancelling || updatePreparing) return;
         transcribeRun.submitted = true;
         const text = await transcribeRecording(recording.folder_name, transcribeLanguage === "auto" ? "auto" : undefined, id);
         if (transcribeProgress !== progress) return;
@@ -542,7 +542,7 @@
       const progress = subscribeTauriEvent("plain-transcription-progress", (event) => {
         if (event.runId === id && reviewRun?.id === id) {
           reviewRun.phase = event.phase;
-          reviewRun.percent = typeof event.percent === "number" ? event.percent : null;
+          reviewRun.percent = typeof event.percent === "number" ? Math.max(0, Math.min(100, Math.round(event.percent))) : null;
         }
       });
       reviewProgress = progress;
@@ -1299,6 +1299,11 @@
     margin: 0;
   }
 
+  .transcript-plain {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+
   .transcript-turn {
     padding: 6px 10px;
     border-left: 3px solid var(--speaker-color, var(--border));
@@ -1338,6 +1343,32 @@
 
   .speaker-color-5 {
     --speaker-color: #bef264;
+  }
+
+  @media (prefers-color-scheme: light) {
+    .speaker-color-0 {
+      --speaker-color: #0f766e;
+    }
+
+    .speaker-color-1 {
+      --speaker-color: #0369a1;
+    }
+
+    .speaker-color-2 {
+      --speaker-color: #b45309;
+    }
+
+    .speaker-color-3 {
+      --speaker-color: #6d28d9;
+    }
+
+    .speaker-color-4 {
+      --speaker-color: #be123c;
+    }
+
+    .speaker-color-5 {
+      --speaker-color: #4d7c0f;
+    }
   }
 
   audio {
@@ -1439,6 +1470,11 @@
     .spinner,
     .progress-fill.indeterminate {
       animation: none;
+    }
+
+    .progress-fill.indeterminate {
+      width: 100%;
+      opacity: 0.45;
     }
 
     .meter-fill,
