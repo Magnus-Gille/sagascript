@@ -153,6 +153,43 @@ pub enum PlainOutput {
     Meeting(Box<MeetingTranscript>),
 }
 
+fn prepare_pianissimo_input<'a>(
+    input: &'a PlainInput,
+    run: &RunControl,
+    progress: &dyn Fn(PlainPhase, Option<u8>),
+) -> Result<PreparedInput<'a>, DictationError> {
+    // A file is decoded while the engine transcribes it, so there is no decode
+    // or resample stage of its own: `Decoding` at 0 opens the run, `Loading`
+    // covers the engine, then `Transcribing` carries the percentages. A
+    // recording is assembled from its tracks first.
+    Ok(match input {
+        PlainInput::RecordingBySource {
+            folder,
+            separate_remote_speakers,
+        } => PreparedInput::Sources {
+            folder,
+            review: false,
+            separate_remote_speakers: *separate_remote_speakers,
+        },
+        PlainInput::RecordingMeeting {
+            folder,
+            separate_remote_speakers,
+        } => PreparedInput::Sources {
+            folder,
+            review: true,
+            separate_remote_speakers: *separate_remote_speakers,
+        },
+        PlainInput::File(file_path) => {
+            let path = std::path::Path::new(file_path);
+            announce_file(run, path, progress)?;
+            PreparedInput::Stream(path)
+        }
+        PlainInput::Recording(_) => {
+            PreparedInput::Samples(decode_input_for_run(run, input, progress)?)
+        }
+    })
+}
+
 pub async fn transcribe_pianissimo(
     app: tauri::AppHandle,
     jobs: SharedPlainFileJobs,
@@ -178,36 +215,7 @@ pub async fn transcribe_pianissimo(
         };
         let work = || -> Result<PlainOutput, DictationError> {
             run.check()?;
-            // A file is decoded while the engine transcribes it, so there is
-            // no decode or resample stage of its own: `Decoding` at 0 opens the
-            // run, `Loading` covers the engine, then `Transcribing` carries the
-            // percentages. A recording is assembled from its tracks first.
-            let prepared = match &input {
-                PlainInput::RecordingBySource {
-                    folder,
-                    separate_remote_speakers,
-                } => PreparedInput::Sources {
-                    folder,
-                    review: false,
-                    separate_remote_speakers: *separate_remote_speakers,
-                },
-                PlainInput::RecordingMeeting {
-                    folder,
-                    separate_remote_speakers,
-                } => PreparedInput::Sources {
-                    folder,
-                    review: true,
-                    separate_remote_speakers: *separate_remote_speakers,
-                },
-                PlainInput::File(file_path) => {
-                    let path = std::path::Path::new(file_path);
-                    announce_file(run, path, &progress)?;
-                    PreparedInput::Stream(path)
-                }
-                PlainInput::Recording(_) => {
-                    PreparedInput::Samples(decode_input_for_run(run, &input, &progress)?)
-                }
-            };
+            let prepared = prepare_pianissimo_input(&input, run, &progress)?;
             progress(PlainPhase::Loading, None);
             let settings = sagascript_core::machine::load();
             let backend = Arc::new(PianissimoBackend::start_with_cancel(
