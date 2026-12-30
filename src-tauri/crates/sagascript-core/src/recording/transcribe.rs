@@ -155,12 +155,24 @@ pub fn diarize_track(
     check: &dyn Fn() -> Result<(), DictationError>,
     words: impl FnOnce() -> Result<Vec<(f64, f64, String)>, DictationError>,
 ) -> Result<Vec<SourceSegment>, DictationError> {
+    diarize_track_with_progress(samples, check, |_| {}, words)
+}
+
+/// Same as [`diarize_track`], reporting `0..=100` progress during speaker analysis.
+#[cfg(feature = "diarization")]
+pub fn diarize_track_with_progress(
+    samples: &[f32],
+    check: &dyn Fn() -> Result<(), DictationError>,
+    on_progress: impl FnMut(u8),
+    words: impl FnOnce() -> Result<Vec<(f64, f64, String)>, DictationError>,
+) -> Result<Vec<SourceSegment>, DictationError> {
     use crate::diarization::{analyze_with_control, cluster, DiarizeConfig};
-    use crate::meeting::pipeline::diarize_chunked::analyze_speakers_chunked;
+    use crate::meeting::pipeline::diarize_chunked::analyze_speakers_chunked_with_progress;
 
     let config = DiarizeConfig::default();
-    let (analysis, _) =
-        analyze_speakers_chunked(samples, |chunk| analyze_with_control(chunk, &config, check))?;
+    let (analysis, _) = analyze_speakers_chunked_with_progress(samples, on_progress, |chunk| {
+        analyze_with_control(chunk, &config, check)
+    })?;
     check()?;
     let speakers = cluster(&analysis, &config)?;
     let words = words()?;

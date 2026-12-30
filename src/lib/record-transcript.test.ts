@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTranscriptLines } from "./record-transcript";
+import { formatRemainingEstimate, parseTranscriptLines } from "./record-transcript";
 
 describe("parseTranscriptLines", () => {
   it("assigns distinct stable colour indices per speaker label", () => {
@@ -32,5 +32,19 @@ describe("parseTranscriptLines", () => {
       { speaker: "Me", colorIndex: 0, text: "First line\nsecond line" },
       { speaker: "Others", colorIndex: 1, text: "Reply" },
     ]);
+  });
+});
+
+describe("formatRemainingEstimate", () => {
+  it("returns null before enough progress has accumulated", () => {
+    expect(formatRemainingEstimate(null, 10)).toBeNull();
+    expect(formatRemainingEstimate(4, 10)).toBeNull();
+    expect(formatRemainingEstimate(50, 1)).toBeNull();
+    expect(formatRemainingEstimate(100, 20)).toBeNull();
+  });
+
+  it("formats seconds and minutes cleanly", () => {
+    expect(formatRemainingEstimate(50, 15)).toBe("~15s left");
+    expect(formatRemainingEstimate(25, 30)).toBe("~1m 30s left");
   });
 });

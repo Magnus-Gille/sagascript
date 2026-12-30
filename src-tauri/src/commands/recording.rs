@@ -226,7 +226,7 @@ pub(crate) fn ensure_transcribable(
 /// to the Record tab, without pasting or persisting it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "Tauri command with injected state plus folder, optional language, and run ID"
+    reason = "Tauri command with injected state plus folder, optional language, run ID, and speaker separation toggle"
 )]
 #[tauri::command]
 pub async fn transcribe_recording(
@@ -238,9 +238,11 @@ pub async fn transcribe_recording(
     folder_name: String,
     language: Option<Language>,
     run_id: Option<String>,
+    separate_remote_speakers: Option<bool>,
 ) -> Result<Option<String>, CommandError> {
     let root = recorder_settings(&controller).recordings_dir();
     let active = recorder.active_folder_name();
+    let separate_remote_speakers = separate_remote_speakers.unwrap_or(false);
     let input = blocking(move || -> Result<_, CommandError> {
         let folder = recording_folder(&root, &folder_name)?;
         ensure_transcribable(&summarize_folder(&folder)?, active.as_deref())?;
@@ -251,7 +253,10 @@ pub async fn transcribe_recording(
             .iter()
             .any(|track| track.role == "system");
         Ok(if has_system {
-            PlainInput::RecordingBySource(folder)
+            PlainInput::RecordingBySource {
+                folder,
+                separate_remote_speakers,
+            }
         } else {
             PlainInput::Recording(folder)
         })
@@ -278,7 +283,13 @@ pub async fn transcribe_recording(
     Ok(Some(text))
 }
 
-/// Transcribe a finished recording for review, using the same timed speakers as the CLI.
+/// Transcribe a finished recording for review, defaulting to 1-on-1 source
+/// separation and optionally diarizing multiple speakers (matching the CLI's
+/// default vs `--diarize`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri command with injected state plus folder, run ID, and speaker separation toggle"
+)]
 #[tauri::command]
 pub async fn transcribe_recording_meeting(
     app: tauri::AppHandle,
@@ -288,10 +299,12 @@ pub async fn transcribe_recording_meeting(
     activity: State<'_, Arc<crate::update_activity::UpdateActivity>>,
     folder_name: String,
     run_id: String,
+    separate_remote_speakers: Option<bool>,
 ) -> Result<crate::meeting_review_commands::ReviewState, CommandError> {
     let _work_lease = activity.begin_work()?;
     let root = recorder_settings(&controller).recordings_dir();
     let active = recorder.active_folder_name();
+    let separate_remote_speakers = separate_remote_speakers.unwrap_or(false);
     let folder = blocking(move || -> Result<_, CommandError> {
         let folder = recording_folder(&root, &folder_name)?;
         ensure_transcribable(&summarize_folder(&folder)?, active.as_deref())?;
@@ -304,7 +317,10 @@ pub async fn transcribe_recording_meeting(
             &controller,
             jobs.inner().clone(),
             run_id,
-            PlainInput::RecordingMeeting(folder),
+            PlainInput::RecordingMeeting {
+                folder,
+                separate_remote_speakers,
+            },
             None,
             None,
             None,

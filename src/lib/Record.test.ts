@@ -988,4 +988,31 @@ describe("lifecycle", () => {
     view.unmount();
     await waitFor(() => expect(backend.ipc.listeners()).toEqual([]));
   });
+
+  test("separate remote speakers checkbox defaults off and forwards true when checked", async () => {
+    const calls: unknown[] = [];
+    const backend = recorderBackend({
+      list_recordings: () => [summary({ folder_name: "call", title: "Call" })],
+      transcribe_recording: (args) => {
+        calls.push(args);
+        return "Microphone: Hi\nSystem audio: Hello";
+      },
+    });
+    const user = await renderRecord(backend);
+    await screen.findByText("Call");
+
+    const toggle = screen.getByRole("checkbox", { name: /Separate multiple speakers/ });
+    expect(toggle).not.toBeChecked();
+
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Transcribe Call" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({
+      folderName: "call",
+      runId: expect.any(String),
+      separateRemoteSpeakers: true,
+    });
+  });
 });

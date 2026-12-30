@@ -29,7 +29,7 @@
   } from "./record-api";
   import RecordSourcePicker from "./RecordSourcePicker.svelte";
   import { RECORDING_PLAYBACK_FALLBACK, recordingAudioUrl } from "./record-playback";
-  import { parseTranscriptLines } from "./record-transcript";
+  import { formatRemainingEstimate, parseTranscriptLines } from "./record-transcript";
   import {
     canStart,
     canStop,
@@ -108,11 +108,12 @@
   /** Transcribed text per recording folder; "" when the backend returned none. */
   let transcripts = $state<Record<string, string>>({});
   let transcribeLanguage = $state<"" | "auto">("");
+  let separateRemoteSpeakers = $state(false);
   const transcribePhaseLabels: Record<PlainTranscriptionPhase, string> = {
     decoding: "Reading audio",
     resampling: "Reading audio",
     loading: "Loading speech model",
-    preparing: "Preparing transcription",
+    preparing: "Separating speakers",
     encoding: "Preparing speech analysis",
     transcribing: "Transcribing speech",
     finalizing: "Finishing transcription",
@@ -484,7 +485,12 @@
         await progress.ready.catch(() => undefined);
         if (transcribeProgress !== progress || transcribeRun?.id !== id || transcribeCancelling || updatePreparing) return;
         transcribeRun.submitted = true;
-        const text = await transcribeRecording(recording.folder_name, transcribeLanguage === "auto" ? "auto" : undefined, id);
+        const text = await transcribeRecording(
+          recording.folder_name,
+          transcribeLanguage === "auto" ? "auto" : undefined,
+          id,
+          separateRemoteSpeakers || undefined,
+        );
         if (transcribeProgress !== progress) return;
         transcripts[recording.folder_name] = typeof text === "string" ? text : "";
         if (transcribeCancelling) statusMessage = "Transcription finished before cancellation took effect.";
@@ -550,7 +556,7 @@
         await progress.ready.catch(() => undefined);
         if (reviewProgress !== progress || reviewRun?.id !== id || reviewCancelling || updatePreparing) return;
         reviewRun.submitted = true;
-        const state = await transcribeRecordingMeeting(recording.folder_name, id);
+        const state = await transcribeRecordingMeeting(recording.folder_name, id, separateRemoteSpeakers || undefined);
         if (reviewProgress !== progress) return;
         meetingReview = { id, name, state, launcher };
         if (reviewCancelling) statusMessage = "The review finished before cancellation took effect.";
@@ -673,6 +679,7 @@
   </div>
   {#if transcribeRun?.folderName === recording.folder_name}
     {@const activeTranscribe = transcribeRun}
+    {@const eta = formatRemainingEstimate(activeTranscribe.percent, activeTranscribe.elapsedSeconds)}
     <div class="progress-panel">
       <div class="progress-head">
         <span class="spinner" aria-hidden="true"></span>
@@ -682,8 +689,9 @@
             : `${activeTranscribe.phase ? transcribePhaseLabels[activeTranscribe.phase] : "Starting transcription"}…`}
         </p>
         <span class="progress-meta">
-          {#if activeTranscribe.percent !== null}{activeTranscribe.percent}% ·
-          {/if}{formatDuration(activeTranscribe.elapsedSeconds)}
+          {#if activeTranscribe.percent !== null}<strong class="progress-percent">{activeTranscribe.percent}%</strong> ·
+          {/if}{formatDuration(activeTranscribe.elapsedSeconds)}{#if eta}
+            · {eta}{/if}
         </span>
       </div>
       <div
@@ -919,6 +927,7 @@
   <div class="status" role="status" aria-label="Last action" aria-live="polite">{statusMessage}</div>
 
   {#if reviewRun}
+    {@const reviewEta = formatRemainingEstimate(reviewRun.percent, reviewRun.elapsedSeconds)}
     <div class="progress-panel">
       <div class="progress-head">
         <span class="spinner" aria-hidden="true"></span>
@@ -928,8 +937,9 @@
             : `${reviewRun.phase ? reviewPhaseLabels[reviewRun.phase] : "Preparing meeting review"} for ${reviewRun.name}…`}
         </p>
         <span class="progress-meta">
-          {#if reviewRun.percent !== null}{reviewRun.percent}% ·
-          {/if}{formatDuration(reviewRun.elapsedSeconds)}
+          {#if reviewRun.percent !== null}<strong class="progress-percent">{reviewRun.percent}%</strong> ·
+          {/if}{formatDuration(reviewRun.elapsedSeconds)}{#if reviewEta}
+            · {reviewEta}{/if}
         </span>
       </div>
       <div
@@ -993,6 +1003,15 @@
           <option value="auto">Auto (detect)</option>
         </select>
       </div>
+      <label class="checkbox-field" for="record-separate-remote-speakers">
+        <input
+          id="record-separate-remote-speakers"
+          type="checkbox"
+          bind:checked={separateRemoteSpeakers}
+          disabled={Boolean(transcribeRun || reviewRun)}
+        />
+        <span>Separate multiple speakers <span class="muted">(group calls or shared mic — slower)</span></span>
+      </label>
     {/if}
     {#if needsRecovery}
       <p class="muted">Some recordings were interrupted. Recover them to keep what was saved.</p>
@@ -1406,6 +1425,27 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .progress-percent {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .checkbox-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .checkbox-field input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--accent, #5eead4);
+    cursor: pointer;
+  }
+
   .spinner {
     width: 14px;
     height: 14px;
@@ -1418,9 +1458,10 @@
 
   .progress-track {
     width: 100%;
-    height: 6px;
-    border-radius: 3px;
-    background: var(--border);
+    height: 10px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--border) 85%, transparent);
+    border: 1px solid var(--border);
     overflow: hidden;
     position: relative;
   }
@@ -1428,7 +1469,7 @@
   .progress-fill {
     height: 100%;
     background: var(--accent, #5eead4);
-    border-radius: 3px;
+    border-radius: 4px;
     transition: width 150ms ease;
   }
 

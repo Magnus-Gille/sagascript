@@ -68,12 +68,27 @@ pub fn analyze_speakers_chunked(
     audio: &[f32],
     analyze: impl Fn(&[f32]) -> Result<(DiarizationAnalysis, DiarizationTimings), DictationError>,
 ) -> Result<(DiarizationAnalysis, DiarizationTimings), DictationError> {
+    analyze_speakers_chunked_with_progress(audio, |_| {}, analyze)
+}
+
+/// Same as [`analyze_speakers_chunked`], reporting coarse `0..=100` progress
+/// across chunks so callers can update a determinate progress bar.
+pub fn analyze_speakers_chunked_with_progress(
+    audio: &[f32],
+    mut on_progress: impl FnMut(u8),
+    analyze: impl Fn(&[f32]) -> Result<(DiarizationAnalysis, DiarizationTimings), DictationError>,
+) -> Result<(DiarizationAnalysis, DiarizationTimings), DictationError> {
+    on_progress(0);
     if audio.len() <= TRIGGER_SECONDS * SAMPLE_RATE {
-        return analyze(audio);
+        let out = analyze(audio)?;
+        on_progress(100);
+        return Ok(out);
     }
-    let mut parts = Vec::new();
+    let chunks = plan_chunks(audio.len());
+    let total = chunks.len().max(1);
+    let mut parts = Vec::with_capacity(chunks.len());
     let mut timings = DiarizationTimings::default();
-    for chunk in plan_chunks(audio.len()) {
+    for (index, chunk) in chunks.into_iter().enumerate() {
         let (analysis, t) = analyze(&audio[chunk.start_sample..chunk.end_sample])?;
         timings.model_load_seconds += t.model_load_seconds;
         timings.segmentation_seconds += t.segmentation_seconds;
@@ -86,6 +101,8 @@ pub fn analyze_speakers_chunked(
             own_start: chunk.own_start,
             own_end: chunk.own_end,
         });
+        let pct = (((index + 1) * 100) / total).min(100) as u8;
+        on_progress(pct);
     }
     Ok((DiarizationAnalysis::concat_shifted(parts), timings))
 }
@@ -157,6 +174,22 @@ mod tests {
         let tracks: std::collections::BTreeSet<_> =
             stitched.raw_segment_tracks().into_iter().collect();
         assert!(tracks.len() > 1, "tracks are kept apart per chunk");
+    }
+
+    #[test]
+    fn chunked_analysis_reports_monotonic_progress() {
+        let audio = vec![0.0f32; 25 * 60 * SAMPLE_RATE];
+        let mut reported = Vec::new();
+        analyze_speakers_chunked_with_progress(
+            &audio,
+            |pct| reported.push(pct),
+            |_| Ok((analysis(&[]), DiarizationTimings::default())),
+        )
+        .unwrap();
+        assert_eq!(reported.first(), Some(&0));
+        assert_eq!(reported.last(), Some(&100));
+        assert!(reported.len() >= 3);
+        assert!(reported.windows(2).all(|w| w[0] <= w[1]));
     }
 
     #[test]
