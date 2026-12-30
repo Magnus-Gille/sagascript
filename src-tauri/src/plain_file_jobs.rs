@@ -183,8 +183,22 @@ pub async fn transcribe_pianissimo(
             // run, `Loading` covers the engine, then `Transcribing` carries the
             // percentages. A recording is assembled from its tracks first.
             let prepared = match &input {
-                PlainInput::RecordingBySource(folder) => PreparedInput::Sources(folder, false),
-                PlainInput::RecordingMeeting(folder) => PreparedInput::Sources(folder, true),
+                PlainInput::RecordingBySource {
+                    folder,
+                    separate_remote_speakers,
+                } => PreparedInput::Sources {
+                    folder,
+                    review: false,
+                    separate_remote_speakers: *separate_remote_speakers,
+                },
+                PlainInput::RecordingMeeting {
+                    folder,
+                    separate_remote_speakers,
+                } => PreparedInput::Sources {
+                    folder,
+                    review: true,
+                    separate_remote_speakers: *separate_remote_speakers,
+                },
                 PlainInput::File(file_path) => {
                     let path = std::path::Path::new(file_path);
                     announce_file(run, path, &progress)?;
@@ -212,18 +226,23 @@ pub async fn transcribe_pianissimo(
             backend.warm_up_with_cancel(&run.cancelled)?;
             run.check()?;
             let result = match prepared {
-                PreparedInput::Sources(folder, review) => {
+                PreparedInput::Sources {
+                    folder,
+                    review,
+                    separate_remote_speakers,
+                } => {
                     return transcribe_recording_sources(
                         folder,
                         run,
                         &progress,
                         &glossary,
                         review.then(|| (model.language().id(), model.id())),
-                        |audio| {
+                        separate_remote_speakers,
+                        |audio, on_pct| {
                             run.with_inference_deadline(pianissimo_timeout(audio.len()), || {
                                 let result = backend.transcribe_with_cancel(
                                     audio,
-                                    |pct| progress(PlainPhase::Transcribing, Some(pct)),
+                                    on_pct,
                                     &run.cancelled,
                                 )?;
                                 sagascript_core::recording::transcribe::pianissimo_word_times(
@@ -309,10 +328,17 @@ pub enum PlainInput {
     /// A finished recording folder (SAGA-564): the samples of its `mic` track,
     /// placed on the recording's timeline by `decode_tracks`.
     Recording(PathBuf),
-    /// A finished recording with system audio. Keep source and speaker labels.
-    RecordingBySource(PathBuf),
+    /// A finished recording with system audio. Keep source labels and optionally
+    /// separate multiple speakers on the remote track.
+    RecordingBySource {
+        folder: PathBuf,
+        separate_remote_speakers: bool,
+    },
     /// A finished recording to open as a source-attributed meeting review.
-    RecordingMeeting(PathBuf),
+    RecordingMeeting {
+        folder: PathBuf,
+        separate_remote_speakers: bool,
+    },
 }
 
 /// A Pianissimo run's input once it is opened: a file is streamed into the
@@ -320,7 +346,11 @@ pub enum PlainInput {
 enum PreparedInput<'a> {
     Stream(&'a std::path::Path),
     Samples(Vec<f32>),
-    Sources(&'a std::path::Path, bool),
+    Sources {
+        folder: &'a std::path::Path,
+        review: bool,
+        separate_remote_speakers: bool,
+    },
 }
 
 /// Decodes a run's input; see [`PlainInput`].
@@ -330,7 +360,7 @@ fn decode_input_for_run(
     progress: &dyn Fn(PlainPhase, Option<u8>),
 ) -> Result<Vec<f32>, DictationError> {
     match input {
-        PlainInput::RecordingBySource(_) | PlainInput::RecordingMeeting(_) => {
+        PlainInput::RecordingBySource { .. } | PlainInput::RecordingMeeting { .. } => {
             unreachable!("source-attributed recordings are handled separately")
         }
         PlainInput::File(path) => decode_for_run(run, std::path::Path::new(path), progress),
@@ -346,99 +376,167 @@ fn decode_input_for_run(
     }
 }
 
+/// Map a sub-step's `0..=100` percent into `[start, end]` on the overall bar.
+fn map_stage_percent(start: u8, end: u8, pct: u8) -> u8 {
+    let clamped = pct.min(100) as u16;
+    let span = end.saturating_sub(start) as u16;
+    (start as u16 + (span * clamped) / 100).min(100) as u8
+}
+
 /// Run the same speaker attribution and echo handling as the recordings CLI.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal recording source pipeline helper"
+)]
 fn transcribe_recording_sources(
     folder: &std::path::Path,
     run: &RunControl,
     progress: &dyn Fn(PlainPhase, Option<u8>),
     glossary: &Glossary,
     model_identity: Option<(&str, &str)>,
-    mut words: impl FnMut(&[f32]) -> Result<Vec<(f64, f64, String)>, DictationError>,
+    separate_remote_speakers: bool,
+    mut words: impl FnMut(&[f32], &dyn Fn(u8)) -> Result<Vec<(f64, f64, String)>, DictationError>,
 ) -> Result<PlainOutput, DictationError> {
     #[cfg(not(feature = "diarization"))]
     {
-        let _ = (folder, run, progress, glossary, model_identity, &mut words);
-        Err(DictationError::DiarizationError(
-            "This build has no speaker diarization support.".into(),
-        ))
-    }
-    #[cfg(feature = "diarization")]
-    {
-        use sagascript_core::recording::meeting::RecordingMeetingInput;
-        use sagascript_core::recording::render_labelled;
-        use sagascript_core::recording::transcribe::{
-            diarize_track, has_signal, plain_track_segments, should_diarize_source,
-            transcribable_roles, transcribe_sources,
-        };
-
-        if !sagascript_core::diarization::model::all_models_downloaded() {
+        if separate_remote_speakers {
+            let _ = (folder, run, progress, glossary, model_identity, &mut words);
             return Err(DictationError::DiarizationError(
-                "Download the speaker diarization models before transcribing this recording."
-                    .into(),
+                "This build has no speaker diarization support.".into(),
             ));
         }
-        let decoder = decode_tracks(folder)?;
-        let mut roles = transcribable_roles(decoder.manifest());
-        // Process `system` before `mic` so we know whether `system` actually has
-        // signal before deciding whether to diarize `mic` (silent `system` in a
-        // room recording still diarizes `mic`).
-        roles.sort_by_key(|(_, source)| {
-            usize::from(*source != sagascript_core::recording::Source::Others)
-        });
-        let check = || run.check();
-        let mut meeting_input = model_identity.map(|_| RecordingMeetingInput::default());
-        let mut system_has_signal = false;
-        let mut result = transcribe_sources(
-            folder,
-            &roles,
-            &check,
-            |_| progress(PlainPhase::Decoding, None),
-            |source, samples| {
-                if let Some(input) = &mut meeting_input {
-                    input.add_track(source, samples, &check)?;
-                }
-                if !has_signal(samples)? {
-                    return Ok(Vec::new());
-                }
-                if source == sagascript_core::recording::Source::Others {
-                    system_has_signal = true;
-                }
-                if should_diarize_source(source, system_has_signal) {
-                    progress(PlainPhase::Preparing, None);
-                    diarize_track(samples, &check, || {
-                        progress(PlainPhase::Transcribing, None);
-                        words(samples)
-                    })
-                } else {
-                    progress(PlainPhase::Transcribing, None);
-                    Ok(plain_track_segments(words(samples)?))
-                }
-            },
-        )?;
-        if result.turns.is_empty() {
-            return Err(DictationError::NoAudioCaptured);
-        }
-        progress(PlainPhase::Finalizing, None);
-        for turn in &mut result.turns {
-            turn.text = glossary.correct_text(&turn.text).0;
-        }
-        let labels = ("Microphone", "System audio");
-        if let (Some(input), Some((language, model))) = (meeting_input, model_identity) {
-            let transcript = input.into_transcript(
-                decoder.manifest().recording_id.clone(),
-                language,
-                model,
-                result,
-                labels,
-            )?;
-            return Ok(PlainOutput::Meeting(Box::new(transcript)));
-        }
-        Ok(PlainOutput::Text(render_labelled(
-            &result.turns,
-            labels.0,
-            labels.1,
-        )))
     }
+    use sagascript_core::recording::meeting::RecordingMeetingInput;
+    use sagascript_core::recording::render_labelled;
+    use sagascript_core::recording::transcribe::{
+        has_signal, plain_track_segments, transcribable_roles, transcribe_sources,
+    };
+
+    let decoder = decode_tracks(folder)?;
+    let mut roles = transcribable_roles(decoder.manifest());
+    // Process `system` before `mic` so we know whether `system` actually has
+    // signal before deciding whether to diarize `mic` (silent `system` in a
+    // room recording still diarizes `mic` when speaker separation is enabled).
+    roles.sort_by_key(|(_, source)| {
+        usize::from(*source != sagascript_core::recording::Source::Others)
+    });
+    let track_count = roles.len().max(1);
+    let check = || run.check();
+    let mut meeting_input = model_identity.map(|_| RecordingMeetingInput::default());
+    let mut system_has_signal = false;
+    let mut track_index: usize = 0;
+    let mut result = transcribe_sources(
+        folder,
+        &roles,
+        &check,
+        |_| {
+            let base = if track_index == 0 { 2 } else { 52 };
+            progress(PlainPhase::Decoding, Some(base));
+        },
+        |source, samples| {
+            let current_index = track_index;
+            track_index += 1;
+            if let Some(input) = &mut meeting_input {
+                input.add_track(source, samples, &check)?;
+            }
+            if !has_signal(samples)? {
+                return Ok(Vec::new());
+            }
+            if source == sagascript_core::recording::Source::Others {
+                system_has_signal = true;
+            }
+            let diarize_this_track = separate_remote_speakers
+                && sagascript_core::recording::transcribe::should_diarize_source(
+                    source,
+                    system_has_signal,
+                );
+            let (diarize_range, transcribe_range) =
+                match (track_count, current_index, diarize_this_track) {
+                    (1, _, true) => (Some((5_u8, 45_u8)), (45_u8, 96_u8)),
+                    (1, _, false) => (None, (5_u8, 96_u8)),
+                    (_, 0, true) => (Some((5_u8, 45_u8)), (45_u8, 72_u8)),
+                    (_, 0, false) => (None, (5_u8, 52_u8)),
+                    (_, _, true) => (Some((52_u8, 76_u8)), (76_u8, 96_u8)),
+                    (_, _, false) => (
+                        None,
+                        (
+                            if separate_remote_speakers {
+                                72_u8
+                            } else {
+                                52_u8
+                            },
+                            96_u8,
+                        ),
+                    ),
+                };
+            #[cfg(feature = "diarization")]
+            if let Some((d_start, d_end)) = diarize_range {
+                if !sagascript_core::diarization::model::all_models_downloaded() {
+                    return Err(DictationError::DiarizationError(
+                        "Download the speaker diarization models before separating remote speakers."
+                            .into(),
+                    ));
+                }
+                progress(PlainPhase::Preparing, Some(d_start));
+                return sagascript_core::recording::transcribe::diarize_track_with_progress(
+                    samples,
+                    &check,
+                    |pct| {
+                        progress(
+                            PlainPhase::Preparing,
+                            Some(map_stage_percent(d_start, d_end, pct)),
+                        );
+                    },
+                    || {
+                        let (t_start, t_end) = transcribe_range;
+                        progress(PlainPhase::Transcribing, Some(t_start));
+                        words(samples, &|pct| {
+                            progress(
+                                PlainPhase::Transcribing,
+                                Some(map_stage_percent(t_start, t_end, pct)),
+                            );
+                        })
+                    },
+                );
+            }
+            #[cfg(not(feature = "diarization"))]
+            let _ = diarize_range;
+
+            let (t_start, t_end) = transcribe_range;
+            progress(PlainPhase::Transcribing, Some(t_start));
+            let timed_words = words(samples, &|pct| {
+                progress(
+                    PlainPhase::Transcribing,
+                    Some(map_stage_percent(t_start, t_end, pct)),
+                );
+            })?;
+            progress(PlainPhase::Transcribing, Some(t_end));
+            Ok(plain_track_segments(timed_words))
+        },
+    )?;
+    if result.turns.is_empty() {
+        return Err(DictationError::NoAudioCaptured);
+    }
+    progress(PlainPhase::Finalizing, Some(98));
+    for turn in &mut result.turns {
+        turn.text = glossary.correct_text(&turn.text).0;
+    }
+    let labels = ("Microphone", "System audio");
+    if let (Some(input), Some((language, model))) = (meeting_input, model_identity) {
+        let transcript = input.into_transcript(
+            decoder.manifest().recording_id.clone(),
+            language,
+            model,
+            result,
+            labels,
+        )?;
+        return Ok(PlainOutput::Meeting(Box::new(transcript)));
+    }
+    Ok(PlainOutput::Text(render_labelled(
+        &result.turns,
+        labels.0,
+        labels.1,
+    )))
 }
 
 /// The longest recording timeline decoded: a day of 16 kHz samples. A manifest
@@ -661,10 +759,16 @@ pub async fn transcribe(
         };
         let work = || -> Result<PlainOutput, DictationError> {
             run.check()?;
-            if let PlainInput::RecordingBySource(folder) | PlainInput::RecordingMeeting(folder) =
-                &input
+            if let PlainInput::RecordingBySource {
+                folder,
+                separate_remote_speakers,
+            }
+            | PlainInput::RecordingMeeting {
+                folder,
+                separate_remote_speakers,
+            } = &input
             {
-                let identity = matches!(input, PlainInput::RecordingMeeting(_))
+                let identity = matches!(input, PlainInput::RecordingMeeting { .. })
                     .then(|| (context.language.id(), context.model.id()));
                 progress(PlainPhase::Loading, None);
                 return backend.with_model(
@@ -678,19 +782,23 @@ pub async fn transcribe(
                             &progress,
                             &context.glossary,
                             identity,
-                            |audio| {
+                            *separate_remote_speakers,
+                            |audio, on_pct| {
                                 let timeout = Duration::from_secs(
                                     ((audio.len() / 16_000) as u64 * 6).max(60),
                                 );
                                 run.with_inference_deadline(timeout, || {
-                                    backend
+                                    on_pct(0);
+                                    let segs = backend
                                         .transcribe_sync_for_diarization_profiled_with_options(
                                             audio,
                                             context.language,
                                             context.options.prompt.as_deref(),
                                             &context.options,
                                         )
-                                        .map(|result| result.segments)
+                                        .map(|result| result.segments)?;
+                                    on_pct(100);
+                                    Ok(segs)
                                 })
                             },
                         )
@@ -829,7 +937,8 @@ fn load_auto_route_audio(
             let audio = decode_input_for_run(run, input, progress)?;
             Ok(AutoRouteAudio::Full(audio))
         }
-        PlainInput::RecordingBySource(folder) | PlainInput::RecordingMeeting(folder) => {
+        PlainInput::RecordingBySource { folder, .. }
+        | PlainInput::RecordingMeeting { folder, .. } => {
             let decoder = decode_tracks(folder)?;
             let roles =
                 sagascript_core::recording::transcribe::transcribable_roles(decoder.manifest());
@@ -877,21 +986,26 @@ fn run_auto_routed_pianissimo(
         backend.warm_up_with_cancel(&run.cancelled)?;
         run.check()?;
         match input {
-            PlainInput::RecordingBySource(folder) | PlainInput::RecordingMeeting(folder) => {
-                let review = matches!(input, PlainInput::RecordingMeeting(_));
+            PlainInput::RecordingBySource {
+                folder,
+                separate_remote_speakers,
+            }
+            | PlainInput::RecordingMeeting {
+                folder,
+                separate_remote_speakers,
+            } => {
+                let review = matches!(input, PlainInput::RecordingMeeting { .. });
                 transcribe_recording_sources(
                     folder,
                     run,
                     progress,
                     glossary,
                     review.then(|| (model.language().id(), model.id())),
-                    |audio| {
+                    *separate_remote_speakers,
+                    |audio, on_pct| {
                         run.with_inference_deadline(pianissimo_timeout(audio.len()), || {
-                            let result = backend.transcribe_with_cancel(
-                                audio,
-                                |pct| progress(PlainPhase::Transcribing, Some(pct)),
-                                &run.cancelled,
-                            )?;
+                            let result =
+                                backend.transcribe_with_cancel(audio, on_pct, &run.cancelled)?;
                             sagascript_core::recording::transcribe::pianissimo_word_times(&result)
                         })
                     },
@@ -936,25 +1050,44 @@ fn run_auto_routed_whisper(
     mut options: sagascript_core::transcription::TranscribeOptions,
     progress: &dyn Fn(PlainPhase, Option<u8>),
 ) -> Result<PlainOutput, DictationError> {
-    if let PlainInput::RecordingBySource(folder) | PlainInput::RecordingMeeting(folder) = input {
-        let identity =
-            matches!(input, PlainInput::RecordingMeeting(_)).then(|| (language.id(), model.id()));
+    if let PlainInput::RecordingBySource {
+        folder,
+        separate_remote_speakers,
+    }
+    | PlainInput::RecordingMeeting {
+        folder,
+        separate_remote_speakers,
+    } = input
+    {
+        let identity = matches!(input, PlainInput::RecordingMeeting { .. })
+            .then(|| (language.id(), model.id()));
         progress(PlainPhase::Loading, None);
         return backend.with_model(model, ContextProfile::for_diarization(true), |backend| {
             run.check()?;
-            transcribe_recording_sources(folder, run, progress, glossary, identity, |audio| {
-                let timeout = Duration::from_secs(((audio.len() / 16_000) as u64 * 6).max(60));
-                run.with_inference_deadline(timeout, || {
-                    backend
-                        .transcribe_sync_for_diarization_profiled_with_options(
-                            audio,
-                            language,
-                            options.prompt.as_deref(),
-                            &options,
-                        )
-                        .map(|result| result.segments)
-                })
-            })
+            transcribe_recording_sources(
+                folder,
+                run,
+                progress,
+                glossary,
+                identity,
+                *separate_remote_speakers,
+                |audio, on_pct| {
+                    let timeout = Duration::from_secs(((audio.len() / 16_000) as u64 * 6).max(60));
+                    run.with_inference_deadline(timeout, || {
+                        on_pct(0);
+                        let segs = backend
+                            .transcribe_sync_for_diarization_profiled_with_options(
+                                audio,
+                                language,
+                                options.prompt.as_deref(),
+                                &options,
+                            )
+                            .map(|result| result.segments)?;
+                        on_pct(100);
+                        Ok(segs)
+                    })
+                },
+            )
         });
     }
     let audio = decoded_audio.unwrap_or_default();

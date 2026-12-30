@@ -51,16 +51,30 @@ export async function recoverRecordings(): Promise<RecoveryNote[]> {
  * Hands the recording to file transcription. Resolves with the text when the
  * backend returns it; the window shows any other answer as "finished".
  */
-export async function transcribeRecording(folderName: string, language?: Language, runId?: string): Promise<string | null> {
+export async function transcribeRecording(
+  folderName: string,
+  language?: Language,
+  runId?: string,
+  separateRemoteSpeakers?: boolean,
+): Promise<string | null> {
   return invoke("transcribe_recording", {
     folderName,
     ...(language != null ? { language } : {}),
     ...(runId != null ? { runId } : {}),
+    ...(separateRemoteSpeakers != null ? { separateRemoteSpeakers } : {}),
   });
 }
 
-export async function transcribeRecordingMeeting(folderName: string, runId: string): Promise<MeetingReviewState> {
-  return invoke("transcribe_recording_meeting", { folderName, runId });
+export async function transcribeRecordingMeeting(
+  folderName: string,
+  runId: string,
+  separateRemoteSpeakers?: boolean,
+): Promise<MeetingReviewState> {
+  return invoke("transcribe_recording_meeting", {
+    folderName,
+    runId,
+    ...(separateRemoteSpeakers != null ? { separateRemoteSpeakers } : {}),
+  });
 }
 
 /** `path` null asks about the configured folder. */

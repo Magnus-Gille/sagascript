@@ -49,3 +49,17 @@ export function parseTranscriptLines(raw: string): TranscriptLine[] {
 
   return result;
 }
+
+/**
+ * Estimates remaining time from overall completion percent and elapsed seconds.
+ * Returns null until enough progress has accumulated to give a stable estimate.
+ */
+export function formatRemainingEstimate(percent: number | null, elapsedSeconds: number): string | null {
+  if (percent === null || !Number.isFinite(percent) || percent < 5 || percent >= 100) return null;
+  if (!Number.isFinite(elapsedSeconds) || elapsedSeconds < 2) return null;
+  const remaining = Math.max(1, Math.round((elapsedSeconds * (100 - percent)) / percent));
+  if (remaining < 60) return `~${remaining}s left`;
+  const minutes = Math.floor(remaining / 60);
+  const seconds = remaining % 60;
+  return `~${minutes}m ${seconds.toString().padStart(2, "0")}s left`;
+}
