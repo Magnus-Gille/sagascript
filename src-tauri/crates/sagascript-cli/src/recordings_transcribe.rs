@@ -315,15 +315,23 @@ fn transcribe_tracks(
     }
     let mut mic: Vec<SourceSegment> = Vec::new();
     let mut system: Vec<SourceSegment> = Vec::new();
-    for (role, source) in roles {
+    // Process `system` before `mic` so a silent `system` track still diarizes `mic`.
+    let mut ordered_roles: Vec<_> = roles.to_vec();
+    ordered_roles.sort_by_key(|(_, source)| usize::from(*source != Source::Others));
+    let mut system_has_signal = false;
+    for (role, source) in ordered_roles {
         crate::cancel::check()?;
         errln!(out, "Reading the {role} track...");
         let samples = track_samples(folder, role, &crate::cancel::check)?;
         if let Some(input) = meeting_input.as_deref_mut() {
-            input.add_track(*source, &samples, &crate::cancel::check)?;
+            input.add_track(source, &samples, &crate::cancel::check)?;
         }
         let segments = if has_signal(&samples)? {
-            let diarize_this_track = args.diarize && should_diarize_source(*source, roles);
+            if source == Source::Others {
+                system_has_signal = true;
+            }
+            let diarize_this_track =
+                args.diarize && should_diarize_source(source, system_has_signal);
             engine.track_segments(&samples, role, diarize_this_track, args.diarize, out)?
         } else {
             errln!(out, "The {role} track is silent; skipped.");
@@ -423,8 +431,8 @@ fn transcribe_tracks_with_aec(
         mic_has_signal
     };
     let mic = if mic_has_signal_after {
-        // Both tracks are present in AEC mode, so the local mic is not diarized.
-        engine.track_segments(&transcribe_mic, "mic", false, args.diarize, out)?
+        let diarize_mic = args.diarize && should_diarize_source(Source::Me, sys_has_signal);
+        engine.track_segments(&transcribe_mic, "mic", diarize_mic, args.diarize, out)?
     } else {
         errln!(out, "The mic track is silent; skipped.");
         Vec::new()

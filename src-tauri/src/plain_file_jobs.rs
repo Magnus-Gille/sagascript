@@ -378,9 +378,16 @@ fn transcribe_recording_sources(
             ));
         }
         let decoder = decode_tracks(folder)?;
-        let roles = transcribable_roles(decoder.manifest());
+        let mut roles = transcribable_roles(decoder.manifest());
+        // Process `system` before `mic` so we know whether `system` actually has
+        // signal before deciding whether to diarize `mic` (silent `system` in a
+        // room recording still diarizes `mic`).
+        roles.sort_by_key(|(_, source)| {
+            usize::from(*source != sagascript_core::recording::Source::Others)
+        });
         let check = || run.check();
         let mut meeting_input = model_identity.map(|_| RecordingMeetingInput::default());
+        let mut system_has_signal = false;
         let mut result = transcribe_sources(
             folder,
             &roles,
@@ -393,7 +400,10 @@ fn transcribe_recording_sources(
                 if !has_signal(samples)? {
                     return Ok(Vec::new());
                 }
-                if should_diarize_source(source, &roles) {
+                if source == sagascript_core::recording::Source::Others {
+                    system_has_signal = true;
+                }
+                if should_diarize_source(source, system_has_signal) {
                     progress(PlainPhase::Preparing, None);
                     diarize_track(samples, &check, || {
                         progress(PlainPhase::Transcribing, None);

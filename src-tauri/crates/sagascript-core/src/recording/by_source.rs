@@ -154,7 +154,7 @@ const SENTENCE_PAUSE_SECONDS: f64 = 0.2;
 const MAX_SEGMENT_SECONDS: f64 = 15.0;
 
 fn ends_sentence(text: &str) -> bool {
-    let trimmed = text.trim_end_matches(['"', '\'', '”', '’', ')', ']']);
+    let trimmed = text.trim_end_matches(['"', '\'', '”', '’', '»', ')', ']']);
     trimmed.ends_with(['.', '?', '!', '…'])
 }
 

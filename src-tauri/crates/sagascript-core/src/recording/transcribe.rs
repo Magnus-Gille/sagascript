@@ -120,20 +120,20 @@ pub fn pianissimo_word_times(
     Ok(words)
 }
 
-/// Whether `source` should run speaker diarization when transcribing `roles`.
+/// Whether `source` should run speaker diarization given whether the `system`
+/// track actually has audio signal.
 ///
-/// In a two-track recording (`mic` + `system`), the microphone captures the
-/// local user alone (`Source::Me`), so running pyannote diarization on `mic`
-/// only risks splitting one voice into `Microphone 1` / `Microphone 2`
-/// mid-sentence. Only the `system` track (remote participants) needs
-/// diarization. A single-track recording (e.g. a room microphone with no
-/// `system` track) still diarizes `mic`.
-pub fn should_diarize_source(source: Source, roles: &[(&str, Source)]) -> bool {
+/// In a two-track recording where `system` has audio (`system_has_signal`),
+/// the microphone captures the local user alone (`Source::Me`), so running
+/// pyannote diarization on `mic` only risks splitting one voice into
+/// `Microphone 1` / `Microphone 2` mid-sentence. Only the `system` track
+/// (remote participants) needs diarization. When there is no `system` track or
+/// the `system` track is silent (e.g. an in-person room recording with "Both"
+/// left enabled), `mic` still diarizes.
+pub fn should_diarize_source(source: Source, system_has_signal: bool) -> bool {
     match source {
         Source::Others => true,
-        Source::Me => !roles
-            .iter()
-            .any(|(_, role_source)| *role_source == Source::Others),
+        Source::Me => !system_has_signal,
     }
 }
 
@@ -201,13 +201,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn should_diarize_source_skips_mic_when_system_track_is_present() {
-        let two_track = [("mic", Source::Me), ("system", Source::Others)];
-        assert!(!should_diarize_source(Source::Me, &two_track));
-        assert!(should_diarize_source(Source::Others, &two_track));
+    fn should_diarize_source_skips_mic_only_when_system_has_signal() {
+        assert!(!should_diarize_source(Source::Me, true));
+        assert!(should_diarize_source(Source::Others, true));
 
-        let mic_only = [("mic", Source::Me)];
-        assert!(should_diarize_source(Source::Me, &mic_only));
+        // Silent or absent system track (e.g. in-person room recording): still diarize mic.
+        assert!(should_diarize_source(Source::Me, false));
+        assert!(should_diarize_source(Source::Others, false));
     }
 
     #[test]
