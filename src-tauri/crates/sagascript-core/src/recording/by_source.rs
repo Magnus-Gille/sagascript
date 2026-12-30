@@ -141,10 +141,22 @@ pub struct TimedWord {
     pub end: f64,
 }
 
-/// A pause this long between two words ends a segment.
-const PAUSE_SECONDS: f64 = 1.0;
+/// A pause this long between two words ends a candidate segment. Adjacent
+/// same-source turns without another source in between are still rejoined by
+/// [`merge_by_source`] up to [`JOIN_GAP_SECONDS`], so keeping this short lets
+/// cross-track replies interleave cleanly without fragmenting monologues.
+const PAUSE_SECONDS: f64 = 0.5;
+/// After sentence-ending punctuation, a shorter pause ends a candidate segment
+/// so an answer after a short question on the other track never glues onto the
+/// preceding sentence and sorts before the question.
+const SENTENCE_PAUSE_SECONDS: f64 = 0.2;
 /// A segment never runs longer than this; it is cut at the next word.
 const MAX_SEGMENT_SECONDS: f64 = 15.0;
+
+fn ends_sentence(text: &str) -> bool {
+    let trimmed = text.trim_end_matches(['"', '\'', '”', '’', ')', ']']);
+    trimmed.ends_with(['.', '?', '!', '…'])
+}
 
 /// Group the words of an engine that reports words but no segments (Pianissimo)
 /// into segments: a new one starts after a pause or when the current one has
@@ -174,6 +186,8 @@ impl SourceSegment {
                 Some(mut seg)
                     if seg.speaker == speaker
                         && start - seg.end < PAUSE_SECONDS
+                        && (!ends_sentence(&seg.text)
+                            || start - seg.end < SENTENCE_PAUSE_SECONDS)
                         && end - seg.start <= MAX_SEGMENT_SECONDS =>
                 {
                     seg.end = seg.end.max(end);
@@ -484,6 +498,48 @@ mod tests {
     fn no_words_give_no_segments() {
         assert!(segments_from_words(&[]).is_empty());
         assert!(segments_from_words(&[word("  ", 0.0, 1.0)]).is_empty());
+    }
+
+    #[test]
+    fn sentence_boundary_pause_splits_before_cross_track_merge() {
+        let mic = SourceSegment::group_words([
+            (1.0, 1.3, "Du", None),
+            (1.3, 1.5, "får", None),
+            (1.5, 1.8, "ställa", None),
+            (1.8, 2.0, "den", None),
+            (2.0, 2.3, "frågan.", None),
+            // 0.35s gap after sentence end while the other track asks a short question.
+            (2.65, 2.9, "Nej,", None),
+            (2.9, 3.1, "inte", None),
+            (3.1, 3.3, "för", None),
+            (3.3, 3.7, "mobil.", None),
+        ]);
+        let system = [seg(2.4, 2.6, "Finns det för Android?")];
+
+        let merged = merge_by_source(&mic, &system);
+        assert_eq!(sources(&merged), [Source::Me, Source::Others, Source::Me]);
+        assert_eq!(merged.turns[0].text, "Du får ställa den frågan.");
+        assert_eq!(merged.turns[1].text, "Finns det för Android?");
+        assert_eq!(merged.turns[2].text, "Nej, inte för mobil.");
+    }
+
+    #[test]
+    fn short_pause_splits_for_interleaving_but_rejoins_when_uninterrupted() {
+        let mic = SourceSegment::group_words([
+            (0.0, 0.4, "första", None),
+            (1.0, 1.4, "andra", None), // 0.6s gap >= PAUSE_SECONDS, <= JOIN_GAP_SECONDS
+        ]);
+        assert_eq!(mic.len(), 2);
+
+        let uninterrupted = merge_by_source(&mic, &[]);
+        assert_eq!(uninterrupted.turns.len(), 1);
+        assert_eq!(uninterrupted.turns[0].text, "första andra");
+
+        let interleaved = merge_by_source(&mic, &[seg(0.5, 0.9, "fråga")]);
+        assert_eq!(
+            sources(&interleaved),
+            [Source::Me, Source::Others, Source::Me]
+        );
     }
 
     #[test]

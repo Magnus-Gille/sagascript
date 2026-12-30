@@ -120,6 +120,33 @@ pub fn pianissimo_word_times(
     Ok(words)
 }
 
+/// Whether `source` should run speaker diarization when transcribing `roles`.
+///
+/// In a two-track recording (`mic` + `system`), the microphone captures the
+/// local user alone (`Source::Me`), so running pyannote diarization on `mic`
+/// only risks splitting one voice into `Microphone 1` / `Microphone 2`
+/// mid-sentence. Only the `system` track (remote participants) needs
+/// diarization. A single-track recording (e.g. a room microphone with no
+/// `system` track) still diarizes `mic`.
+pub fn should_diarize_source(source: Source, roles: &[(&str, Source)]) -> bool {
+    match source {
+        Source::Others => true,
+        Source::Me => !roles
+            .iter()
+            .any(|(_, role_source)| *role_source == Source::Others),
+    }
+}
+
+/// Group timed words of one un-diarized track (such as the local microphone in
+/// a two-track recording) into source segments without speaker numbers.
+pub fn plain_track_segments(words: Vec<(f64, f64, String)>) -> Vec<SourceSegment> {
+    SourceSegment::group_words(
+        words
+            .iter()
+            .map(|(start, end, text)| (*start, *end, text.as_str(), None)),
+    )
+}
+
 /// Analyze one track before asking the speech engine for its timed words.
 /// Run these phases sequentially so they don't compete for memory on long recordings.
 #[cfg(feature = "diarization")]
@@ -172,6 +199,25 @@ pub(crate) fn attribute_track(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_diarize_source_skips_mic_when_system_track_is_present() {
+        let two_track = [("mic", Source::Me), ("system", Source::Others)];
+        assert!(!should_diarize_source(Source::Me, &two_track));
+        assert!(should_diarize_source(Source::Others, &two_track));
+
+        let mic_only = [("mic", Source::Me)];
+        assert!(should_diarize_source(Source::Me, &mic_only));
+    }
+
+    #[test]
+    fn plain_track_segments_groups_words_without_speaker_numbers() {
+        let segments =
+            plain_track_segments(vec![(0.0, 0.3, "Hej".into()), (0.35, 0.7, "där.".into())]);
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].speaker, None);
+        assert_eq!(segments[0].text, "Hej där.");
+    }
 
     #[test]
     fn reading_one_source_preserves_its_offset_without_opening_the_other() {

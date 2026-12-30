@@ -367,7 +367,8 @@ fn transcribe_recording_sources(
         use sagascript_core::recording::meeting::RecordingMeetingInput;
         use sagascript_core::recording::render_labelled;
         use sagascript_core::recording::transcribe::{
-            diarize_track, has_signal, transcribable_roles, transcribe_sources,
+            diarize_track, has_signal, plain_track_segments, should_diarize_source,
+            transcribable_roles, transcribe_sources,
         };
 
         if !sagascript_core::diarization::model::all_models_downloaded() {
@@ -392,11 +393,16 @@ fn transcribe_recording_sources(
                 if !has_signal(samples)? {
                     return Ok(Vec::new());
                 }
-                progress(PlainPhase::Preparing, None);
-                diarize_track(samples, &check, || {
+                if should_diarize_source(source, &roles) {
+                    progress(PlainPhase::Preparing, None);
+                    diarize_track(samples, &check, || {
+                        progress(PlainPhase::Transcribing, None);
+                        words(samples)
+                    })
+                } else {
                     progress(PlainPhase::Transcribing, None);
-                    words(samples)
-                })
+                    Ok(plain_track_segments(words(samples)?))
+                }
             },
         )?;
         if result.turns.is_empty() {
