@@ -346,15 +346,15 @@ pub(super) fn coverage_segments_from_words(
 /// checks, host start, dictionary boost, cancellation hook and warm-up as a plain
 /// Pianissimo batch, in that order, and none of them before the checks passed.
 #[cfg(feature = "diarization")]
-pub(super) fn with_pianissimo_words(
+pub(super) fn with_pianissimo_words<T>(
     batch: &PianissimoBatch<'_>,
     host: &dyn PianissimoHost,
     canceller: &Canceller,
     out: &Out,
     body: impl FnOnce(
         &dyn sagascript_core::meeting::pipeline::diarize::DiarizationWordSource,
-    ) -> Result<(), DictationError>,
-) -> Result<(), DictationError> {
+    ) -> Result<T, DictationError>,
+) -> Result<T, DictationError> {
     let PianissimoBatch {
         model,
         args,

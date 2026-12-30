@@ -267,6 +267,60 @@ fn run_auto_routed_batch(
                 &|| services.canceller.check(),
             )?;
             match decision.model {
+                #[cfg(feature = "diarization")]
+                FileModel::Pianissimo(model) if args.diarize || args.meeting_json => {
+                    let single_file = [file.to_path_buf()];
+                    let p_batch = PianissimoBatch {
+                        model,
+                        args,
+                        files: &single_file,
+                        language: decision.effective_language,
+                        glossary,
+                        default_boost: stored.pianissimo_glossary_boost,
+                        clipboard,
+                    };
+                    let mut output = with_pianissimo_words(
+                        &p_batch,
+                        &InstalledPianissimo,
+                        services.canceller,
+                        out,
+                        |words| {
+                            let mut model_loaded = false;
+                            transcribe_file(
+                                &FileRequest {
+                                    options: &options,
+                                    file,
+                                    stored,
+                                    language: decision.effective_language,
+                                    // Never read: Pianissimo supplies the words.
+                                    model: WhisperModel::KbWhisperBase,
+                                    glossary,
+                                    correction_vocabulary: &[],
+                                    control: None,
+                                },
+                                Services {
+                                    words: Some(words),
+                                    ..services
+                                },
+                                &mut model_loaded,
+                                out,
+                            )
+                        },
+                    )?;
+                    if let Some(detected) = decision.detected_language.as_ref() {
+                        if let Some(obj) = output.json.as_object_mut() {
+                            if obj
+                                .get("detected_language")
+                                .is_none_or(serde_json::Value::is_null)
+                            {
+                                if let Ok(value) = serde_json::to_value(detected) {
+                                    obj.insert("detected_language".to_string(), value);
+                                }
+                            }
+                        }
+                    }
+                    Ok(output)
+                }
                 FileModel::Pianissimo(model) => run_pianissimo_file(
                     RoutedPianissimoFile {
                         model,

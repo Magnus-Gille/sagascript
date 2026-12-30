@@ -117,18 +117,12 @@ pub(super) fn plan_run_with(
             "--correct-names is not available with --diarize or --meeting-json".to_string(),
         ));
     }
-    let needs_whisper = wants_diarization
-        || args.vad
-        || args.beam_size.is_some()
-        || args.parallel.is_some()
-        || args.correct_hints
-        || args.prompt.is_some()
-        || args.prompt_file.is_some();
-
     #[cfg(feature = "diarization")]
-    let has_diarize_cache = args.diarize && args.diarize_cache.is_some();
+    let has_diarize_cache = wants_diarization && args.diarize_cache.is_some();
     #[cfg(not(feature = "diarization"))]
     let has_diarize_cache = false;
+
+    let needs_whisper = needs_whisper_for_args(args, has_diarize_cache);
 
     let explicit_auto = args.language.is_some() && language == Language::Auto;
     if should_auto_route_file(&stored, args.profile.as_deref(), explicit_auto)
@@ -238,5 +232,72 @@ pub(super) fn file_options(args: &TranscribeArgs) -> FileOptions {
             speaker_count: args.speaker_count.into(),
             meeting_json: args.meeting_json,
         }),
+    }
+}
+
+/// Returns whether the CLI flags require Whisper-only capabilities that
+/// Pianissimo does not support. Plain `--diarize` and `--meeting-json` are
+/// supported by Pianissimo in one pass (SAGA-591), so they do not force
+/// Whisper unless combined with a Whisper-only option like `--diarize-cache`.
+fn needs_whisper_for_args(args: &TranscribeArgs, has_diarize_cache: bool) -> bool {
+    has_diarize_cache
+        || args.vad
+        || args.beam_size.is_some()
+        || args.parallel.is_some()
+        || args.correct_hints
+        || args.prompt.is_some()
+        || args.prompt_file.is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct TestCli {
+        #[command(flatten)]
+        args: TranscribeArgs,
+    }
+
+    fn parse(flags: &[&str]) -> TranscribeArgs {
+        let mut argv = vec!["transcribe"];
+        argv.extend_from_slice(flags);
+        argv.push("input.wav");
+        TestCli::parse_from(argv).args
+    }
+
+    #[test]
+    fn diarization_without_whisper_only_flags_allows_pianissimo_default() {
+        assert!(!needs_whisper_for_args(&parse(&[]), false));
+
+        #[cfg(feature = "diarization")]
+        {
+            assert!(!needs_whisper_for_args(&parse(&["--diarize"]), false));
+            assert!(!needs_whisper_for_args(
+                &parse(&["--diarize", "--meeting-json"]),
+                false
+            ));
+            // --diarize-cache forces Whisper
+            let cached = parse(&["--diarize", "--diarize-cache", "cache.json"]);
+            assert!(needs_whisper_for_args(&cached, true));
+        }
+    }
+
+    #[test]
+    fn whisper_only_flags_force_whisper_even_with_diarization() {
+        assert!(needs_whisper_for_args(&parse(&["--vad"]), false));
+        assert!(needs_whisper_for_args(&parse(&["--beam", "5"]), false));
+        assert!(needs_whisper_for_args(&parse(&["--parallel", "2"]), false));
+        assert!(needs_whisper_for_args(
+            &parse(&["--correct-hints", "--json"]),
+            false
+        ));
+        assert!(needs_whisper_for_args(&parse(&["--prompt", "term"]), false));
+        assert!(needs_whisper_for_args(
+            &parse(&["--prompt-file", "hints.txt"]),
+            false
+        ));
     }
 }
