@@ -373,12 +373,44 @@ mod word_grouping_edge_tests {
     fn coverage_text_strips_timestamps_inside_the_text_and_trims_only_the_ends() {
         assert_eq!(meaningful_coverage_text(b""), None);
         assert_eq!(
+            meaningful_coverage_text(b"<|nospeech|> hallucinated silence"),
+            None
+        );
+        assert_eq!(
             meaningful_coverage_text(b" a <|0.00|> b "),
             Some("a  b".to_string())
         );
         assert_eq!(
             meaningful_coverage_text(b"caf\xc3"),
             Some("caf\u{FFFD}".to_string())
+        );
+    }
+
+    #[test]
+    fn bpe_split_special_and_timestamp_tokens_are_stripped_from_assembled_words() {
+        let tokens = [
+            // "<|nospeech|>" split across 4 BPE tokens
+            tok(" <", 0.5),
+            tok("|", 0.5),
+            tok("nospeech", 0.5),
+            tok("|>", 0.5),
+            // "<|36.08|>" split across BPE tokens
+            tok(" <", 36.08),
+            tok("|", 36.08),
+            tok("36.08", 36.08),
+            tok("|>", 36.08),
+            // Timestamp glued to a real word via BPE split
+            tok(" <", 36.5),
+            tok("|", 36.5),
+            tok("36.50", 36.5),
+            tok("|>", 36.5),
+            tok("Hej", 36.6),
+            tok(" världen", 37.0),
+        ];
+
+        assert_eq!(
+            group_tokens_into_words(&tokens),
+            owned(&[(36.5, 36.6, "Hej"), (37.0, 37.0, "världen")])
         );
     }
 }
