@@ -641,7 +641,7 @@ describe("recordings", () => {
     await user.click(screen.getByRole("button", { name: "Transcribe Talk" }));
     const transcript = await screen.findByRole("region", { name: "Transcript: Talk" });
     expect(transcript).toHaveTextContent("Hello from the recording.");
-    expect(backend.callsTo("transcribe_recording")).toEqual([{ folderName: talk.folder_name }]);
+    expect(backend.callsTo("transcribe_recording")).toEqual([{ folderName: talk.folder_name, runId: expect.any(String) }]);
 
     listed = [];
     await user.click(screen.getByRole("button", { name: /Move to Trash: Talk/ }));
@@ -658,7 +658,58 @@ describe("recordings", () => {
     await user.selectOptions(select, "auto");
     await user.click(screen.getByRole("button", { name: "Transcribe Talk" }));
     await screen.findByRole("region", { name: "Transcript: Talk" });
-    expect(backend.callsTo("transcribe_recording")).toEqual([{ folderName: talk.folder_name, language: "auto" }]);
+    expect(backend.callsTo("transcribe_recording")).toEqual([
+      { folderName: talk.folder_name, language: "auto", runId: expect.any(String) },
+    ]);
+  });
+
+  test("shows live transcription progress with percentage and supports cancelling", async () => {
+    let finishCancellation: () => void = () => {
+      throw new Error("Transcription has not started");
+    };
+    const backend = recorderBackend({
+      list_recordings: () => [talk],
+      transcribe_recording: () =>
+        new Promise((_resolve, reject) => {
+          finishCancellation = () => reject(backendError("cancelled", "Cancelled."));
+        }),
+      cancel_file_transcription: () => true,
+    });
+    const user = await renderRecord(backend);
+    const transcribeButton = await screen.findByRole("button", { name: "Transcribe Talk" });
+    await user.click(transcribeButton);
+
+    const { runId } = backend.callsTo("transcribe_recording")[0] as { runId: string };
+    backend.ipc.emit("plain-transcription-progress", { runId, phase: "transcribing", percent: 42 });
+
+    expect(await screen.findByText("Transcribing speech…")).toBeVisible();
+    const bar = screen.getByRole("progressbar", { name: "Transcription progress: Talk" });
+    expect(bar).toHaveAttribute("aria-valuenow", "42");
+    expect(screen.getByText(/42%/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Cancel transcription" }));
+    expect(backend.callsTo("cancel_file_transcription")).toEqual([{ runId }]);
+    expect(screen.getByText("Cancelling transcription…")).toBeVisible();
+
+    finishCancellation();
+    await waitFor(() => expect(transcribeButton).toBeEnabled());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("renders colour-coded speaker turns in the recording transcript", async () => {
+    const backend = recorderBackend({
+      list_recordings: () => [talk],
+      transcribe_recording: () => "System audio 1: First point\nSystem audio 2: Second point\nMicrophone 1: My reply",
+    });
+    const user = await renderRecord(backend);
+
+    await user.click(await screen.findByRole("button", { name: "Transcribe Talk" }));
+    const transcript = await screen.findByRole("region", { name: "Transcript: Talk" });
+    expect(within(transcript).getByText("System audio 1:")).toBeVisible();
+    expect(within(transcript).getByText("System audio 2:")).toBeVisible();
+    expect(within(transcript).getByText("Microphone 1:")).toBeVisible();
+    expect(transcript).toHaveTextContent("First point");
+    expect(transcript).toHaveTextContent("My reply");
   });
 
   test("reviews and exports a recording with a local and two remote speakers", async () => {

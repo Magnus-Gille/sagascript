@@ -29,6 +29,7 @@
   } from "./record-api";
   import RecordSourcePicker from "./RecordSourcePicker.svelte";
   import { RECORDING_PLAYBACK_FALLBACK, recordingAudioUrl } from "./record-playback";
+  import { parseTranscriptLines } from "./record-transcript";
   import {
     canStart,
     canStop,
@@ -107,6 +108,15 @@
   /** Transcribed text per recording folder; "" when the backend returned none. */
   let transcripts = $state<Record<string, string>>({});
   let transcribeLanguage = $state<"" | "auto">("");
+  const transcribePhaseLabels: Record<PlainTranscriptionPhase, string> = {
+    decoding: "Reading audio",
+    resampling: "Reading audio",
+    loading: "Loading speech model",
+    preparing: "Preparing transcription",
+    encoding: "Preparing speech analysis",
+    transcribing: "Transcribing speech",
+    finalizing: "Finishing transcription",
+  };
   const reviewPhaseLabels: Record<PlainTranscriptionPhase, string> = {
     decoding: "Reading audio",
     resampling: "Reading audio",
@@ -116,9 +126,23 @@
     transcribing: "Transcribing speech",
     finalizing: "Finishing meeting review",
   };
-  let reviewRun = $state<{ id: string; name: string; phase: PlainTranscriptionPhase | null; submitted: boolean } | null>(null);
+  type ActiveRun = {
+    id: string;
+    folderName: string;
+    name: string;
+    phase: PlainTranscriptionPhase | null;
+    percent: number | null;
+    startedAt: number;
+    elapsedSeconds: number;
+    submitted: boolean;
+  };
+  let transcribeRun = $state<ActiveRun | null>(null);
+  let transcribeProgress: Subscription | undefined;
+  let transcribeCancelling = $state(false);
+  let reviewRun = $state<ActiveRun | null>(null);
   let reviewProgress: Subscription | undefined;
   let reviewCancelling = $state(false);
+  let progressTimer: ReturnType<typeof setInterval> | undefined;
   let meetingReview = $state.raw<{ id: string; name: string; state: MeetingReviewState; launcher: HTMLButtonElement } | null>(null);
   let reviewPanel = $state<{ checkUpdatePreparation(): void }>();
   let playing = $state<string | null>(null);
@@ -279,8 +303,14 @@
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       disposed = true;
+      transcribeProgress?.dispose();
+      transcribeProgress = undefined;
       reviewProgress?.dispose();
       reviewProgress = undefined;
+      if (progressTimer !== undefined) {
+        clearInterval(progressTimer);
+        progressTimer = undefined;
+      }
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
@@ -410,11 +440,80 @@
 
   const revealIt = (recording: RecordingSummary) => run(recording, "reveal", () => revealRecording(recording.folder_name));
 
-  const transcribeIt = (recording: RecordingSummary) =>
-    run(recording, "transcribe", async () => {
-      const text = await transcribeRecording(recording.folder_name, transcribeLanguage === "auto" ? "auto" : undefined);
-      transcripts[recording.folder_name] = typeof text === "string" ? text : "";
+  function startProgressTimer() {
+    if (progressTimer !== undefined) return;
+    progressTimer = setInterval(() => {
+      const now = Date.now();
+      if (transcribeRun) transcribeRun.elapsedSeconds = Math.max(0, Math.floor((now - transcribeRun.startedAt) / 1000));
+      if (reviewRun) reviewRun.elapsedSeconds = Math.max(0, Math.floor((now - reviewRun.startedAt) / 1000));
+    }, 1000);
+  }
+
+  function stopProgressTimerIfIdle() {
+    if (!transcribeRun && !reviewRun && progressTimer !== undefined) {
+      clearInterval(progressTimer);
+      progressTimer = undefined;
+    }
+  }
+
+  const transcribeIt = (recording: RecordingSummary) => {
+    if (transcribeRun || reviewRun) return;
+    return run(recording, "transcribe", async () => {
+      statusMessage = "";
+      const id = crypto.randomUUID();
+      const name = nameOf(recording);
+      transcribeRun = {
+        id,
+        folderName: recording.folder_name,
+        name,
+        phase: null,
+        percent: null,
+        startedAt: Date.now(),
+        elapsedSeconds: 0,
+        submitted: false,
+      };
+      startProgressTimer();
+      const progress = subscribeTauriEvent("plain-transcription-progress", (event) => {
+        if (event.runId === id && transcribeRun?.id === id) {
+          transcribeRun.phase = event.phase;
+          transcribeRun.percent = typeof event.percent === "number" ? Math.max(0, Math.min(100, Math.round(event.percent))) : null;
+        }
+      });
+      transcribeProgress = progress;
+      try {
+        await progress.ready.catch(() => undefined);
+        if (transcribeProgress !== progress || transcribeRun?.id !== id || transcribeCancelling || updatePreparing) return;
+        transcribeRun.submitted = true;
+        const text = await transcribeRecording(recording.folder_name, transcribeLanguage === "auto" ? "auto" : undefined, id);
+        if (transcribeProgress !== progress) return;
+        transcripts[recording.folder_name] = typeof text === "string" ? text : "";
+        if (transcribeCancelling) statusMessage = "Transcription finished before cancellation took effect.";
+      } catch (error) {
+        if (toRecorderError(error).code !== "cancelled") throw error;
+      } finally {
+        progress.dispose();
+        transcribeProgress = undefined;
+        transcribeRun = null;
+        transcribeCancelling = false;
+        stopProgressTimerIfIdle();
+      }
     });
+  };
+
+  async function cancelTranscribe() {
+    if (!transcribeRun || transcribeCancelling) return;
+    const { id, submitted } = transcribeRun;
+    transcribeCancelling = true;
+    if (!submitted) return;
+    try {
+      await cancelFileTranscription(id);
+    } catch (error) {
+      if (transcribeRun?.id === id) {
+        transcribeCancelling = false;
+        fail(error);
+      }
+    }
+  }
 
   export function prepareUpdateRecovery(): void {
     if (reviewRun || (meetingReview && !reviewPanel)) {
@@ -424,14 +523,27 @@
   }
 
   function reviewIt(recording: RecordingSummary, launcher: HTMLButtonElement) {
-    if (updatePreparing || reviewRun || meetingReview) return;
+    if (updatePreparing || transcribeRun || reviewRun || meetingReview) return;
     return run(recording, "review", async () => {
       statusMessage = "";
       const id = crypto.randomUUID();
       const name = nameOf(recording);
-      reviewRun = { id, name, phase: null, submitted: false };
+      reviewRun = {
+        id,
+        folderName: recording.folder_name,
+        name,
+        phase: null,
+        percent: null,
+        startedAt: Date.now(),
+        elapsedSeconds: 0,
+        submitted: false,
+      };
+      startProgressTimer();
       const progress = subscribeTauriEvent("plain-transcription-progress", (event) => {
-        if (event.runId === id && reviewRun?.id === id) reviewRun.phase = event.phase;
+        if (event.runId === id && reviewRun?.id === id) {
+          reviewRun.phase = event.phase;
+          reviewRun.percent = typeof event.percent === "number" ? Math.max(0, Math.min(100, Math.round(event.percent))) : null;
+        }
       });
       reviewProgress = progress;
       try {
@@ -449,6 +561,7 @@
         reviewProgress = undefined;
         reviewRun = null;
         reviewCancelling = false;
+        stopProgressTimerIfIdle();
       }
     });
   }
@@ -537,7 +650,7 @@
         type="button"
         class="secondary"
         aria-label="Transcribe {name}"
-        disabled={Boolean(working) || Boolean(reviewRun)}
+        disabled={Boolean(working || transcribeRun || reviewRun)}
         onclick={() => void transcribeIt(recording)}
       >
         {working === "transcribe" ? "Transcribing…" : "Transcribe"}
@@ -547,7 +660,7 @@
           type="button"
           class="secondary"
           aria-label="Review meeting: {name}"
-          disabled={updatePreparing || Boolean(working || reviewRun || meetingReview)}
+          disabled={updatePreparing || Boolean(working || transcribeRun || reviewRun || meetingReview)}
           onclick={(event) => void reviewIt(recording, event.currentTarget)}
         >
           Review meeting
@@ -558,6 +671,42 @@
       {trash}
     </button>
   </div>
+  {#if transcribeRun?.folderName === recording.folder_name}
+    {@const activeTranscribe = transcribeRun}
+    <div class="progress-panel">
+      <div class="progress-head">
+        <span class="spinner" aria-hidden="true"></span>
+        <p class="progress-label" role="status">
+          {transcribeCancelling
+            ? "Cancelling transcription…"
+            : `${activeTranscribe.phase ? transcribePhaseLabels[activeTranscribe.phase] : "Starting transcription"}…`}
+        </p>
+        <span class="progress-meta">
+          {#if activeTranscribe.percent !== null}{activeTranscribe.percent}% ·
+          {/if}{formatDuration(activeTranscribe.elapsedSeconds)}
+        </span>
+      </div>
+      <div
+        class="progress-track"
+        role="progressbar"
+        aria-label="Transcription progress: {name}"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={activeTranscribe.percent ?? undefined}
+      >
+        <div
+          class="progress-fill"
+          class:indeterminate={activeTranscribe.percent === null}
+          style:width={activeTranscribe.percent !== null ? `${activeTranscribe.percent}%` : undefined}
+        ></div>
+      </div>
+      <div class="actions">
+        <button type="button" class="secondary" disabled={transcribeCancelling} onclick={() => void cancelTranscribe()}>
+          Cancel transcription
+        </button>
+      </div>
+    </div>
+  {/if}
   {#if recording.playable}
     {#if playbackFallback}
       <p class="muted">Playback not verified, use Reveal.</p>
@@ -589,7 +738,19 @@
   {/if}
   {#if recording.folder_name in transcripts}
     {#if transcripts[recording.folder_name]}
-      <div class="transcript" role="region" aria-label="Transcript: {name}">{transcripts[recording.folder_name]}</div>
+      {@const lines = parseTranscriptLines(transcripts[recording.folder_name])}
+      <div class="transcript" role="region" aria-label="Transcript: {name}">
+        {#each lines as line, index (index)}
+          {#if line.speaker !== null}
+            <div class="transcript-turn speaker-color-{line.colorIndex}">
+              <span class="speaker-label">{line.speaker}:</span>
+              <span class="turn-text"> {line.text}</span>
+            </div>
+          {:else}
+            <p class="transcript-plain">{line.text}</p>
+          {/if}
+        {/each}
+      </div>
     {:else}
       <p class="muted" role="status">Transcription finished.</p>
     {/if}
@@ -758,13 +919,36 @@
   <div class="status" role="status" aria-label="Last action" aria-live="polite">{statusMessage}</div>
 
   {#if reviewRun}
-    <div class="actions">
-      <p role="status">
-        {reviewCancelling
-          ? "Cancelling review…"
-          : `${reviewRun.phase ? reviewPhaseLabels[reviewRun.phase] : "Preparing meeting review"} for ${reviewRun.name}…`}
-      </p>
-      <button type="button" class="secondary" disabled={reviewCancelling} onclick={() => void cancelReview()}> Cancel review </button>
+    <div class="progress-panel">
+      <div class="progress-head">
+        <span class="spinner" aria-hidden="true"></span>
+        <p class="progress-label" role="status">
+          {reviewCancelling
+            ? "Cancelling review…"
+            : `${reviewRun.phase ? reviewPhaseLabels[reviewRun.phase] : "Preparing meeting review"} for ${reviewRun.name}…`}
+        </p>
+        <span class="progress-meta">
+          {#if reviewRun.percent !== null}{reviewRun.percent}% ·
+          {/if}{formatDuration(reviewRun.elapsedSeconds)}
+        </span>
+      </div>
+      <div
+        class="progress-track"
+        role="progressbar"
+        aria-label="Meeting review progress: {reviewRun.name}"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={reviewRun.percent ?? undefined}
+      >
+        <div
+          class="progress-fill"
+          class:indeterminate={reviewRun.percent === null}
+          style:width={reviewRun.percent !== null ? `${reviewRun.percent}%` : undefined}
+        ></div>
+      </div>
+      <div class="actions">
+        <button type="button" class="secondary" disabled={reviewCancelling} onclick={() => void cancelReview()}> Cancel review </button>
+      </div>
     </div>
   {/if}
 
@@ -1096,14 +1280,95 @@
   }
 
   .transcript {
-    white-space: pre-wrap;
     user-select: text;
-    max-height: 180px;
+    max-height: 320px;
     overflow-y: auto;
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 8px 10px;
+    padding: 12px 14px;
     background: var(--bg-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+
+  .transcript-plain {
+    white-space: pre-wrap;
+    margin: 0;
+  }
+
+  .transcript-plain {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+
+  .transcript-turn {
+    padding: 6px 10px;
+    border-left: 3px solid var(--speaker-color, var(--border));
+    border-radius: 0 6px 6px 0;
+    background: color-mix(in srgb, var(--speaker-color, transparent) 8%, transparent);
+    white-space: pre-wrap;
+  }
+
+  .speaker-label {
+    font-weight: 600;
+    color: var(--speaker-color, var(--text));
+  }
+
+  .turn-text {
+    color: var(--text);
+  }
+
+  .speaker-color-0 {
+    --speaker-color: #5eead4;
+  }
+
+  .speaker-color-1 {
+    --speaker-color: #7dd3fc;
+  }
+
+  .speaker-color-2 {
+    --speaker-color: #fbbf24;
+  }
+
+  .speaker-color-3 {
+    --speaker-color: #c4b5fd;
+  }
+
+  .speaker-color-4 {
+    --speaker-color: #fda4af;
+  }
+
+  .speaker-color-5 {
+    --speaker-color: #bef264;
+  }
+
+  @media (prefers-color-scheme: light) {
+    .speaker-color-0 {
+      --speaker-color: #0f766e;
+    }
+
+    .speaker-color-1 {
+      --speaker-color: #0369a1;
+    }
+
+    .speaker-color-2 {
+      --speaker-color: #b45309;
+    }
+
+    .speaker-color-3 {
+      --speaker-color: #6d28d9;
+    }
+
+    .speaker-color-4 {
+      --speaker-color: #be123c;
+    }
+
+    .speaker-color-5 {
+      --speaker-color: #4d7c0f;
+    }
   }
 
   audio {
@@ -1112,6 +1377,80 @@
 
   .status:empty {
     display: none;
+  }
+
+  .progress-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-secondary);
+  }
+
+  .progress-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .progress-label {
+    flex: 1;
+    font-size: 13px;
+  }
+
+  .progress-meta {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .spinner {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent, #5eead4);
+    animation: spin 0.8s linear infinite;
+    flex-shrink: 0;
+  }
+
+  .progress-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--border);
+    overflow: hidden;
+    position: relative;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--accent, #5eead4);
+    border-radius: 3px;
+    transition: width 150ms ease;
+  }
+
+  .progress-fill.indeterminate {
+    width: 35%;
+    position: absolute;
+    animation: indeterminate-slide 1.2s ease-in-out infinite;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @keyframes indeterminate-slide {
+    0% {
+      left: -35%;
+    }
+    100% {
+      left: 100%;
+    }
   }
 
   @keyframes pulse {
@@ -1127,11 +1466,19 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .dot {
+    .dot,
+    .spinner,
+    .progress-fill.indeterminate {
       animation: none;
     }
 
-    .meter-fill {
+    .progress-fill.indeterminate {
+      width: 100%;
+      opacity: 0.45;
+    }
+
+    .meter-fill,
+    .progress-fill {
       transition: none;
     }
   }

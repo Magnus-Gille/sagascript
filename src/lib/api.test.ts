@@ -256,6 +256,11 @@ const contracts: Contract[] = [
     folderName: "2026-11-06 10.00 Interview",
     language: "auto",
   }),
+  contract(record.transcribeRecording, ["2026-11-06 10.00 Interview", "auto", "run-id"], "transcribe_recording", {
+    folderName: "2026-11-06 10.00 Interview",
+    language: "auto",
+    runId: "run-id",
+  }),
   contract(record.getRecordingFolderInfo, [], "get_recording_folder_info", { path: null }),
   contract(record.getRecordingFolderInfo, ["/Volumes/Archive"], "get_recording_folder_info", { path: "/Volumes/Archive" }),
   contract(record.setRecordingQuality, ["compact"], "set_recording_quality", { quality: "compact" }),
