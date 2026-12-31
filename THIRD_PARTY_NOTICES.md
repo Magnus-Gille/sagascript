@@ -611,7 +611,7 @@ attribution as well. No matching CoreML encoder is supplied for the fine-tune.
 | @humanfs/types | 0.15.0 | Apache-2.0 | [upstream](https://www.npmjs.com/package/@humanfs/types/v/0.15.0) |
 | @humanwhocodes/module-importer | 1.0.1 | Apache-2.0 | [upstream](https://www.npmjs.com/package/@humanwhocodes/module-importer/v/1.0.1) |
 | @humanwhocodes/retry | 0.4.3 | Apache-2.0 | [upstream](https://www.npmjs.com/package/@humanwhocodes/retry/v/0.4.3) |
-| @isaacs/nonrecursive-glob-match | 1.1.0 | BlueOak-1.0.0 | [upstream](https://www.npmjs.com/package/@isaacs/nonrecursive-glob-match/v/1.1.0) |
+| @isaacs/nonrecursive-glob-match | 1.1.15 | BlueOak-1.0.0 | [upstream](https://www.npmjs.com/package/@isaacs/nonrecursive-glob-match/v/1.1.15) |
 | @jridgewell/gen-mapping | 0.3.13 | MIT | [upstream](https://www.npmjs.com/package/@jridgewell/gen-mapping/v/0.3.13) |
 | @jridgewell/remapping | 2.3.5 | MIT | [upstream](https://www.npmjs.com/package/@jridgewell/remapping/v/2.3.5) |
 | @jridgewell/resolve-uri | 3.1.2 | MIT | [upstream](https://www.npmjs.com/package/@jridgewell/resolve-uri/v/3.1.2) |
@@ -704,7 +704,7 @@ attribution as well. No matching CoreML encoder is supplied for the fine-tune.
 | ast-v8-to-istanbul | 1.0.7 | MIT | [upstream](https://www.npmjs.com/package/ast-v8-to-istanbul/v/1.0.7) |
 | axobject-query | 4.1.0 | Apache-2.0 | [upstream](https://www.npmjs.com/package/axobject-query/v/4.1.0) |
 | balanced-match | 4.0.4 | MIT | [upstream](https://www.npmjs.com/package/balanced-match/v/4.0.4) |
-| brace-expansion | 5.0.13 | MIT | [upstream](https://www.npmjs.com/package/brace-expansion/v/5.0.13) |
+| brace-expansion | 5.1.6 | MIT | [upstream](https://www.npmjs.com/package/brace-expansion/v/5.1.6) |
 | buffer-image-size | 0.6.4 | MIT | [upstream](https://www.npmjs.com/package/buffer-image-size/v/0.6.4) |
 | cacheable | 2.5.0 | MIT | [upstream](https://www.npmjs.com/package/cacheable/v/2.5.0) |
 | chai | 6.3.0 | MIT | [upstream](https://www.npmjs.com/package/chai/v/6.3.0) |
@@ -712,7 +712,6 @@ attribution as well. No matching CoreML encoder is supplied for the fine-tune.
 | clsx | 2.1.1 | MIT | [upstream](https://www.npmjs.com/package/clsx/v/2.1.1) |
 | cross-spawn | 7.1.2 | MIT | [upstream](https://www.npmjs.com/package/cross-spawn/v/7.1.2) |
 | css.escape | 1.5.1 | MIT | [upstream](https://www.npmjs.com/package/css.escape/v/1.5.1) |
-| cssesc | 3.0.0 | MIT | [upstream](https://www.npmjs.com/package/cssesc/v/3.0.0) |
 | debug | 4.4.3 | MIT | [upstream](https://www.npmjs.com/package/debug/v/4.4.3) |
 | deep-is | 0.1.4 | MIT | [upstream](https://www.npmjs.com/package/deep-is/v/0.1.4) |
 | deepmerge | 4.3.1 | MIT | [upstream](https://www.npmjs.com/package/deepmerge/v/4.3.1) |
@@ -782,7 +781,7 @@ attribution as well. No matching CoreML encoder is supplied for the fine-tune.
 | magic-string | 1.4.3 | MIT | [upstream](https://www.npmjs.com/package/magic-string/v/1.4.3) |
 | magicast | 0.5.5 | MIT | [upstream](https://www.npmjs.com/package/magicast/v/0.5.5) |
 | min-indent | 1.0.1 | MIT | [upstream](https://www.npmjs.com/package/min-indent/v/1.0.1) |
-| minimatch | 11.0.9 | BlueOak-1.0.0 | [upstream](https://www.npmjs.com/package/minimatch/v/11.0.9) |
+| minimatch | 11.0.31 | BlueOak-1.0.0 | [upstream](https://www.npmjs.com/package/minimatch/v/11.0.31) |
 | mri | 1.2.0 | MIT | [upstream](https://www.npmjs.com/package/mri/v/1.2.0) |
 | ms | 2.1.3 | MIT | [upstream](https://www.npmjs.com/package/ms/v/2.1.3) |
 | nanoid | 3.3.18 | MIT | [upstream](https://www.npmjs.com/package/nanoid/v/3.3.18) |
@@ -801,7 +800,7 @@ attribution as well. No matching CoreML encoder is supplied for the fine-tune.
 | postcss-load-config | 3.1.4 | MIT | [upstream](https://www.npmjs.com/package/postcss-load-config/v/3.1.4) |
 | postcss-safe-parser | 7.1.0 | MIT | [upstream](https://www.npmjs.com/package/postcss-safe-parser/v/7.1.0) |
 | postcss-scss | 4.0.9 | MIT | [upstream](https://www.npmjs.com/package/postcss-scss/v/4.0.9) |
-| postcss-selector-parser | 7.1.6 | MIT | [upstream](https://www.npmjs.com/package/postcss-selector-parser/v/7.1.6) |
+| postcss-selector-parser | 7.2.1 | MIT | [upstream](https://www.npmjs.com/package/postcss-selector-parser/v/7.2.1) |
 | prelude-ls | 1.2.1 | MIT | [upstream](https://www.npmjs.com/package/prelude-ls/v/1.2.1) |
 | prettier | 3.9.9 | MIT | [upstream](https://www.npmjs.com/package/prettier/v/3.9.9) |
 | prettier-plugin-svelte | 4.1.1 | MIT | [upstream](https://www.npmjs.com/package/prettier-plugin-svelte/v/4.1.1) |
@@ -813,7 +812,7 @@ attribution as well. No matching CoreML encoder is supplied for the fine-tune.
 | redent | 3.0.0 | MIT | [upstream](https://www.npmjs.com/package/redent/v/3.0.0) |
 | rollup | 4.62.2 | MIT | [upstream](https://www.npmjs.com/package/rollup/v/4.62.2) |
 | sade | 1.8.1 | MIT | [upstream](https://www.npmjs.com/package/sade/v/1.8.1) |
-| semver | 7.8.5 | ISC | [upstream](https://www.npmjs.com/package/semver/v/7.8.5) |
+| semver | 7.8.6 | ISC | [upstream](https://www.npmjs.com/package/semver/v/7.8.6) |
 | shebang-command | 2.0.0 | MIT | [upstream](https://www.npmjs.com/package/shebang-command/v/2.0.0) |
 | shebang-regex | 3.0.0 | MIT | [upstream](https://www.npmjs.com/package/shebang-regex/v/3.0.0) |
 | source-map-js | 1.2.2 | BSD-3-Clause | [upstream](https://www.npmjs.com/package/source-map-js/v/1.2.2) |
@@ -841,7 +840,7 @@ attribution as well. No matching CoreML encoder is supplied for the fine-tune.
 | which | 2.0.2 | ISC | [upstream](https://www.npmjs.com/package/which/v/2.0.2) |
 | why-is-node-running | 3.2.1 | MIT | [upstream](https://www.npmjs.com/package/why-is-node-running/v/3.2.1) |
 | word-wrap | 1.2.5 | MIT | [upstream](https://www.npmjs.com/package/word-wrap/v/1.2.5) |
-| ws | 8.23.1 | MIT | [upstream](https://www.npmjs.com/package/ws/v/8.23.1) |
+| ws | 8.23.4 | MIT | [upstream](https://www.npmjs.com/package/ws/v/8.23.4) |
 | yaml | 1.10.3 | ISC | [upstream](https://www.npmjs.com/package/yaml/v/1.10.3) |
 | yaml | 2.9.1 | ISC | [upstream](https://www.npmjs.com/package/yaml/v/2.9.1) |
 | yocto-queue | 0.1.0 | MIT | [upstream](https://www.npmjs.com/package/yocto-queue/v/0.1.0) |
@@ -1309,7 +1308,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### 0ae52fe329cc
 
-Components: npm isexe@2.0.0, npm semver@7.8.5, npm which@2.0.2
+Components: npm isexe@2.0.0, npm semver@7.8.6, npm which@2.0.2
 
 Source filenames: LICENSE
 
@@ -2262,7 +2261,7 @@ SOFTWARE.
 
 ### 1a9975c75cfc
 
-Components: npm @isaacs/nonrecursive-glob-match@1.1.0
+Components: npm @isaacs/nonrecursive-glob-match@1.1.15
 
 Source filenames: LICENSE.md
 
@@ -9532,7 +9531,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### 71878c02c23e
 
-Components: npm postcss-selector-parser@7.1.6
+Components: npm postcss-selector-parser@7.2.1
 
 Source filenames: LICENSE-MIT
 
@@ -10535,7 +10534,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### 7adebaeee45b
 
-Components: npm ws@8.23.1
+Components: npm ws@8.23.4
 
 Source filenames: LICENSE
 
@@ -17881,7 +17880,7 @@ SOFTWARE.
 
 ### aa4c6585f201
 
-Components: npm minimatch@11.0.9
+Components: npm minimatch@11.0.31
 
 Source filenames: LICENSE.md
 
@@ -24488,7 +24487,7 @@ THE SOFTWARE.
 
 ### e7f14c40a4fc
 
-Components: npm css.escape@1.5.1, npm cssesc@3.0.0, npm punycode@2.3.1
+Components: npm css.escape@1.5.1, npm punycode@2.3.1
 
 Source filenames: LICENSE-MIT.txt
 
@@ -25659,7 +25658,7 @@ SOFTWARE.
 
 ### f36e2da26df2
 
-Components: npm brace-expansion@5.0.13
+Components: npm brace-expansion@5.1.6
 
 Source filenames: LICENSE
 
