@@ -14,7 +14,10 @@ permissions:
 
 jobs:
   sbom:
-    runs-on: macos-15
+    # Linux is enough: `cargo sbom` reads the dependency graph from `cargo metadata`, which lists
+    # the macOS and Windows target crates too (verified: core-foundation, objc2 and windows-sys
+    # appear in a Linux run), and nothing here compiles the app.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
