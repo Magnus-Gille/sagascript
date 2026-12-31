@@ -98,7 +98,14 @@ echo "Building TEST '$LABEL' of $short (version $version), signing identity $ide
 
 export CARGO_BUILD_JOBS=$JOBS
 export CMAKE_BUILD_PARALLEL_LEVEL=$JOBS
-export SAGASCRIPT_GIT_HASH=$short
+# On a clean tree the build identity is the commit. On a dirty tree leave it unset, so
+# src-tauri/build.rs derives "<hash>-dirty" itself and the tray, Settings and CLI --version
+# keep telling the modified build apart from the clean one.
+if [[ -z "$(git status --porcelain --untracked-files=no)" ]]; then
+  export SAGASCRIPT_GIT_HASH=$short
+else
+  unset SAGASCRIPT_GIT_HASH SAGASCRIPT_SOURCE_DIRTY_INPUT
+fi
 export SAGASCRIPT_BUILD_DATE=$(date -u +%F)
 
 # --- 2. frontend and engine host -----------------------------------------------------
