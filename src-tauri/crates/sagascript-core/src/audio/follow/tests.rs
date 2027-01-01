@@ -436,5 +436,41 @@ fn only_a_peak_above_the_floor_is_signal() {
     assert!(quiet.has_heard() && !quiet.has_signal());
     let live = StreamHealth::new();
     live.heard_peak(SIGNAL_FLOOR);
+    // One click is not yet a live input; two callbacks in a row are.
+    assert!(!live.has_signal());
+    live.heard_peak(0.0);
+    live.heard_peak(SIGNAL_FLOOR);
+    assert!(!live.has_signal());
+    live.heard_peak(SIGNAL_FLOOR);
     assert!(live.has_signal());
+}
+
+/// Ready is withheld while the input is silent and `signal_wait` has not passed.
+#[test]
+fn a_silent_input_is_not_ready_before_the_signal_wait() {
+    let mut fake = Fake::new(&[Some((48_000, 0))]);
+    let buffer = Arc::clone(&fake.buffer);
+    let closed = Mutex::new(Vec::new());
+    let max = fake.max;
+    let readied = std::cell::Cell::new(0);
+    let mut step = 0;
+    record(
+        &mut fake,
+        &buffer,
+        &closed,
+        Timing {
+            poll: Duration::from_secs(60),
+            grace: Duration::MAX,
+            signal_wait: Duration::from_secs(3600),
+        },
+        max,
+        || {},
+        || readied.set(readied.get() + 1),
+        || {
+            step += 1;
+            step > 4
+        },
+    )
+    .unwrap();
+    assert_eq!(readied.get(), 0);
 }

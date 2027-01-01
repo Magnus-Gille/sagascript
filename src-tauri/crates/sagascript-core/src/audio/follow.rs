@@ -7,7 +7,7 @@
 //! [`Segment`] with the rate it was recorded at, and opens the input that is
 //! now current. Each segment is resampled on its own when the capture stops.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,10 +35,13 @@ pub(crate) const STARTUP_GRACE: Duration = Duration::from_secs(2);
 /// profile calls back at once with all-zero buffers, and speech then is lost;
 /// a microphone that is silent for good (muted, or a noise-gated interface)
 /// must not hold the hotkey for ever.
-pub(crate) const SIGNAL_WAIT: Duration = Duration::from_millis(1200);
-/// The smallest peak that counts as a live microphone: three steps of a 16-bit
-/// sample, above the exact zeros a starting headset delivers.
-pub(crate) const SIGNAL_FLOOR: f32 = 1e-4;
+pub(crate) const SIGNAL_WAIT: Duration = Duration::from_millis(700);
+/// The smallest peak that counts as a live microphone: anything but the exact
+/// zeros a starting headset delivers (about -120 dBFS; one 16-bit step is -90).
+pub(crate) const SIGNAL_FLOOR: f32 = 1e-6;
+/// Consecutive callbacks above the floor before the input counts as live, so a
+/// single click while the headset switches profile does not.
+const SIGNAL_RUN: u32 = 2;
 
 /// The waits `record` works to.
 #[derive(Clone, Copy)]
@@ -77,6 +80,7 @@ pub(crate) struct StreamHealth {
     origin: Instant,
     first_us: AtomicU64,
     signal_us: AtomicU64,
+    live_run: AtomicU32,
     last_us: AtomicU64,
     error: Mutex<Option<String>>,
 }
@@ -87,6 +91,7 @@ impl StreamHealth {
             origin: Instant::now(),
             first_us: AtomicU64::new(NEVER),
             signal_us: AtomicU64::new(NEVER),
+            live_run: AtomicU32::new(0),
             last_us: AtomicU64::new(NEVER),
             error: Mutex::new(None),
         }
@@ -104,7 +109,11 @@ impl StreamHealth {
     pub(crate) fn heard_peak(&self, peak: f32) {
         let at = self.origin.elapsed();
         self.heard_at(at);
-        if peak >= SIGNAL_FLOOR {
+        if peak < SIGNAL_FLOOR {
+            self.live_run.store(0, Ordering::SeqCst);
+            return;
+        }
+        if self.live_run.fetch_add(1, Ordering::SeqCst) + 1 >= SIGNAL_RUN {
             let at = u64::try_from(at.as_micros()).unwrap_or(NEVER - 1);
             let _ = self
                 .signal_us
@@ -137,6 +146,7 @@ impl StreamHealth {
     }
 
     /// Whether the stream has delivered any audio yet.
+    #[cfg(test)]
     pub(crate) fn has_heard(&self) -> bool {
         self.first_us.load(Ordering::SeqCst) != NEVER
     }
@@ -304,7 +314,7 @@ pub(crate) fn record(
         // probes compete with the device for CoreAudio.
         let settled = current
             .as_ref()
-            .is_none_or(|opened| opened.health.has_heard() || opened_at.elapsed() >= grace);
+            .is_none_or(|opened| opened.health.has_signal() || opened_at.elapsed() >= grace);
         let due = settled && looked.elapsed() >= poll;
         if broken.is_none() && !due {
             continue;

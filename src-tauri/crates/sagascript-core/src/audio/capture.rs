@@ -23,11 +23,11 @@ const STREAM_NOT_READY: u64 = u64::MAX;
 /// Longest `start_capture` waits for the input to deliver live signal
 /// before it returns. The wait ends as soon as the first audio arrives or the
 /// thread fails, so a built-in microphone costs a few milliseconds. A slow
-/// device (a Bluetooth headset switching profile took 0.5 to 0.9 s) loses
+/// device (a Bluetooth headset switching profile calls back within 0.3 s but stays silent for 0.5 s or more) loses
 /// whatever is said before its first audio, so the caller must not show
 /// "recording" earlier; this bound only keeps a stuck device from hanging the
 /// hotkey, and the stream keeps opening in the background past it.
-const STARTUP_WAIT: Duration = Duration::from_millis(1800);
+const STARTUP_WAIT: Duration = Duration::from_millis(1500);
 
 // Poisoned capture locks are recovered as-is (ADR 0005): each critical section
 // is one push/extend/clear/take of a sample `Vec`, a `bool` store or an
@@ -198,7 +198,9 @@ impl AudioCaptureService {
         let startup_wait = await_startup(&startup_rx, STARTUP_WAIT);
         info!("Audio capture startup wait: {}ms", startup_wait.as_millis());
         if startup_wait >= STARTUP_WAIT {
-            warn!("The input had not delivered audio after {STARTUP_WAIT:?}; recording anyway");
+            warn!(
+                "The input had not delivered live signal after {STARTUP_WAIT:?}; recording anyway"
+            );
         }
 
         // Initialization failures are often known by now. Return them to the
@@ -335,7 +337,7 @@ fn run_capture(
         },
         || {
             info!(
-                "Audio input delivered its first audio after {}ms",
+                "Audio input delivered live signal after {}ms",
                 elapsed_ms(capture_requested_at)
             );
             // The receiver may already have stopped waiting; that is fine.
@@ -424,10 +426,10 @@ impl follow::Input for CpalInput<'_> {
         let capture_requested_at = self.capture_requested_at;
         let heard = move |peak: f32| {
             publish_first_callback_ms(&first_callback_ms, elapsed_ms(capture_requested_at));
-            if peak >= follow::SIGNAL_FLOOR {
+            health_for_data.heard_peak(peak);
+            if health_for_data.has_signal() {
                 publish_first_callback_ms(&first_signal_ms, elapsed_ms(capture_requested_at));
             }
-            health_for_data.heard_peak(peak);
         };
 
         let stream = match sample_format {
@@ -594,6 +596,15 @@ fn process_samples_i16(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn peaks_are_absolute_and_normalised() {
+        assert_eq!(peak_f32(&[0.0, -0.5, 0.25]), 0.5);
+        assert_eq!(peak_f32(&[]), 0.0);
+        assert_eq!(peak_i16(&[0, 0]), 0.0);
+        assert_eq!(peak_i16(&[i16::MIN, 3]), 32768.0 / f32::from(i16::MAX));
+        assert!(peak_i16(&[1]) >= crate::audio::follow::SIGNAL_FLOOR);
+    }
+
     use super::*;
 
     fn buf() -> Arc<Mutex<Vec<f32>>> {
