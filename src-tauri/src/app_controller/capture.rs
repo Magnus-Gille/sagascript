@@ -78,6 +78,7 @@ mod tests {
             AudioCaptureMetrics {
                 stream_play_return_ms: None,
                 first_callback_ms: None,
+                first_signal_ms: None,
                 device_sample_rate_hz: None,
             }
         }

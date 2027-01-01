@@ -1107,6 +1107,7 @@ impl crate::app_controller::Capture for NoDevice {
         sagascript_core::audio::capture::AudioCaptureMetrics {
             stream_play_return_ms: None,
             first_callback_ms: None,
+            first_signal_ms: None,
             device_sample_rate_hz: None,
         }
     }

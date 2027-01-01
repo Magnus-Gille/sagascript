@@ -29,6 +29,35 @@ pub(crate) const INPUT_POLL: Duration = Duration::from_millis(150);
 /// stream that never delivers (its device removed or the default switched while
 /// it started) is probed like any other, so it can be reopened.
 pub(crate) const STARTUP_GRACE: Duration = Duration::from_secs(2);
+/// How long after its first callback an input may deliver nothing but digital
+/// silence before it is called ready anyway (one logged headset was silent for
+/// over half a second after calling back). A Bluetooth headset switching
+/// profile calls back at once with all-zero buffers, and speech then is lost;
+/// a microphone that is silent for good (muted, or a noise-gated interface)
+/// must not hold the hotkey for ever.
+pub(crate) const SIGNAL_WAIT: Duration = Duration::from_millis(1200);
+/// The smallest peak that counts as a live microphone: three steps of a 16-bit
+/// sample, above the exact zeros a starting headset delivers.
+pub(crate) const SIGNAL_FLOOR: f32 = 1e-4;
+
+/// The waits `record` works to.
+#[derive(Clone, Copy)]
+pub(crate) struct Timing {
+    /// How often the input is looked at.
+    pub(crate) poll: Duration,
+    /// How long a stream that has not delivered is left unprobed.
+    pub(crate) grace: Duration,
+    /// How long after its first callback an input may stay silent and still be ready.
+    pub(crate) signal_wait: Duration,
+}
+
+impl Timing {
+    pub(crate) const LIVE: Timing = Timing {
+        poll: INPUT_POLL,
+        grace: STARTUP_GRACE,
+        signal_wait: SIGNAL_WAIT,
+    };
+}
 const MAX_REOPENS: u32 = 8;
 /// Failed opens in a row before giving up (3 s: a new default takes a moment).
 const MAX_FAILED_OPENS: u32 = 20;
@@ -47,6 +76,7 @@ pub(crate) struct Segment {
 pub(crate) struct StreamHealth {
     origin: Instant,
     first_us: AtomicU64,
+    signal_us: AtomicU64,
     last_us: AtomicU64,
     error: Mutex<Option<String>>,
 }
@@ -56,14 +86,10 @@ impl StreamHealth {
         Self {
             origin: Instant::now(),
             first_us: AtomicU64::new(NEVER),
+            signal_us: AtomicU64::new(NEVER),
             last_us: AtomicU64::new(NEVER),
             error: Mutex::new(None),
         }
-    }
-
-    /// Called by every data callback. Realtime-safe: two atomics.
-    pub(crate) fn heard(&self) {
-        self.heard_at(self.origin.elapsed());
     }
 
     fn heard_at(&self, at: Duration) {
@@ -72,6 +98,42 @@ impl StreamHealth {
             .first_us
             .compare_exchange(NEVER, at, Ordering::SeqCst, Ordering::SeqCst);
         self.last_us.store(at, Ordering::SeqCst);
+    }
+
+    /// Like `heard`, for a callback whose largest sample is `peak`.
+    pub(crate) fn heard_peak(&self, peak: f32) {
+        let at = self.origin.elapsed();
+        self.heard_at(at);
+        if peak >= SIGNAL_FLOOR {
+            let at = u64::try_from(at.as_micros()).unwrap_or(NEVER - 1);
+            let _ = self
+                .signal_us
+                .compare_exchange(NEVER, at, Ordering::SeqCst, Ordering::SeqCst);
+        }
+    }
+
+    #[cfg(test)]
+    fn signal_at(&self, at: Duration) {
+        self.heard_at(at);
+        let at = u64::try_from(at.as_micros()).unwrap_or(NEVER - 1);
+        let _ = self
+            .signal_us
+            .compare_exchange(NEVER, at, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    /// Whether the stream has delivered anything but digital silence yet.
+    pub(crate) fn has_signal(&self) -> bool {
+        self.signal_us.load(Ordering::SeqCst) != NEVER
+    }
+
+    /// How long ago the stream first called back.
+    pub(crate) fn since_first_heard(&self) -> Option<Duration> {
+        let first = self.first_us.load(Ordering::SeqCst);
+        (first != NEVER).then(|| {
+            self.origin
+                .elapsed()
+                .saturating_sub(Duration::from_micros(first))
+        })
     }
 
     /// Whether the stream has delivered any audio yet.
@@ -188,7 +250,7 @@ fn recorded(closed: &Mutex<Vec<Segment>>) -> Duration {
 
 /// Records from `input` until `stopped` says so, reopening it when it changes
 /// or fails. `started` is called once the first stream plays and `ready` once
-/// it has delivered its first audio (a slow input, such as a Bluetooth headset
+/// it has delivered live signal (a slow input, such as a Bluetooth headset
 /// switching profile, plays well before it delivers: speech in between is
 /// lost, so callers show "recording" only at `ready`). An error is
 /// returned only when there is no audio to give back. All streams together
@@ -198,13 +260,17 @@ pub(crate) fn record(
     input: &mut dyn Input,
     buffer: &Mutex<Vec<f32>>,
     closed: &Mutex<Vec<Segment>>,
-    poll: Duration,
-    grace: Duration,
+    timing: Timing,
     max: Duration,
     started: impl FnOnce(),
     ready: impl FnOnce(),
     mut stopped: impl FnMut() -> bool,
 ) -> Result<(), DictationError> {
+    let Timing {
+        poll,
+        grace,
+        signal_wait,
+    } = timing;
     let mut current = Some(input.open(max)?);
     started();
     let mut ready = Some(ready);
@@ -216,9 +282,13 @@ pub(crate) fn record(
 
     while !stopped() {
         if ready.is_some()
-            && current
-                .as_ref()
-                .is_some_and(|opened| opened.health.has_heard())
+            && current.as_ref().is_some_and(|opened| {
+                opened.health.has_signal()
+                    || opened
+                        .health
+                        .since_first_heard()
+                        .is_some_and(|since| since >= signal_wait)
+            })
         {
             if let Some(ready) = ready.take() {
                 ready();

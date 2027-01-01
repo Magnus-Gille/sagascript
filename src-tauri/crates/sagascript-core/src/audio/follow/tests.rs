@@ -58,7 +58,7 @@ impl Input for Fake {
         self.buffer.lock().unwrap().extend(vec![0.0; samples]);
         let health = Arc::new(StreamHealth::new());
         if samples > 0 {
-            health.heard_at(Duration::ZERO);
+            health.signal_at(Duration::ZERO);
         }
         self.healths.push(Arc::clone(&health));
         let id = *self.default.lock().unwrap();
@@ -106,8 +106,11 @@ fn run(
         &mut Seen(fake, Arc::clone(&latest)),
         &buffer,
         &closed,
-        Duration::ZERO,
-        Duration::MAX,
+        Timing {
+            poll: Duration::ZERO,
+            grace: Duration::MAX,
+            signal_wait: Duration::MAX,
+        },
         max,
         || {},
         || {},
@@ -301,8 +304,11 @@ fn a_starting_input_is_not_probed_and_ready_waits_for_its_first_audio() {
         &mut Seen(&mut fake, Arc::clone(&health_seen)),
         &buffer,
         &closed,
-        Duration::ZERO,
-        Duration::MAX,
+        Timing {
+            poll: Duration::ZERO,
+            grace: Duration::MAX,
+            signal_wait: Duration::MAX,
+        },
         max,
         || {},
         || readied.set(readied.get() + 1),
@@ -317,13 +323,20 @@ fn a_starting_input_is_not_probed_and_ready_waits_for_its_first_audio() {
                     assert_eq!(readied.get(), 0, "ready before any audio");
                     *default.lock().unwrap() = 1;
                 }
+                // Calls back, but only digital silence: a headset switching
+                // profile. Not ready yet.
                 3 => {
                     let health = health_seen.lock().unwrap().clone().unwrap();
                     health.heard_at(Duration::ZERO);
                 }
+                4 => assert_eq!(readied.get(), 0, "ready on silence alone"),
+                5 => {
+                    let health = health_seen.lock().unwrap().clone().unwrap();
+                    health.signal_at(Duration::ZERO);
+                }
                 _ => {}
             }
-            step > 5
+            step > 7
         },
     )
     .unwrap();
@@ -344,8 +357,11 @@ fn a_stream_that_never_delivers_is_reopened_after_the_grace() {
         &mut fake,
         &buffer,
         &closed,
-        Duration::ZERO,
-        Duration::ZERO,
+        Timing {
+            poll: Duration::ZERO,
+            grace: Duration::ZERO,
+            signal_wait: Duration::MAX,
+        },
         max,
         || {},
         || {},
@@ -359,4 +375,66 @@ fn a_stream_that_never_delivers_is_reopened_after_the_grace() {
     )
     .unwrap();
     assert_eq!(shape(&closed.into_inner().unwrap()), [(48_000, 48_000)]);
+}
+
+/// A microphone that only ever delivers digital silence (muted, or a noise
+/// gated interface) is called ready once `signal_wait` has passed, so it
+/// cannot hold the hotkey for ever.
+#[test]
+fn a_silent_input_is_ready_after_the_signal_wait() {
+    let mut fake = Fake::new(&[Some((48_000, 0))]);
+    let buffer = Arc::clone(&fake.buffer);
+    let closed = Mutex::new(Vec::new());
+    let max = fake.max;
+    let readied = std::cell::Cell::new(0);
+    let health_seen = Arc::new(Mutex::new(None::<Arc<StreamHealth>>));
+    struct Seen<'a>(&'a mut Fake, Arc<Mutex<Option<Arc<StreamHealth>>>>);
+    impl Input for Seen<'_> {
+        fn open(&mut self, room: Duration) -> Result<Opened, DictationError> {
+            let opened = self.0.open(room)?;
+            *self.1.lock().unwrap() = Some(Arc::clone(&opened.health));
+            Ok(opened)
+        }
+        fn current_rate(&mut self) -> Option<u32> {
+            None
+        }
+    }
+    let mut step = 0;
+    record(
+        &mut Seen(&mut fake, Arc::clone(&health_seen)),
+        &buffer,
+        &closed,
+        Timing {
+            poll: Duration::from_secs(60),
+            grace: Duration::MAX,
+            signal_wait: Duration::ZERO,
+        },
+        max,
+        || {},
+        || readied.set(readied.get() + 1),
+        || {
+            step += 1;
+            if step == 2 {
+                health_seen
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap()
+                    .heard_at(Duration::ZERO);
+            }
+            step > 4
+        },
+    )
+    .unwrap();
+    assert_eq!(readied.get(), 1);
+}
+
+#[test]
+fn only_a_peak_above_the_floor_is_signal() {
+    let quiet = StreamHealth::new();
+    quiet.heard_peak(0.0);
+    assert!(quiet.has_heard() && !quiet.has_signal());
+    let live = StreamHealth::new();
+    live.heard_peak(SIGNAL_FLOOR);
+    assert!(live.has_signal());
 }

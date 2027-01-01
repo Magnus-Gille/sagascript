@@ -20,14 +20,14 @@ use crate::sync::lock_or_recover;
 const MAX_BUFFER_SECONDS: usize = 60 * 15;
 const STREAM_NOT_READY: u64 = u64::MAX;
 
-/// Longest `start_capture` waits for the input to deliver its first audio
+/// Longest `start_capture` waits for the input to deliver live signal
 /// before it returns. The wait ends as soon as the first audio arrives or the
 /// thread fails, so a built-in microphone costs a few milliseconds. A slow
 /// device (a Bluetooth headset switching profile took 0.5 to 0.9 s) loses
 /// whatever is said before its first audio, so the caller must not show
 /// "recording" earlier; this bound only keeps a stuck device from hanging the
 /// hotkey, and the stream keeps opening in the background past it.
-const STARTUP_WAIT: Duration = Duration::from_millis(1000);
+const STARTUP_WAIT: Duration = Duration::from_millis(1800);
 
 // Poisoned capture locks are recovered as-is (ADR 0005): each critical section
 // is one push/extend/clear/take of a sample `Vec`, a `bool` store or an
@@ -49,6 +49,8 @@ pub struct AudioCaptureMetrics {
     /// This can be later than `stream_play_return_ms` when the audio backend
     /// takes time to deliver the first buffer.
     pub first_callback_ms: Option<u64>,
+    /// When the input first delivered more than digital silence.
+    pub first_signal_ms: Option<u64>,
     pub device_sample_rate_hz: Option<u32>,
 }
 
@@ -68,6 +70,7 @@ pub struct AudioCaptureService {
     stream_play_return_ms: Arc<AtomicU64>,
     /// Time published by the first input callback.
     first_callback_ms: Arc<AtomicU64>,
+    first_signal_ms: Arc<AtomicU64>,
     /// First initialization or stream-processing error from the capture
     /// thread for the current capture, if any.
     worker_error: Arc<Mutex<Option<DictationError>>>,
@@ -101,6 +104,7 @@ impl AudioCaptureService {
             device_sample_rate: Arc::new(AtomicU32::new(0)),
             stream_play_return_ms: Arc::new(AtomicU64::new(STREAM_NOT_READY)),
             first_callback_ms: Arc::new(AtomicU64::new(STREAM_NOT_READY)),
+            first_signal_ms: Arc::new(AtomicU64::new(STREAM_NOT_READY)),
             worker_error: Arc::new(Mutex::new(None)),
             capture_thread: None,
             stop_timings: (Duration::ZERO, Duration::ZERO),
@@ -151,12 +155,14 @@ impl AudioCaptureService {
         let device_sample_rate = Arc::clone(&self.device_sample_rate);
         let stream_play_return_ms = Arc::clone(&self.stream_play_return_ms);
         let first_callback_ms = Arc::clone(&self.first_callback_ms);
+        let first_signal_ms = Arc::clone(&self.first_signal_ms);
         let input_device = self.input_device.clone();
         clear_worker_error(&self.worker_error);
         let worker_error = Arc::clone(&self.worker_error);
         device_sample_rate.store(0, Ordering::SeqCst);
         stream_play_return_ms.store(STREAM_NOT_READY, Ordering::SeqCst);
         first_callback_ms.store(STREAM_NOT_READY, Ordering::SeqCst);
+        first_signal_ms.store(STREAM_NOT_READY, Ordering::SeqCst);
         let capture_requested_at = Instant::now();
 
         // The capture thread reports on this channel once the input plays, or
@@ -172,6 +178,7 @@ impl AudioCaptureService {
                 device_sample_rate,
                 stream_play_return_ms,
                 first_callback_ms,
+                first_signal_ms,
                 capture_requested_at,
                 &startup_tx,
                 &input_device,
@@ -281,11 +288,13 @@ impl AudioCaptureService {
     pub fn metrics(&self) -> AudioCaptureMetrics {
         let stream_play_return_ms = self.stream_play_return_ms.load(Ordering::SeqCst);
         let first_callback_ms = self.first_callback_ms.load(Ordering::SeqCst);
+        let first_signal_ms = self.first_signal_ms.load(Ordering::SeqCst);
         let device_sample_rate_hz = self.device_sample_rate.load(Ordering::SeqCst);
         AudioCaptureMetrics {
             stream_play_return_ms: (stream_play_return_ms != STREAM_NOT_READY)
                 .then_some(stream_play_return_ms),
             first_callback_ms: (first_callback_ms != STREAM_NOT_READY).then_some(first_callback_ms),
+            first_signal_ms: (first_signal_ms != STREAM_NOT_READY).then_some(first_signal_ms),
             device_sample_rate_hz: (device_sample_rate_hz != 0).then_some(device_sample_rate_hz),
         }
     }
@@ -300,6 +309,7 @@ fn run_capture(
     device_sample_rate_out: Arc<AtomicU32>,
     stream_play_return_ms_out: Arc<AtomicU64>,
     first_callback_ms_out: Arc<AtomicU64>,
+    first_signal_ms_out: Arc<AtomicU64>,
     capture_requested_at: Instant,
     startup_done: &mpsc::Sender<()>,
     input_device: &str,
@@ -308,6 +318,7 @@ fn run_capture(
         buffer: Arc::clone(&buffer),
         device_sample_rate_out,
         first_callback_ms_out,
+        first_signal_ms_out,
         capture_requested_at,
         input_device,
     };
@@ -315,8 +326,7 @@ fn run_capture(
         &mut input,
         &buffer,
         &segments,
-        follow::INPUT_POLL,
-        follow::STARTUP_GRACE,
+        follow::Timing::LIVE,
         Duration::from_secs(MAX_BUFFER_SECONDS as u64),
         || {
             let stream_play_return_ms = elapsed_ms(capture_requested_at);
@@ -356,6 +366,7 @@ struct CpalInput<'a> {
     /// The rate of the first stream of the capture.
     device_sample_rate_out: Arc<AtomicU32>,
     first_callback_ms_out: Arc<AtomicU64>,
+    first_signal_ms_out: Arc<AtomicU64>,
     capture_requested_at: Instant,
     input_device: &'a str,
 }
@@ -408,18 +419,22 @@ impl follow::Input for CpalInput<'_> {
 
         let buffer = Arc::clone(&self.buffer);
         let first_callback_ms = Arc::clone(&self.first_callback_ms_out);
+        let first_signal_ms = Arc::clone(&self.first_signal_ms_out);
         let health_for_data = Arc::clone(&health);
         let capture_requested_at = self.capture_requested_at;
-        let heard = move || {
+        let heard = move |peak: f32| {
             publish_first_callback_ms(&first_callback_ms, elapsed_ms(capture_requested_at));
-            health_for_data.heard();
+            if peak >= follow::SIGNAL_FLOOR {
+                publish_first_callback_ms(&first_signal_ms, elapsed_ms(capture_requested_at));
+            }
+            health_for_data.heard_peak(peak);
         };
 
         let stream = match sample_format {
             SampleFormat::F32 => device.build_input_stream(
                 &config,
                 move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                    heard();
+                    heard(peak_f32(data));
                     process_samples(data, device_channels, max_samples, &buffer);
                 },
                 err_fn,
@@ -428,7 +443,7 @@ impl follow::Input for CpalInput<'_> {
             SampleFormat::I16 => device.build_input_stream(
                 &config,
                 move |data: &[i16], _: &cpal::InputCallbackInfo| {
-                    heard();
+                    heard(peak_i16(data));
                     process_samples_i16(data, device_channels, max_samples, &buffer);
                 },
                 err_fn,
@@ -499,6 +514,19 @@ fn publish_first_callback_ms(output: &AtomicU64, elapsed_ms: u64) {
         Ordering::SeqCst,
         Ordering::SeqCst,
     );
+}
+
+/// Largest absolute sample of a callback. Realtime-safe: no allocation.
+fn peak_f32(data: &[f32]) -> f32 {
+    data.iter()
+        .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+}
+
+fn peak_i16(data: &[i16]) -> f32 {
+    let peak = data
+        .iter()
+        .fold(0_i32, |peak, &sample| peak.max(i32::from(sample).abs()));
+    peak as f32 / f32::from(i16::MAX)
 }
 
 fn process_samples(data: &[f32], channels: u16, max_samples: usize, buffer: &Arc<Mutex<Vec<f32>>>) {
@@ -671,6 +699,7 @@ mod tests {
             AudioCaptureMetrics {
                 stream_play_return_ms: None,
                 first_callback_ms: None,
+                first_signal_ms: None,
                 device_sample_rate_hz: None,
             }
         );
@@ -688,6 +717,7 @@ mod tests {
             AudioCaptureMetrics {
                 stream_play_return_ms: Some(0),
                 first_callback_ms: Some(0),
+                first_signal_ms: None,
                 device_sample_rate_hz: Some(48_000),
             }
         );
@@ -704,6 +734,7 @@ mod tests {
             AudioCaptureMetrics {
                 stream_play_return_ms: Some(0),
                 first_callback_ms: Some(3),
+                first_signal_ms: None,
                 device_sample_rate_hz: None,
             }
         );
