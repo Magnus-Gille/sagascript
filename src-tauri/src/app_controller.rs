@@ -597,6 +597,7 @@ impl AppController {
                 "audioSamples": samples.len(),
                 "captureRequestToStreamPlayReturnMs": metrics.stream_play_return_ms,
                 "captureRequestToFirstAudioCallbackMs": metrics.first_callback_ms,
+                "captureRequestToFirstSignalMs": metrics.first_signal_ms,
                 "deviceSampleRateHz": metrics.device_sample_rate_hz,
                 "levels": capture_levels(&samples),
             }),
